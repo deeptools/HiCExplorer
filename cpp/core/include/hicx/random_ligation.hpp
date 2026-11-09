@@ -21,7 +21,7 @@
 // cell the mean of its valid fine pixels, so the noise stays c per cell. True
 // trans contacts carry the compartment pattern, the noise does not: per pair
 // of chromosomes (a, b) the cells are regressed on e_i e_j, e the leading
-// eigenvector of the trans cells normalised by their block means, giving an
+// eigenvector of the trans cells centred on their block means, giving an
 // intercept I_ab and a slope S_ab. Across pairs I_ab = c + S_ab / beta when
 // the compartment contrast beta is shared, so the weighted regression of I on
 // S has intercept c. The estimate counts every contact without compartment

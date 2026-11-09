@@ -361,7 +361,11 @@ Estimate estimate_trans_intercept(const CsrMatrix& matrix, const std::vector<Cut
             }
         }
     }
-    // Trans cells relative to their block mean, cis cells 0.
+    // Trans cells minus their block mean, cis cells 0. A floor c and the
+    // factor (1 - phi) it brings only scale this matrix, so the compartment
+    // vector does not depend on phi. (Dividing by the block mean would not
+    // have that property: the floor changes each block mean by a different
+    // relative amount.)
     std::vector<double> rel(K * K, 0.0);
     for (std::size_t a = 0; a < K; ++a) {
         for (std::size_t b = 0; b < K; ++b) {
@@ -369,8 +373,7 @@ Estimate estimate_trans_intercept(const CsrMatrix& matrix, const std::vector<Cut
             const auto cb = coarse.coarse_chrom[b];
             if (ca != cb) {
                 const auto idx = static_cast<std::size_t>(ca * n_chrom + cb);
-                const double m = block_sum[idx] / block_n[idx];
-                rel[a * K + b] = m > 0.0 ? coarse.mean[a * K + b] / m - 1.0 : 0.0;
+                rel[a * K + b] = coarse.mean[a * K + b] - block_sum[idx] / block_n[idx];
             }
         }
     }
