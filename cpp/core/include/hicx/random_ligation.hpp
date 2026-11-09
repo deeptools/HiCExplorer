@@ -12,9 +12,8 @@
 //     B_ij = (1 - phi) T_ij + c,   phi = c N,
 //
 // T the true contact map (rows summing to 1) and phi the fraction of contacts
-// that come from random ligation. The correction is
-//
-//     C_ij = (B_ij - c) / (1 - phi).
+// that come from random ligation. In expectation T = (B - c) / (1 - phi);
+// correct() below applies this to a sparse matrix.
 //
 // Estimation without a reference (trans intercept). The balanced matrix is
 // averaged into coarse bins (estimation bin size, default 1 Mb), each coarse
@@ -133,10 +132,33 @@ void thin(const CsrMatrix& matrix, double p, std::uint64_t seed, CsrMatrix& kept
                                           const std::vector<char>& valid,
                                           const Options& options, std::uint64_t seed);
 
-// Corrected matrix: (raw w_i w_j - c) / (1 - phi) for the stored pixels of
-// valid bins, values <= 0 dropped, scaled by `scale`. Invalid bins are empty.
-[[nodiscard]] CsrMatrix correct(const CsrMatrix& matrix, const Balancing& balancing,
-                                double c, double phi, double scale);
+// Expected balanced value per cis distance (per chromosome) and per pair of
+// chromosomes, means over the valid pixel pairs, zeros included.
+struct Expected {
+    std::vector<std::int32_t> chrom;       // chromosome index per bin
+    std::vector<std::int64_t> position;    // bin index within its chromosome
+    std::vector<std::vector<double>> cis;  // [chrom][distance in bins]
+    std::vector<double> trans;             // n_chrom * n_chrom
+    std::int64_t n_chrom = 0;
+};
+[[nodiscard]] Expected expected_values(const CsrMatrix& matrix,
+                                       const std::vector<CutInterval>& bins,
+                                       const Balancing& balancing);
+
+// Corrected matrix. Most pixels of a sequenced library are empty, so the
+// floor cannot be subtracted pixel by pixel: its mass lies mostly on pixels
+// holding no count. Instead each pixel keeps the share of its contacts that
+// is signal in expectation: with E the expected balanced value of its
+// distance (cis) or chromosome pair (trans), E = c + (1 - phi) T on average,
+//
+//     C_ij = B_ij (1 - c / E) / (1 - phi),
+//
+// which equals T in expectation along every diagonal and every trans block,
+// keeps the matrix sparse and non-negative and does not amplify the counting
+// noise. Values are scaled by `scale`; invalid bins are empty.
+[[nodiscard]] CsrMatrix correct(const CsrMatrix& matrix, const std::vector<CutInterval>& bins,
+                                const Balancing& balancing, double c, double phi,
+                                double scale);
 
 }  // namespace hicx::random_ligation
 

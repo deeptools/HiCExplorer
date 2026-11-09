@@ -516,11 +516,87 @@ Estimate estimate_reference(const CsrMatrix& target, const CsrMatrix& reference,
     return est;
 }
 
-CsrMatrix correct(const CsrMatrix& matrix, const Balancing& balancing, double c, double phi,
-                  double scale) {
+Expected expected_values(const CsrMatrix& matrix, const std::vector<CutInterval>& bins,
+                         const Balancing& balancing) {
+    std::vector<std::string> names;
+    Expected out;
+    out.chrom = chromosome_index(bins, &names);
+    const auto n_chrom = names.size();
+    const std::size_t n = bins.size();
+    // Position of each bin within its chromosome and the chromosome lengths.
+    out.position.assign(n, 0);
+    std::vector<std::int64_t> length(n_chrom, 0);
+    for (std::size_t i = 0; i < n; ++i) {
+        out.position[i] = length[static_cast<std::size_t>(out.chrom[i])]++;
+    }
+    out.cis.resize(n_chrom);
+    for (std::size_t c = 0; c < n_chrom; ++c) {
+        out.cis[c].assign(static_cast<std::size_t>(length[c]), 0.0);
+    }
+    out.n_chrom = static_cast<std::int64_t>(n_chrom);
+    out.trans.assign(n_chrom * n_chrom, 0.0);
+    const bool upper = matrix.symmetry() == Symmetry::UpperTriangle;
+    matrix.for_each_stored([&](std::int64_t i, std::int64_t j, double v) {
+        const auto a = static_cast<std::size_t>(i);
+        const auto b = static_cast<std::size_t>(j);
+        if (!balancing.valid[a] || !balancing.valid[b]) {
+            return;
+        }
+        const double value = v * balancing.weights[a] * balancing.weights[b];
+        const auto ca = static_cast<std::size_t>(out.chrom[a]);
+        const auto cb = static_cast<std::size_t>(out.chrom[b]);
+        if (ca == cb) {
+            const auto d = static_cast<std::size_t>(
+                std::abs(out.position[a] - out.position[b]));
+            // per unordered pair at distance d
+            out.cis[ca][d] += (upper || a <= b) ? value : 0.0;
+        } else {
+            out.trans[ca * n_chrom + cb] += value;
+            if (upper) {
+                out.trans[cb * n_chrom + ca] += value;
+            }
+        }
+    });
+    // Divide by the number of valid pairs.
+    std::vector<std::vector<char>> valid_in(n_chrom);
+    std::vector<double> valid_count(n_chrom, 0.0);
+    for (std::size_t c = 0; c < n_chrom; ++c) {
+        valid_in[c].assign(static_cast<std::size_t>(length[c]), 0);
+    }
+    for (std::size_t i = 0; i < n; ++i) {
+        if (balancing.valid[i]) {
+            valid_in[static_cast<std::size_t>(out.chrom[i])]
+                    [static_cast<std::size_t>(out.position[i])] = 1;
+            valid_count[static_cast<std::size_t>(out.chrom[i])] += 1.0;
+        }
+    }
+    for (std::size_t c = 0; c < n_chrom; ++c) {
+        const auto L = static_cast<std::size_t>(length[c]);
+        for (std::size_t d = 0; d < L; ++d) {
+            double pairs = 0.0;
+            for (std::size_t p = 0; p + d < L; ++p) {
+                pairs += (valid_in[c][p] && valid_in[c][p + d]) ? 1.0 : 0.0;
+            }
+            out.cis[c][d] = pairs > 0.0 ? out.cis[c][d] / pairs : 0.0;
+        }
+        for (std::size_t c2 = 0; c2 < n_chrom; ++c2) {
+            if (c2 != c) {
+                const double pairs = valid_count[c] * valid_count[c2];
+                out.trans[c * n_chrom + c2] =
+                    pairs > 0.0 ? out.trans[c * n_chrom + c2] / pairs : 0.0;
+            }
+        }
+    }
+    return out;
+}
+
+CsrMatrix correct(const CsrMatrix& matrix, const std::vector<CutInterval>& bins,
+                  const Balancing& balancing, double c, double phi, double scale) {
     if (!(phi < 1.0)) {
         throw std::runtime_error("the random-ligation fraction must be below 1");
     }
+    const Expected expected = expected_values(matrix, bins, balancing);
+    const auto n_chrom = static_cast<std::size_t>(expected.n_chrom);
     const auto rows = static_cast<std::size_t>(matrix.rows());
     std::vector<std::int64_t> indptr(rows + 1, 0);
     std::vector<std::int32_t> indices;
@@ -532,14 +608,22 @@ CsrMatrix correct(const CsrMatrix& matrix, const Balancing& balancing, double c,
     const auto& in_val = matrix.data();
     for (std::size_t i = 0; i < rows; ++i) {
         if (balancing.valid[i]) {
+            const auto ci = static_cast<std::size_t>(expected.chrom[i]);
             for (auto k = in_ptr[i]; k < in_ptr[i + 1]; ++k) {
                 const auto j = static_cast<std::size_t>(in_idx[static_cast<std::size_t>(k)]);
                 if (!balancing.valid[j]) {
                     continue;
                 }
+                const auto cj = static_cast<std::size_t>(expected.chrom[j]);
+                const double e =
+                    ci == cj ? expected.cis[ci][static_cast<std::size_t>(std::abs(
+                                   expected.position[i] - expected.position[j]))]
+                             : expected.trans[ci * n_chrom + cj];
+                // Share of the pixel that is signal in expectation.
+                const double keep = e > c ? 1.0 - c / e : 0.0;
                 const double b = in_val[static_cast<std::size_t>(k)] * balancing.weights[i] *
                                  balancing.weights[j];
-                const double v = (b - c) / (1.0 - phi) * scale;
+                const double v = b * keep / (1.0 - phi) * scale;
                 if (v > 0.0) {
                     indices.push_back(static_cast<std::int32_t>(j));
                     data.push_back(v);

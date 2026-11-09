@@ -50,9 +50,11 @@ const char* const kHelp =
     "                        Raw-count matrix of a library of the same cell type with\n"
     "                        the same bins. phi is then the excess over this library.\n"
     "  --outFileName OUTFILENAME, -o OUTFILENAME\n"
-    "                        Write the corrected, balanced matrix (cool). Values are\n"
-    "                        (B - c) / (1 - phi), B the balanced matrix, scaled to the\n"
-    "                        mean raw coverage; values <= 0 are dropped.\n"
+    "                        Write the corrected, balanced matrix (cool). Each pixel\n"
+    "                        keeps the share of its contacts that is signal in\n"
+    "                        expectation, B (1 - c / E) / (1 - phi), with E the expected\n"
+    "                        value of its distance or chromosome pair, scaled to the\n"
+    "                        mean raw coverage.\n"
     "  --report REPORT       Write the estimate as JSON.\n"
     "  --chromosomes CHROMOSOMES [CHROMOSOMES ...]\n"
     "                        Chromosomes to use; the others are masked. (Default: all.)\n"
@@ -240,7 +242,8 @@ int main(int argc, char** argv) {
             mean_coverage /= static_cast<double>(balancing.n_valid);
             hicx::MatrixData out;
             out.matrix =
-                rl::correct(target.matrix, balancing, estimate.c, estimate.phi, mean_coverage);
+                rl::correct(target.matrix, target.cut_intervals, balancing, estimate.c,
+                            estimate.phi, mean_coverage);
             out.cut_intervals = target.cut_intervals;
             for (std::size_t i = 0; i < balancing.valid.size(); ++i) {
                 if (!balancing.valid[i]) {

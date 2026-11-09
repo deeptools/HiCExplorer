@@ -201,18 +201,36 @@ TEST_CASE("random_ligation: thinning splits every count") {
     CHECK(half / total == doctest::Approx(0.5).epsilon(0.01));
 }
 
-TEST_CASE("random_ligation: correct removes the floor from the balanced values") {
+TEST_CASE("random_ligation: correct restores every diagonal and trans block") {
     const auto bins = make_bins();
     const auto truth = true_map();
     const double phi = 0.3;
     const rl::Options options = test_options();
     const hicx::CsrMatrix m = observed(truth, phi, false);
     const rl::Balancing b = rl::balance(m, rl::valid_bins(m, bins, {}, options), options);
-    const hicx::CsrMatrix c = rl::correct(m, b, phi / kN, phi, 1.0);
-    double worst = 0.0;
+    const hicx::CsrMatrix c = rl::correct(m, bins, b, phi / kN, phi, 1.0);
+    // Sums per cis distance (per chromosome) and per trans block, corrected vs truth.
+    std::vector<double> got(kChroms * kBinsPerChrom + kChroms * kChroms, 0.0);
+    std::vector<double> want(got.size(), 0.0);
+    auto key = [](int i, int j) {
+        const int ci = i / kBinsPerChrom;
+        const int cj = j / kBinsPerChrom;
+        return ci == cj ? ci * kBinsPerChrom + std::abs(i - j)
+                        : kChroms * kBinsPerChrom + ci * kChroms + cj;
+    };
     c.for_each_upper([&](std::int64_t i, std::int64_t j, double x) {
-        worst = std::max(worst,
-                         std::abs(x / truth[static_cast<std::size_t>(i) * kN + j] - 1.0));
+        got[key(static_cast<int>(i), static_cast<int>(j))] += x;
     });
+    for (int i = 0; i < kN; ++i) {
+        for (int j = i; j < kN; ++j) {
+            want[key(i, j)] += truth[static_cast<std::size_t>(i) * kN + j];
+        }
+    }
+    double worst = 0.0;
+    for (std::size_t k = 0; k < got.size(); ++k) {
+        if (want[k] > 0.0) {
+            worst = std::max(worst, std::abs(got[k] / want[k] - 1.0));
+        }
+    }
     CHECK(worst < 1e-8);
 }
