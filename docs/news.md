@@ -11,6 +11,9 @@ New tools:
 - `hicChainSV` links junction calls into the paths of a rearranged chromosome: two junctions that share a reference segment between a right-facing and a left-facing breakend are linked when the Hi-C contacts between their outer breakends are enriched over shifted control windows. The links give templated insertions, segment links and adjacent deletions, and are followed into chains.
 - `hicPrepareVariantBam` turns the two per-mate alignment files of a Hi-C library into one paired, mate-fixed, coordinate sorted and duplicate-marked BAM for variant calling. It masks the bases next to soft clips (base quality 2), because they are unreliable at ligation junctions. The records are those of the samtools `fixmate -m`, `sort` and `markdup` pipeline.
 - `hicMoleculeWalks` reconstructs the walk of every ligation molecule from Hi-C read pairs, long reads or HiPore-C fragment tables: the ordered segments of the molecule, joined by ligations, genomic junctions, mate gaps, read gaps and fold-backs. From the walks it calls genomic junctions (single linkage clustering, support by distinct molecules, the number of molecules with three or more loci), the contacts of the rearranged allele of every called junction, and pairs of junctions on one molecule. The four output files equal those of `caller/molecule_walks.py` of the Hi-C discarded reads work.
+- `hicMatrixSV` scores structural variant junctions from read-level calling against the balanced contact matrix
+  and detects matrix-only candidates (translocations, deletions, duplications, inversions).
+  The balanced and raw counts of a pixel come together from the new `for_each_balanced_raw_pixel_chunk` of the cool layer.
 
 ### Release 4.0.0
 **November 2026**

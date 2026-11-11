@@ -69,6 +69,8 @@ add_executable(hicx_tests
     test_qc_report_api.cpp
     test_matrix_qc.cpp
     test_matrix_qc_report.cpp
+    test_cool_balanced_raw.cpp
+    test_matrix_sv.cpp
     test_tool_list.cpp
     test_cpython_oracles.cpp
     # The computational cores of hicDifferentialAnalysis, of hicDetectStripes
@@ -193,6 +195,11 @@ add_test(NAME hicChainSV_cli
 add_test(NAME hicMatrixQC_cli
          COMMAND ${HICX_BASH} "${CMAKE_CURRENT_SOURCE_DIR}/cli/hicMatrixQC_cli.sh"
                  $<TARGET_FILE:hicMatrixQC> $<TARGET_FILE:hicBuildMatrix> "${HICX_TEST_DATA}")
+
+# hicMatrixSV (no Python counterpart): the command line on synthetic balanced coolers.
+add_test(NAME hicMatrixSV_cli
+         COMMAND ${HICX_BASH} "${CMAKE_CURRENT_SOURCE_DIR}/cli/hicMatrixSV_cli.sh"
+                 $<TARGET_FILE:hicMatrixSV> $<TARGET_FILE:sv_fixture_gen>)
 
 # hicDetectStripes against Stripenn's own output on a small synthetic cooler.
 add_test(NAME hicDetectStripes_oracle
@@ -337,6 +344,10 @@ add_test(NAME hicAggregateContacts_no_plot
                  -DDATA=${CMAKE_CURRENT_SOURCE_DIR}/../../hicexplorer/test/test_data
                  -DOUT=${CMAKE_CURRENT_BINARY_DIR}/hicAggregateContacts_no_plot
                  -P ${CMAKE_CURRENT_SOURCE_DIR}/check_aggregate_contacts_no_plot.cmake)
+
+# Test-only generator of the synthetic balanced coolers of hicMatrixSV (sv_fixture.hpp).
+add_executable(sv_fixture_gen sv_fixture_gen.cpp)
+target_link_libraries(sv_fixture_gen PRIVATE hicx::core hicx_compile_options)
 
 # Not a HiCExplorer tool: the smallest driver that exercises the tier 0 file
 # layer end to end, used by cpp/scripts/equiv.py against its Python twin

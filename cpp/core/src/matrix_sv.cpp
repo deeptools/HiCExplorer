@@ -1,0 +1,1695 @@
+// hicMatrixSV: see matrix_sv.hpp and docs/tools/hicMatrixSV.md.
+
+#include "hicx/matrix_sv.hpp"
+
+#include <algorithm>
+#include <array>
+#include <cmath>
+#include <chrono>
+#include <cstdio>
+#include <cstdlib>
+#include <fstream>
+#include <limits>
+#include <map>
+#include <memory>
+#include <optional>
+#include <set>
+#include <sstream>
+#include <span>
+#include <stdexcept>
+#include <string>
+#include <tuple>
+#include <vector>
+
+#include "hicx/cool_adapter.hpp"
+#include "hicx/matrix_qc.hpp"
+#include "hicx/parallel.hpp"
+#include "hicx/read_bed.hpp"
+#include "hicx/stats_ops.hpp"
+#include "hicx/version.hpp"
+
+namespace hicx::matrixsv {
+
+namespace {
+
+using std::int64_t;
+constexpr double kNaN = std::numeric_limits<double>::quiet_NaN();
+constexpr int kL = 0;
+constexpr int kR = 1;
+
+// ---------------------------------------------------------------------------------------------
+// Junction input
+
+struct Junction {
+    std::string chrom1;
+    int64_t pos1 = 0;
+    int side1 = kL;
+    std::string chrom2;
+    int64_t pos2 = 0;
+    int side2 = kL;
+    std::string type;
+    int64_t support = 1;
+    std::string partners1 = "NA";
+    std::string partners2 = "NA";
+    std::vector<std::string> extra;
+};
+
+struct JunctionTable {
+    std::vector<Junction> junctions;
+    std::vector<std::string> extra_names;
+};
+
+[[noreturn]] void fail(const std::string& message) { throw std::runtime_error(message); }
+
+int64_t parse_int(const std::string& text, const std::string& what) {
+    char* end = nullptr;
+    const double value = std::strtod(text.c_str(), &end);
+    if (end == text.c_str() || !std::isfinite(value)) {
+        fail("cannot read " + what + " from '" + text + "'");
+    }
+    return static_cast<int64_t>(std::llround(value));
+}
+
+int parse_side(const std::string& text) {
+    if (text == "L") return kL;
+    if (text == "R") return kR;
+    fail("a side must be L or R, found '" + text + "'");
+}
+
+char side_char(int side) { return side == kL ? 'L' : 'R'; }
+
+JunctionTable read_junctions(const std::string& path, const std::string& format) {
+    std::ifstream in(path);
+    if (!in) {
+        fail("cannot read the junction file " + path);
+    }
+    JunctionTable table;
+    const bool bedpe = format == "bedpe";
+    std::string line;
+    std::vector<std::string> header;
+    size_t line_number = 0;
+    while (std::getline(in, line)) {
+        ++line_number;
+        if (!line.empty() && line.back() == '\r') line.pop_back();
+        if (readbed::is_comment_line(line)) continue;
+        const std::vector<std::string> f = readbed::split_line(line, false);
+        const std::string where = path + " line " + std::to_string(line_number);
+        if (!bedpe && f[0] == "chrom1") {
+            header = f;
+            continue;
+        }
+        Junction j;
+        if (bedpe) {
+            if (f.size() < 10) fail(where + ": a BEDPE line needs 10 columns");
+            // A breakend at the interval of the pair: side L (strand +) is the bin end - 1,
+            // side R (strand -) the interval start, so a one-base interval keeps its base.
+            j.side1 = f[8] == "+" ? kL : (f[8] == "-" ? kR : -1);
+            j.side2 = f[9] == "+" ? kL : (f[9] == "-" ? kR : -1);
+            if (j.side1 < 0 || j.side2 < 0) fail(where + ": the strands must be + or -");
+            j.chrom1 = f[0];
+            j.chrom2 = f[3];
+            j.pos1 = parse_int(j.side1 == kL ? f[2] : f[1], "a position");
+            if (j.side1 == kL) --j.pos1;
+            j.pos2 = parse_int(j.side2 == kL ? f[5] : f[4], "a position");
+            if (j.side2 == kL) --j.pos2;
+            double score = 1;
+            char* end = nullptr;
+            const double s = std::strtod(f[7].c_str(), &end);
+            if (end != f[7].c_str() && std::isfinite(s)) score = s;
+            j.support = static_cast<int64_t>(std::llround(score));
+            j.type = "NA";
+            j.extra.push_back(f[6]);
+            for (size_t k = 10; k < f.size(); ++k) j.extra.push_back(f[k]);
+            if (table.extra_names.empty()) {
+                table.extra_names.push_back("name");
+                for (size_t k = 10; k < f.size(); ++k) table.extra_names.push_back("bedpe" + std::to_string(k));
+            }
+        } else {
+            if (f.size() < 8) fail(where + ": a junction line needs at least 8 columns");
+            j.chrom1 = f[0];
+            j.pos1 = parse_int(f[1], "pos1");
+            j.side1 = parse_side(f[2]);
+            j.chrom2 = f[3];
+            j.pos2 = parse_int(f[4], "pos2");
+            j.side2 = parse_side(f[5]);
+            j.type = f[6];
+            j.support = parse_int(f[7], "support_dedup");
+            if (f.size() > 10) j.partners1 = f[10];
+            if (f.size() > 11) j.partners2 = f[11];
+            std::vector<size_t> passthrough = {8, 9};
+            for (size_t k = 12; k < std::max<size_t>(f.size(), header.size()); ++k) passthrough.push_back(k);
+            for (const size_t k : passthrough) {
+                j.extra.push_back(k < f.size() ? f[k] : "NA");
+            }
+            if (table.extra_names.empty()) {
+                for (const size_t k : passthrough) {
+                    table.extra_names.push_back(k < header.size() && !header[k].empty()
+                                                    ? header[k]
+                                                    : (k == 8 ? "support_reads"
+                                                              : (k == 9 ? "gap" : "extra" + std::to_string(k))));
+                }
+            }
+        }
+        table.junctions.push_back(std::move(j));
+    }
+    return table;
+}
+
+// ---------------------------------------------------------------------------------------------
+// One resolution: layout, weights, expected values
+
+struct Sums {
+    double o = 0;  // balanced observed
+    double e = 0;  // expected (balanced scale)
+    double r = 0;  // raw observed
+    double q = 0;  // expected on the raw scale
+    double v = 0;  // valid pixel positions
+};
+
+Sums operator+(const Sums& a, const Sums& b) {
+    return {a.o + b.o, a.e + b.e, a.r + b.r, a.q + b.q, a.v + b.v};
+}
+Sums operator-(const Sums& a, const Sums& b) {
+    return {a.o - b.o, a.e - b.e, a.r - b.r, a.q - b.q, a.v - b.v};
+}
+
+struct Resolution {
+    int64_t res = 0;
+    std::string uri;
+    std::shared_ptr<CoolFile> cool;
+    matrixqc::Layout layout;
+    std::optional<CoolCorrection> correction;
+    std::vector<double> mult;     // balanced = raw * mult_i * mult_j; 0 for a masked bin
+    std::vector<char> valid;
+    std::vector<int> chrom_of_bin;
+    std::vector<double> diag_expected;   // by offset in bins
+    std::vector<double> trans_expected;  // chromosome a * nchrom + b
+    int n = 5;
+
+    // The chromosomes are numbered as in the matrix of the first (finest) resolution; a chromosome
+    // that this file lacks has no bins.
+    std::vector<int64_t> cfirst, cbins, clen;
+    [[nodiscard]] size_t nchrom() const { return cbins.size(); }
+    [[nodiscard]] int64_t chrom_bins(size_t c) const { return cbins[c]; }
+    [[nodiscard]] int64_t first(size_t c) const { return cfirst[c]; }
+    [[nodiscard]] int64_t length(size_t c) const { return clen[c]; }
+};
+
+struct Config {
+    Options opt;
+    std::vector<Resolution> res;  // ascending bin size
+    std::vector<std::string> chroms;
+};
+
+void load_resolution(Resolution& rd, const Options& opt, unsigned threads, const std::vector<std::string>& master) {
+    rd.cool = std::make_shared<CoolFile>(rd.uri);
+    const std::optional<matrixqc::Layout> layout = matrixqc::layout_of(*rd.cool);
+    if (!layout.has_value()) fail(rd.uri + ": the bins are not of a fixed size");
+    rd.layout = *layout;
+    rd.res = layout->resolution;
+    CoolLoadOptions load;
+    load.correction_factor_table = opt.weight_column;
+    rd.correction = cool_correction(*rd.cool, load);
+    if (!rd.correction.has_value()) {
+        fail(rd.uri + ": no balancing weights in the bin column '" + opt.weight_column +
+             "'; hicMatrixSV scores balanced matrices");
+    }
+    const int64_t bins = layout->bins();
+    rd.mult.assign(static_cast<size_t>(bins), 0.0);
+    rd.valid.assign(static_cast<size_t>(bins), 0);
+    const bool divide = rd.correction->op == '/';
+    for (int64_t b = 0; b < bins; ++b) {
+        const double f = rd.correction->factors[static_cast<size_t>(b)];
+        if (std::isfinite(f) && f > 0) {
+            rd.mult[static_cast<size_t>(b)] = divide ? 1.0 / f : f;
+            rd.valid[static_cast<size_t>(b)] = 1;
+        }
+    }
+    const size_t nc = layout->names.size();
+    const auto local_bins = [&](size_t c) { return layout->first_bin[c + 1] - layout->first_bin[c]; };
+    rd.chrom_of_bin.assign(static_cast<size_t>(bins), 0);
+    for (size_t c = 0; c < nc; ++c) {
+        for (int64_t b = layout->first_bin[c]; b < layout->first_bin[c + 1]; ++b) {
+            rd.chrom_of_bin[static_cast<size_t>(b)] = static_cast<int>(c);
+        }
+    }
+
+    // Expected values. Row blocks of a size that depends only on the file (about 4e6 pixels), so that the sums, and with them the
+    // output, do not depend on the number of threads.
+    const double avg_px = static_cast<double>(std::max<int64_t>(1, rd.cool->nnz())) / static_cast<double>(std::max<int64_t>(1, bins));
+    const int64_t kRows = std::clamp<int64_t>(static_cast<int64_t>(4.0e6 / std::max(1.0, avg_px)), 64, 8192);
+    struct Task {
+        size_t chrom;
+        int64_t r0, r1;
+    };
+    std::vector<Task> tasks;
+    for (size_t c = 0; c < nc; ++c) {
+        for (int64_t r = layout->first_bin[c]; r < layout->first_bin[c + 1]; r += kRows) {
+            tasks.push_back({c, r, std::min(r + kRows, layout->first_bin[c + 1])});
+        }
+    }
+    struct Partial {
+        std::vector<double> diag;
+        std::vector<double> trans;
+    };
+    std::vector<Partial> partial(tasks.size());
+    parallel_for(tasks.size(), threads, [&](size_t t) {
+        const Task& task = tasks[t];
+        Partial& p = partial[t];
+        const int64_t first = layout->first_bin[task.chrom];
+        p.diag.assign(static_cast<size_t>(local_bins(task.chrom)), 0.0);
+        p.trans.assign(nc, 0.0);
+        for_each_balanced_raw_pixel_chunk(
+            *rd.cool, rd.correction, task.r0, task.r1, first, bins, [&](const RawBalancedChunk& chunk) {
+                for (size_t k = 0; k < chunk.bin1.size(); ++k) {
+                    const int64_t i = chunk.bin1[k];
+                    const int64_t j = chunk.bin2[k];
+                    if (j < i) continue;
+                    const int cj = rd.chrom_of_bin[static_cast<size_t>(j)];
+                    if (static_cast<size_t>(cj) == task.chrom) {
+                        p.diag[static_cast<size_t>(j - i)] += chunk.balanced[k];
+                    } else {
+                        p.trans[static_cast<size_t>(cj)] += chunk.balanced[k];
+                    }
+                }
+            });
+    });
+    std::vector<double> diag_sum;
+    std::vector<double> trans_sum(nc * nc, 0.0);
+    {
+        size_t t = 0;
+        for (size_t c = 0; c < nc; ++c) {
+            std::vector<double> chrom_diag(static_cast<size_t>(local_bins(c)), 0.0);
+            for (; t < tasks.size() && tasks[t].chrom == c; ++t) {
+                for (size_t k = 0; k < chrom_diag.size(); ++k) chrom_diag[k] += partial[t].diag[k];
+                for (size_t d = 0; d < nc; ++d) trans_sum[c * nc + d] += partial[t].trans[d];
+            }
+            if (diag_sum.size() < chrom_diag.size()) diag_sum.resize(chrom_diag.size(), 0.0);
+            for (size_t k = 0; k < chrom_diag.size(); ++k) diag_sum[k] += chrom_diag[k];
+        }
+    }
+    // Pixel positions with both bins valid, per offset: integers, so the order does not matter.
+    const size_t longest = diag_sum.size();
+    std::vector<int64_t> diag_count(longest, 0);
+    constexpr size_t kOffsets = 512;
+    const size_t slices = (longest + kOffsets - 1) / kOffsets;
+    std::vector<std::vector<int64_t>> slice_count(slices);
+    parallel_for(slices, threads, [&](size_t s) {
+        const size_t k0 = s * kOffsets;
+        const size_t k1 = std::min(longest, k0 + kOffsets);
+        slice_count[s].assign(k1 - k0, 0);
+        for (size_t c = 0; c < nc; ++c) {
+            const char* v = rd.valid.data() + layout->first_bin[c];
+            const size_t len = static_cast<size_t>(local_bins(c));
+            for (size_t k = k0; k < k1 && k < len; ++k) {
+                int64_t count = 0;
+                for (size_t i = 0; i + k < len; ++i) count += v[i] & v[i + k];
+                slice_count[s][k - k0] += count;
+            }
+        }
+    });
+    rd.diag_expected.assign(longest, 0.0);
+    for (size_t s = 0; s < slices; ++s) {
+        for (size_t k = 0; k < slice_count[s].size(); ++k) diag_count[s * kOffsets + k] = slice_count[s][k];
+    }
+    for (size_t k = 0; k < longest; ++k) {
+        rd.diag_expected[k] = diag_count[k] > 0 ? diag_sum[k] / static_cast<double>(diag_count[k]) : 0.0;
+    }
+    std::vector<int64_t> valid_bins(nc, 0);
+    for (size_t c = 0; c < nc; ++c) {
+        for (int64_t b = layout->first_bin[c]; b < layout->first_bin[c + 1]; ++b) {
+            valid_bins[c] += rd.valid[static_cast<size_t>(b)];
+        }
+    }
+    std::vector<double> local_trans(nc * nc, 0.0);
+    for (size_t a = 0; a < nc; ++a) {
+        for (size_t b = a + 1; b < nc; ++b) {
+            const double pairs = static_cast<double>(valid_bins[a]) * static_cast<double>(valid_bins[b]);
+            local_trans[a * nc + b] = pairs > 0 ? trans_sum[a * nc + b] / pairs : 0.0;
+        }
+    }
+    // renumber the chromosomes as in the master list
+    const size_t mc = master.size();
+    rd.cfirst.assign(mc, 0);
+    rd.cbins.assign(mc, 0);
+    rd.clen.assign(mc, 0);
+    std::vector<int> local_of(mc, -1);
+    for (size_t m = 0; m < mc; ++m) {
+        for (size_t c = 0; c < nc; ++c) {
+            if (layout->names[c] == master[m]) {
+                local_of[m] = static_cast<int>(c);
+                rd.cfirst[m] = layout->first_bin[c];
+                rd.cbins[m] = local_bins(c);
+                rd.clen[m] = layout->lengths[c];
+            }
+        }
+    }
+    rd.trans_expected.assign(mc * mc, 0.0);
+    for (size_t a = 0; a < mc; ++a) {
+        for (size_t b = 0; b < mc; ++b) {
+            if (local_of[a] >= 0 && local_of[b] >= 0) {
+                rd.trans_expected[a * mc + b] = local_trans[static_cast<size_t>(local_of[a]) * nc + static_cast<size_t>(local_of[b])];
+            }
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------------------------
+// Pixel rows held in memory (CSR), so that many windows of the same rows need one read
+
+struct RowCache {
+    int64_t row0 = 0, row1 = 0;
+    std::vector<int64_t> indptr;  // row1 - row0 + 1
+    std::vector<int32_t> col;     // sorted within a row
+    std::vector<double> raw, bal;
+
+    // f(row, col, raw, balanced) for the pixels in rows [r0, r1) and columns [c0, c1)
+    template <class F>
+    void visit(int64_t r0, int64_t r1, int64_t c0, int64_t c1, F&& f) const {
+        for (int64_t r = std::max(r0, row0); r < std::min(r1, row1); ++r) {
+            const size_t begin = static_cast<size_t>(indptr[static_cast<size_t>(r - row0)]);
+            const size_t end = static_cast<size_t>(indptr[static_cast<size_t>(r - row0) + 1]);
+            size_t k = static_cast<size_t>(std::lower_bound(col.begin() + static_cast<std::ptrdiff_t>(begin),
+                                                             col.begin() + static_cast<std::ptrdiff_t>(end),
+                                                             static_cast<int32_t>(c0)) -
+                                           col.begin());
+            for (; k < end && col[k] < c1; ++k) f(r, static_cast<int64_t>(col[k]), raw[k], bal[k]);
+        }
+    }
+};
+
+// The pixels of rows [r0, r1) with a column in [c0, c1), read through the cool layer.
+RowCache load_rows(const Resolution& rd, int64_t r0, int64_t r1, int64_t c0, int64_t c1) {
+    std::vector<int32_t> rr, cc;
+    std::vector<double> rw, bl;
+    for_each_balanced_raw_pixel_chunk(*rd.cool, rd.correction, r0, r1, c0, c1, [&](const RawBalancedChunk& chunk) {
+        for (size_t k = 0; k < chunk.bin1.size(); ++k) {
+            rr.push_back(static_cast<int32_t>(chunk.bin1[k]));
+            cc.push_back(static_cast<int32_t>(chunk.bin2[k]));
+            rw.push_back(chunk.raw[k]);
+            bl.push_back(chunk.balanced[k]);
+        }
+    });
+    RowCache c;
+    c.row0 = r0;
+    c.row1 = r1;
+    c.indptr.assign(static_cast<size_t>(r1 - r0) + 1, 0);
+    for (const int32_t r : rr) ++c.indptr[static_cast<size_t>(r - r0) + 1];
+    for (size_t k = 1; k < c.indptr.size(); ++k) c.indptr[k] += c.indptr[k - 1];
+    std::vector<int64_t> next(c.indptr.begin(), c.indptr.end() - 1);
+    c.col.resize(rr.size());
+    c.raw.resize(rr.size());
+    c.bal.resize(rr.size());
+    for (size_t k = 0; k < rr.size(); ++k) {
+        const size_t at = static_cast<size_t>(next[static_cast<size_t>(rr[k] - r0)]++);
+        c.col[at] = cc[k];
+        c.raw[at] = rw[k];
+        c.bal[at] = bl[k];
+    }
+    for (size_t r = 0; r + 1 < c.indptr.size(); ++r) {
+        const size_t begin = static_cast<size_t>(c.indptr[r]);
+        const size_t end = static_cast<size_t>(c.indptr[r + 1]);
+        if (std::is_sorted(c.col.begin() + static_cast<std::ptrdiff_t>(begin), c.col.begin() + static_cast<std::ptrdiff_t>(end))) continue;
+        std::vector<size_t> idx(end - begin);
+        for (size_t k = 0; k < idx.size(); ++k) idx[k] = begin + k;
+        std::stable_sort(idx.begin(), idx.end(), [&](size_t x, size_t y) { return c.col[x] < c.col[y]; });
+        std::vector<int32_t> col2;
+        std::vector<double> raw2, bal2;
+        for (const size_t k : idx) {
+            col2.push_back(c.col[k]);
+            raw2.push_back(c.raw[k]);
+            bal2.push_back(c.bal[k]);
+        }
+        std::copy(col2.begin(), col2.end(), c.col.begin() + static_cast<std::ptrdiff_t>(begin));
+        std::copy(raw2.begin(), raw2.end(), c.raw.begin() + static_cast<std::ptrdiff_t>(begin));
+        std::copy(bal2.begin(), bal2.end(), c.bal.begin() + static_cast<std::ptrdiff_t>(begin));
+    }
+    return c;
+}
+
+// ---------------------------------------------------------------------------------------------
+// A dense block of one chromosome pair with prefix sums
+
+struct Block {
+    int64_t row0 = 0, col0 = 0, nr = 0, nc = 0;
+    std::vector<Sums> prefix;  // (nr + 1) * (nc + 1)
+    std::vector<Sums> cells;   // optional, nr * nc
+    std::vector<float> obs_cell, exp_cell;  // optional compact cells (O, E), nr * nc
+
+    [[nodiscard]] const Sums& at(int64_t r, int64_t c) const {
+        return prefix[static_cast<size_t>(r * (nc + 1) + c)];
+    }
+    // The sum over the bins rows [r0, r1) and columns [c0, c1), clipped to the block.
+    [[nodiscard]] Sums rect(int64_t r0, int64_t r1, int64_t c0, int64_t c1) const {
+        r0 = std::clamp(r0 - row0, int64_t{0}, nr);
+        r1 = std::clamp(r1 - row0, int64_t{0}, nr);
+        c0 = std::clamp(c0 - col0, int64_t{0}, nc);
+        c1 = std::clamp(c1 - col0, int64_t{0}, nc);
+        if (r1 <= r0 || c1 <= c0) return {};
+        return at(r1, c1) - at(r0, c1) - at(r1, c0) + at(r0, c0);
+    }
+};
+
+double expected_at(const Resolution& rd, int ca, int cb, int64_t i, int64_t j) {
+    if (ca == cb) {
+        const int64_t k = j >= i ? j - i : i - j;
+        return rd.diag_expected[static_cast<size_t>(k)];
+    }
+    return rd.trans_expected[static_cast<size_t>(ca) * rd.nchrom() + static_cast<size_t>(cb)];
+}
+
+// Rows [r0, r1) of chromosome ca, columns [c0, c1) of chromosome cb (global bins), ca <= cb.
+// For a chromosome with itself only the upper triangle carries pixels.
+Block build_block(const Resolution& rd, int ca, int cb, int64_t r0, int64_t r1, int64_t c0, int64_t c1,
+                  bool keep_cells, bool keep_oe = false, const RowCache* cache = nullptr) {
+    Block b;
+    b.row0 = r0;
+    b.col0 = c0;
+    b.nr = r1 - r0;
+    b.nc = c1 - c0;
+    b.prefix.assign(static_cast<size_t>((b.nr + 1) * (b.nc + 1)), Sums{});
+    const auto add = [&](int64_t i, int64_t j, double raw, double balanced) {
+        Sums& s = b.prefix[static_cast<size_t>((i - r0 + 1) * (b.nc + 1) + (j - c0 + 1))];
+        s.o += balanced;
+        s.r += raw;
+    };
+    if (cache != nullptr) {
+        cache->visit(r0, r1, c0, c1, add);
+    } else {
+        for_each_balanced_raw_pixel_chunk(*rd.cool, rd.correction, r0, r1, c0, c1, [&](const RawBalancedChunk& chunk) {
+            for (size_t k = 0; k < chunk.bin1.size(); ++k) add(chunk.bin1[k], chunk.bin2[k], chunk.raw[k], chunk.balanced[k]);
+        });
+    }
+    if (keep_cells) b.cells.assign(static_cast<size_t>(b.nr * b.nc), Sums{});
+    if (keep_oe) {
+        b.obs_cell.assign(static_cast<size_t>(b.nr * b.nc), 0.0F);
+        b.exp_cell.assign(static_cast<size_t>(b.nr * b.nc), 0.0F);
+    }
+    for (int64_t r = 0; r < b.nr; ++r) {
+        const int64_t gi = r0 + r;
+        for (int64_t c = 0; c < b.nc; ++c) {
+            const int64_t gj = c0 + c;
+            Sums& s = b.prefix[static_cast<size_t>((r + 1) * (b.nc + 1) + c + 1)];
+            if (rd.valid[static_cast<size_t>(gi)] && rd.valid[static_cast<size_t>(gj)] &&
+                (ca != cb || gj >= gi)) {
+                const double e = expected_at(rd, ca, cb, gi, gj);
+                s.e = e;
+                s.q = e / (rd.mult[static_cast<size_t>(gi)] * rd.mult[static_cast<size_t>(gj)]);
+                s.v = 1.0;
+            }
+            if (keep_cells) b.cells[static_cast<size_t>(r * b.nc + c)] = s;
+            if (keep_oe) {
+                b.obs_cell[static_cast<size_t>(r * b.nc + c)] = static_cast<float>(s.o);
+                b.exp_cell[static_cast<size_t>(r * b.nc + c)] = static_cast<float>(s.e);
+            }
+            s = s + b.prefix[static_cast<size_t>(r * (b.nc + 1) + c + 1)] +
+                b.prefix[static_cast<size_t>((r + 1) * (b.nc + 1) + c)] -
+                b.prefix[static_cast<size_t>(r * (b.nc + 1) + c)];
+        }
+    }
+    return b;
+}
+
+// The four quadrants around the corner (i, j): index sa * 2 + sb. For a junction inside bin i
+// (boundary false) side L holds the bins i - n + 1 .. i, side R the bins i .. i + n - 1. For a
+// bin boundary i (boundary true; used by the discovery) side L holds the bins i - n .. i - 1
+// and side R the bins i .. i + n - 1, so the sides share no bin.
+std::array<Sums, 4> quadrants(const Block& b, int64_t i, int64_t j, int n, bool boundary) {
+    std::array<Sums, 4> q;
+    const int64_t shift = boundary ? 0 : 1;
+    for (int sa = 0; sa < 2; ++sa) {
+        const int64_t r0 = sa == kL ? i - n + shift : i;
+        for (int sb = 0; sb < 2; ++sb) {
+            const int64_t c0 = sb == kL ? j - n + shift : j;
+            q[static_cast<size_t>(sa * 2 + sb)] = b.rect(r0, r0 + n, c0, c0 + n);
+        }
+    }
+    return q;
+}
+
+// The spread of the enrichment in the n x n quadrant with its first row r0 and column c0: the smaller of the
+// fraction of its rows and the fraction of its columns whose obs/exp is above `level`. An isolated hot pixel
+// or a narrow stripe fills one row or one column only.
+double spread_of(const Block& b, int64_t r0, int64_t c0, int n, double level) {
+    int rows = 0, cols = 0;
+    for (int k = 0; k < n; ++k) {
+        const Sums row = b.rect(r0 + k, r0 + k + 1, c0, c0 + n);
+        const Sums col = b.rect(r0, r0 + n, c0 + k, c0 + k + 1);
+        if (row.e > 0 && row.o / row.e > level) ++rows;
+        if (col.e > 0 && col.o / col.e > level) ++cols;
+    }
+    return static_cast<double>(std::min(rows, cols)) / static_cast<double>(n);
+}
+
+double oe_of(const Sums& s) { return s.e > 0 ? s.o / s.e : kNaN; }
+double z_of(const Sums& s) { return s.q > 0 ? (s.r - s.q) / std::sqrt(s.q) : kNaN; }
+
+// The decision on the four quadrants of a corner; sa, sb are the sides of the junction.
+// The tested statistic of a corner is s = log(oe_pred) (floored at 0.1): its magnitude is the evidence.
+// The step to the two adjacent quadrants, lr = log(oe_pred) - log(max(oe_adj)), is a separate filter.
+constexpr double kFloorOe = 0.1;
+constexpr double kSpreadLevel = 1.5;  // obs/exp above which a row or column of a quadrant counts as enriched
+
+struct Decision {
+    double oe_pred = kNaN, oe_adj = kNaN, oe_opp = kNaN, z = kNaN, s = kNaN, lr = kNaN;
+    bool masked = false;
+    bool testable = false;  // strict: all four quadrants are at least half valid and have an expectation
+};
+
+Decision decide(const std::array<Sums, 4>& q, int sa, int sb, int n, bool strict) {
+    Decision d;
+    const Sums& pred = q[static_cast<size_t>(sa * 2 + sb)];
+    const Sums& adj1 = q[static_cast<size_t>((1 - sa) * 2 + sb)];
+    const Sums& adj2 = q[static_cast<size_t>(sa * 2 + (1 - sb))];
+    const Sums& opp = q[static_cast<size_t>((1 - sa) * 2 + (1 - sb))];
+    const double half = 0.5 * static_cast<double>(n) * static_cast<double>(n);
+    d.oe_pred = oe_of(pred);
+    const double a1 = oe_of(adj1);
+    const double a2 = oe_of(adj2);
+    d.oe_adj = std::max(std::isnan(a1) ? 0.0 : a1, std::isnan(a2) ? 0.0 : a2);
+    d.oe_opp = oe_of(opp);
+    d.z = z_of(pred);
+    d.masked = pred.v < half;
+    d.testable = !d.masked && pred.e > 0;
+    if (strict) d.testable = d.testable && adj1.v >= half && adj2.v >= half && adj1.e > 0 && adj2.e > 0;
+    if (d.testable) {
+        d.s = std::log(std::max(d.oe_pred, kFloorOe));
+        d.lr = d.s - std::log(std::max(d.oe_adj, kFloorOe));
+    }
+    return d;
+}
+
+// ---------------------------------------------------------------------------------------------
+// Empirical null (Efron): per class the bulk of the statistic is a normal with the median as its
+// centre and 1.4826 x MAD as its scale.
+
+constexpr int kClasses = 16;  // 0: trans; 1 + b: cis, corner distance in [2^b, 2^(b+1)) bins
+
+int corner_class(bool cis, int64_t dist_bins) {
+    if (!cis) return 0;
+    int b = 0;
+    while (b < kClasses - 2 && (int64_t{2} << b) <= dist_bins) ++b;
+    return 1 + b;
+}
+
+struct NullFit {
+    bool ok = false;
+    double centre = 0, scale = 1;
+};
+
+constexpr double kScaleFloor = 0.02;
+
+// -log10 of the upper normal tail at t, also where the tail is below the double range (capped at 1e5).
+double minus_log10_tail(double t) {
+    if (!std::isfinite(t)) return kNaN;
+    if (t < 30.0) {
+        const double p = stats::normal_sf(t);
+        if (p > 1e-300) return std::min(1e5, -std::log10(p));
+    }
+    return std::min(1e5, (0.5 * t * t + std::log(t) + 0.9189385332046727) / 2.302585092994046);
+}
+
+double null_p(const NullFit& f, double s) {
+    if (!f.ok || !std::isfinite(s)) return kNaN;
+    return stats::normal_sf((s - f.centre) / f.scale);
+}
+
+NullFit fit_values(std::vector<double> v) {
+    NullFit f;
+    if (v.size() < 100) return f;
+    std::sort(v.begin(), v.end());
+    const auto median = [](const std::vector<double>& x) {
+        const size_t m = x.size();
+        return m % 2 ? x[m / 2] : 0.5 * (x[m / 2 - 1] + x[m / 2]);
+    };
+    f.centre = median(v);
+    for (double& x : v) x = std::fabs(x - f.centre);
+    std::sort(v.begin(), v.end());
+    f.scale = std::max(kScaleFloor, 1.4826 * median(v));
+    f.ok = true;
+    return f;
+}
+
+constexpr double kHistLo = -6.0, kHistWidth = 0.005;
+constexpr int kHistBins = 3200;  // s from -6 to 10, values outside are clamped
+
+int hist_bin(double s) {
+    return std::clamp(static_cast<int>(std::floor((s - kHistLo) / kHistWidth)), 0, kHistBins - 1);
+}
+
+// Class ids: 0 generic trans, 1..15 cis bands, 16 + a * nchrom + b the trans pair (a, b).
+constexpr int kPairClass = kClasses;
+using Hist = std::map<int, std::vector<uint64_t>>;
+
+double hist_median(const std::vector<uint64_t>& h, uint64_t total, double lo) {
+    const double target = 0.5 * static_cast<double>(total);
+    uint64_t before = 0;
+    for (size_t b = 0; b < h.size(); ++b) {
+        if (static_cast<double>(before + h[b]) >= target && h[b] > 0) {
+            return lo + (static_cast<double>(b) + (target - static_cast<double>(before)) / static_cast<double>(h[b])) * kHistWidth;
+        }
+        before += h[b];
+    }
+    return lo;
+}
+
+NullFit fit_hist(const std::vector<uint64_t>& h) {
+    NullFit f;
+    uint64_t total = 0;
+    for (const uint64_t c : h) total += c;
+    if (total < 1000) return f;
+    f.centre = hist_median(h, total, kHistLo);
+    std::vector<uint64_t> dev(h.size(), 0);
+    for (size_t b = 0; b < h.size(); ++b) {
+        if (h[b] == 0) continue;
+        const double d = std::fabs(kHistLo + (static_cast<double>(b) + 0.5) * kHistWidth - f.centre);
+        dev[std::min(h.size() - 1, static_cast<size_t>(d / kHistWidth))] += h[b];
+    }
+    f.scale = std::max(kScaleFloor, 1.4826 * hist_median(dev, total, 0.0));
+    f.ok = true;
+    return f;
+}
+
+// ---------------------------------------------------------------------------------------------
+// Scoring
+
+struct Score {
+    bool done = false;
+    double oe_pred = kNaN, oe_adj = kNaN, oe_opp = kNaN, z = kNaN, rho = kNaN;
+    double s = kNaN, p = kNaN, q = kNaN, ratio = kNaN, spread = kNaN, nlogp = kNaN;
+    int cls = 0;
+    std::string status = "unscored";
+};
+
+// A junction with the lower end first: (chromosome index, bin position, side) twice.
+struct Oriented {
+    int ca = 0, cb = 0;
+    int64_t pa = 0, pb = 0;
+    int sa = kL, sb = kL;
+};
+
+Oriented orient(int c1, int64_t p1, int s1, int c2, int64_t p2, int s2) {
+    if (c1 > c2 || (c1 == c2 && p1 > p2)) return {c2, c1, p2, p1, s2, s1};
+    return {c1, c2, p1, p2, s1, s2};
+}
+
+double pearson(const std::vector<double>& x, const std::vector<double>& y) {
+    const size_t n = x.size();
+    double mx = 0, my = 0;
+    for (size_t k = 0; k < n; ++k) {
+        mx += x[k];
+        my += y[k];
+    }
+    mx /= static_cast<double>(n);
+    my /= static_cast<double>(n);
+    double sxy = 0, sxx = 0, syy = 0;
+    for (size_t k = 0; k < n; ++k) {
+        sxy += (x[k] - mx) * (y[k] - my);
+        sxx += (x[k] - mx) * (x[k] - mx);
+        syy += (y[k] - my) * (y[k] - my);
+    }
+    return sxx > 0 && syy > 0 ? sxy / std::sqrt(sxx * syy) : kNaN;
+}
+
+// The statistics of one junction at one resolution; q and the status follow once the null is known.
+Score score_core(const Resolution& rd, const Oriented& o, const RowCache* cache) {
+    Score s;
+    s.done = true;
+    const int n = rd.n;
+    const int64_t bins_a = rd.chrom_bins(static_cast<size_t>(o.ca));
+    const int64_t bins_b = rd.chrom_bins(static_cast<size_t>(o.cb));
+    if (o.pa < 0 || o.pb < 0 || o.pa / rd.res >= bins_a || o.pb / rd.res >= bins_b) {
+        s.status = "out_of_range";
+        return s;
+    }
+    const int64_t fa = rd.first(static_cast<size_t>(o.ca));
+    const int64_t fb = rd.first(static_cast<size_t>(o.cb));
+    const int64_t ia = fa + o.pa / rd.res;
+    const int64_t ib = fb + o.pb / rd.res;
+    s.cls = corner_class(o.ca == o.cb, ib - ia);
+    if (o.ca == o.cb && ib - ia < 2 * n) {
+        s.status = "below_resolution";
+        return s;
+    }
+    const int64_t r0 = std::max(fa, ia - n + 1);
+    const int64_t r1 = std::min(fa + bins_a, ia + n);
+    const int64_t c0 = std::max(fb, ib - n + 1);
+    const int64_t c1 = std::min(fb + bins_b, ib + n);
+    const Block block = build_block(rd, o.ca, o.cb, r0, r1, c0, c1, true, false, cache);
+    const std::array<Sums, 4> q = quadrants(block, ia, ib, n, false);
+    const Decision d = decide(q, o.sa, o.sb, n, false);
+    s.oe_pred = d.oe_pred;
+    s.oe_adj = d.oe_adj;
+    s.oe_opp = d.oe_opp;
+    s.z = d.z;
+    s.s = d.s;
+    s.ratio = d.oe_adj > 0 ? d.oe_pred / d.oe_adj : (d.oe_pred > 0 ? std::numeric_limits<double>::infinity() : kNaN);
+    s.spread = spread_of(block, o.sa == kL ? ia - n + 1 : ia, o.sb == kL ? ib - n + 1 : ib, n, kSpreadLevel);
+    // Spearman rho of obs/exp against the derivative distance from the corner.
+    std::vector<double> dist, ratio;
+    const int64_t pr0 = o.sa == kL ? ia - n + 1 : ia;
+    const int64_t pc0 = o.sb == kL ? ib - n + 1 : ib;
+    for (int64_t gi = std::max(pr0, r0); gi < std::min(pr0 + n, r1); ++gi) {
+        for (int64_t gj = std::max(pc0, c0); gj < std::min(pc0 + n, c1); ++gj) {
+            const Sums& cell = block.cells[static_cast<size_t>((gi - r0) * block.nc + (gj - c0))];
+            if (cell.v > 0 && cell.e > 0) {
+                dist.push_back(static_cast<double>(std::llabs(gi - ia) + std::llabs(gj - ib)));
+                ratio.push_back(cell.o / cell.e);
+            }
+        }
+    }
+    if (dist.size() >= 3) s.rho = pearson(stats::rankdata_average(ratio), stats::rankdata_average(dist));
+    s.status = d.masked ? "masked" : "pending";
+    return s;
+}
+
+struct Item {
+    Oriented o;
+    Score sc;
+    bool skip = false;  // unknown chromosome: nothing to compute
+    int null_class = -1;  // sampled corners: the class they belong to
+};
+
+// A request for the pixel rows [row_lo, row_hi) (relative to the chromosome) of chromosome `chrom`.
+struct RowRequest {
+    int chrom;
+    int64_t row_lo, row_hi;
+};
+
+// Calls fn(request index, cache) for every request, with the pixels of its rows in memory. The requests
+// are grouped by chromosome and block of rows, so that the rows of a block are read once.
+template <class Fn>
+void batch_rows(const Resolution& rd, const std::vector<RowRequest>& requests, unsigned threads, Fn&& fn) {
+    const double avg = static_cast<double>(std::max<int64_t>(1, rd.cool->nnz())) / static_cast<double>(std::max<int64_t>(1, rd.layout.bins()));
+    const int64_t block_rows = std::clamp<int64_t>(static_cast<int64_t>(3.0e6 / std::max(1.0, avg)), 16, 4096);
+    struct Key {
+        int chrom;
+        int64_t block;
+        size_t index;
+    };
+    std::vector<Key> keys;
+    for (size_t k = 0; k < requests.size(); ++k) keys.push_back({requests[k].chrom, requests[k].row_lo / block_rows, k});
+    std::sort(keys.begin(), keys.end(), [](const Key& x, const Key& y) { return std::tie(x.chrom, x.block, x.index) < std::tie(y.chrom, y.block, y.index); });
+    std::vector<std::pair<size_t, size_t>> tasks;  // ranges of keys with the same chromosome and block
+    for (size_t b = 0; b < keys.size();) {
+        size_t e = b;
+        while (e < keys.size() && keys[e].chrom == keys[b].chrom && keys[e].block == keys[b].block) ++e;
+        tasks.emplace_back(b, e);
+        b = e;
+    }
+    parallel_for(tasks.size(), threads, [&](size_t t) {
+        int64_t lo = std::numeric_limits<int64_t>::max(), hi = 0;
+        for (size_t k = tasks[t].first; k < tasks[t].second; ++k) {
+            lo = std::min(lo, requests[keys[k].index].row_lo);
+            hi = std::max(hi, requests[keys[k].index].row_hi);
+        }
+        const size_t chrom = static_cast<size_t>(keys[tasks[t].first].chrom);
+        const int64_t fa = rd.first(chrom);
+        lo = std::max<int64_t>(0, lo);
+        hi = std::min<int64_t>(rd.chrom_bins(chrom), hi);
+        if (hi <= lo) return;
+        const RowCache cache = load_rows(rd, fa + lo, fa + hi, fa, rd.layout.bins());
+        for (size_t k = tasks[t].first; k < tasks[t].second; ++k) fn(keys[k].index, cache);
+    });
+}
+
+// Scores all items at one resolution; the pixels come from batch_rows.
+void score_items(const Resolution& rd, std::vector<Item>& items, unsigned threads) {
+    const int n = rd.n;
+    std::vector<RowRequest> requests;
+    std::vector<size_t> request_item;
+    for (size_t k = 0; k < items.size(); ++k) {
+        Item& it = items[k];
+        if (it.skip) continue;
+        const Oriented& o = it.o;
+        const int64_t bins_a = rd.chrom_bins(static_cast<size_t>(o.ca));
+        const int64_t bins_b = rd.chrom_bins(static_cast<size_t>(o.cb));
+        if (o.pa < 0 || o.pb < 0 || o.pa / rd.res >= bins_a || o.pb / rd.res >= bins_b || (o.ca == o.cb && o.pb / rd.res - o.pa / rd.res < 2 * n)) {
+            it.sc = score_core(rd, o, nullptr);  // out of range or below the resolution: no pixels needed
+            continue;
+        }
+        const int64_t ia = o.pa / rd.res;
+        requests.push_back({o.ca, ia - n + 1, ia + n});
+        request_item.push_back(k);
+    }
+    batch_rows(rd, requests, threads, [&](size_t r, const RowCache& cache) {
+        Item& it = items[request_item[r]];
+        it.sc = score_core(rd, it.o, &cache);
+    });
+}
+
+// A deterministic pseudo-random number generator (splitmix64), so that the sampled null does not
+// depend on the standard library.
+struct Rng {
+    uint64_t x;
+    uint64_t next() {
+        x += 0x9E3779B97F4A7C15ULL;
+        uint64_t z = x;
+        z = (z ^ (z >> 30)) * 0xBF58476D1CE4E5B9ULL;
+        z = (z ^ (z >> 27)) * 0x94D049BB133111EBULL;
+        return z ^ (z >> 31);
+    }
+    uint64_t below(uint64_t m) { return next() % m; }
+};
+
+// Random corners of every class: the null of the statistic at this resolution.
+std::vector<Item> sample_corners(const Resolution& rd, const std::vector<std::pair<int, int>>& trans_pairs) {
+    std::vector<Item> out;
+    Rng rng{0x5EED0000ULL + static_cast<uint64_t>(rd.res)};
+    const size_t nc = rd.nchrom();
+    std::vector<int64_t> cum(nc + 1, 0);
+    for (size_t c = 0; c < nc; ++c) cum[c + 1] = cum[c] + rd.chrom_bins(c);
+    const int64_t total = cum[nc];
+    if (total <= 0) return out;
+    const auto pick = [&](int64_t& local) {
+        const int64_t r = static_cast<int64_t>(rng.below(static_cast<uint64_t>(total)));
+        const size_t c = static_cast<size_t>(std::upper_bound(cum.begin(), cum.end(), r) - cum.begin()) - 1;
+        local = r - cum[c];
+        return static_cast<int>(c);
+    };
+    const auto add = [&](int ca, int64_t ia, int cb, int64_t ib) {
+        if (!rd.valid[static_cast<size_t>(rd.first(static_cast<size_t>(ca)) + ia)] || !rd.valid[static_cast<size_t>(rd.first(static_cast<size_t>(cb)) + ib)]) return;
+        Item it;
+        it.o = {ca, cb, ia * rd.res + rd.res / 2, ib * rd.res + rd.res / 2, static_cast<int>(rng.below(2)), static_cast<int>(rng.below(2))};
+        out.push_back(it);
+    };
+    for (int k = 0; k < 8000; ++k) {  // trans
+        int64_t ia = 0, ib = 0;
+        int ca = pick(ia);
+        int cb = pick(ib);
+        if (ca == cb) continue;
+        if (ca > cb) {
+            std::swap(ca, cb);
+            std::swap(ia, ib);
+        }
+        add(ca, ia, cb, ib);
+    }
+    for (const auto& [pa, pb] : trans_pairs) {  // trans, one pair
+        const int64_t na = rd.chrom_bins(static_cast<size_t>(pa)), nb = rd.chrom_bins(static_cast<size_t>(pb));
+        if (na < 2 * rd.n || nb < 2 * rd.n) continue;
+        const size_t before = out.size();
+        for (int k = 0; k < 300; ++k) {
+            add(pa, static_cast<int64_t>(rng.below(static_cast<uint64_t>(na))), pb, static_cast<int64_t>(rng.below(static_cast<uint64_t>(nb))));
+        }
+        for (size_t m = before; m < out.size(); ++m) out[m].null_class = kPairClass + pa * static_cast<int>(rd.nchrom()) + pb;
+    }
+    for (int b = 0; b < kClasses - 1; ++b) {  // cis, distance in [2^b, 2^(b+1)) bins
+        if ((int64_t{2} << b) <= 2 * rd.n) continue;
+        for (int k = 0; k < 1500; ++k) {
+            int64_t ia = 0;
+            const int c = pick(ia);
+            const int64_t d = (int64_t{1} << b) + static_cast<int64_t>(rng.below(static_cast<uint64_t>(int64_t{1} << b)));
+            if (d < 2 * rd.n || rd.chrom_bins(static_cast<size_t>(c)) <= d + 1) continue;
+            ia = static_cast<int64_t>(rng.below(static_cast<uint64_t>(rd.chrom_bins(static_cast<size_t>(c)) - d)));
+            add(c, ia, c, ia + d);
+        }
+    }
+    return out;
+}
+
+// ---------------------------------------------------------------------------------------------
+// Discovery
+
+struct Candidate {
+    int ca = 0, cb = 0;
+    int64_t i = 0, j = 0;  // coarse bin boundaries within the chromosomes: the first bin of side R
+    int sa = kL, sb = kL;
+    double s = 0, t = 0, p = 1, q = 1;
+    double oe = 0, ratio = 0, spread = 0;
+    double rank = 0;
+    // refined breakends (bp), precision (bp)
+    int64_t pos_a = 0, pos_b = 0, precision = 0;
+};
+
+// Spearman rho of obs/exp against the distance from the corner, in the predicted quadrant of
+// the boundary corner (gi, gj) (global bins; the sides share no bin) of a block with cells.
+double rho_from_cells(const Block& block, int64_t gi, int64_t gj, int sa, int sb, int n) {
+    std::vector<double> dist, ratio;
+    const int64_t r0 = sa == kL ? gi - n : gi;
+    const int64_t c0 = sb == kL ? gj - n : gj;
+    for (int64_t r = r0; r < r0 + n; ++r) {
+        for (int64_t k = c0; k < c0 + n; ++k) {
+            const size_t at = static_cast<size_t>((r - block.row0) * block.nc + (k - block.col0));
+            const double cell_o = block.cells.empty() ? block.obs_cell[at] : block.cells[at].o;
+            const double cell_e = block.cells.empty() ? block.exp_cell[at] : block.cells[at].e;
+            if (cell_e > 0) {
+                dist.push_back(static_cast<double>((sa == kL ? gi - 1 - r : r - gi) + (sb == kL ? gj - 1 - k : k - gj)));
+                ratio.push_back(cell_o / cell_e);
+            }
+        }
+    }
+    if (dist.size() < 3) return kNaN;
+    return pearson(stats::rankdata_average(ratio), stats::rankdata_average(dist));
+}
+
+// The calibration of the corner statistic across the genome: the fitted null of each class and the
+// Benjamini-Hochberg q of every histogram bin, over all tested corners of all classes.
+struct DiscTable {
+    std::map<int, NullFit> fit;
+    std::map<int, std::vector<double>> q;
+    std::map<int, int> first_bin;  // lowest bin of the class with q <= the FDR
+    uint64_t tests = 0;
+    [[nodiscard]] int first_bin_of(int cls) const {
+        const auto it = first_bin.find(cls);
+        return it == first_bin.end() ? kHistBins : it->second;
+    }
+};
+
+DiscTable make_table(const Hist& h, double fdr) {
+    DiscTable t;
+    std::vector<uint64_t> pooled_cis(kHistBins, 0), pooled_trans(kHistBins, 0);
+    for (const auto& [cls, v] : h) {
+        std::vector<uint64_t>& target = (cls >= 1 && cls < kClasses) ? pooled_cis : pooled_trans;
+        for (size_t b = 0; b < v.size(); ++b) target[b] += v[b];
+    }
+    const NullFit cis_fit = fit_hist(pooled_cis);
+    const NullFit trans_fit = fit_hist(pooled_trans);
+    struct Entry {
+        double p;
+        int cls, bin;
+        uint64_t count;
+    };
+    std::vector<Entry> entries;
+    for (const auto& [cls, v] : h) {
+        t.q[cls].assign(kHistBins, 1.0);
+        NullFit f = fit_hist(v);
+        if (!f.ok) f = (cls >= 1 && cls < kClasses) ? cis_fit : trans_fit;
+        t.fit[cls] = f;
+        for (int b = 0; b < kHistBins; ++b) {
+            const uint64_t count = v[static_cast<size_t>(b)];
+            if (count == 0) continue;
+            t.tests += count;
+            if (f.ok) entries.push_back({null_p(f, kHistLo + b * kHistWidth), cls, b, count});
+        }
+    }
+    std::sort(entries.begin(), entries.end(), [](const Entry& x, const Entry& y) {
+        return std::tie(x.p, x.cls, x.bin) < std::tie(y.p, y.cls, y.bin);
+    });
+    std::vector<double> f(entries.size());
+    uint64_t cum = 0;
+    for (size_t k = 0; k < entries.size(); ++k) {
+        cum += entries[k].count;
+        f[k] = entries[k].p * static_cast<double>(t.tests) / static_cast<double>(cum);
+    }
+    double running = 1.0;
+    for (size_t k = entries.size(); k-- > 0;) {
+        running = std::min(running, f[k]);
+        t.q[entries[k].cls][static_cast<size_t>(entries[k].bin)] = running;
+    }
+    for (const auto& [cls, qv] : t.q) {
+        for (int b = 0; b < kHistBins; ++b) {
+            if (qv[static_cast<size_t>(b)] <= fdr) {
+                t.first_bin[cls] = b;
+                break;
+            }
+        }
+    }
+    return t;
+}
+
+// All corners of one chromosome pair. Pass 1 (table == nullptr) adds the statistic of every testable
+// corner and orientation to `hist`; pass 2 returns the corners that the calibration accepts.
+std::vector<Candidate> scan_pair(const Config& cfg, const Resolution& rd, int ca, int cb, const RowCache& cache,
+                                 Hist* hist, const DiscTable* table) {
+    const int n = rd.n;
+    const int64_t fa = rd.first(static_cast<size_t>(ca));
+    const int64_t fb = rd.first(static_cast<size_t>(cb));
+    const int64_t na = rd.chrom_bins(static_cast<size_t>(ca));
+    const int64_t nb = rd.chrom_bins(static_cast<size_t>(cb));
+    std::vector<Candidate> out;
+    if (na < 2 * n || nb < 2 * n) return out;
+    if (static_cast<double>(na) * static_cast<double>(nb) > 8.0e7) {
+        fail("matrix-only detection at " + std::to_string(rd.res) +
+             " bp would need a dense block of more than 8e7 pixels; use a coarser resolution or --noDetect");
+    }
+    const Block block = build_block(rd, ca, cb, fa, fa + na, fb, fb + nb, false, table != nullptr, &cache);
+    const int64_t min_gap = ca == cb ? std::max<int64_t>(2 * n, (cfg.opt.min_cis_distance + rd.res - 1) / rd.res) : 0;
+    const double half = 0.5 * static_cast<double>(n) * static_cast<double>(n);
+    const int trans_class = kPairClass + ca * static_cast<int>(rd.nchrom()) + cb;
+    std::array<std::vector<uint64_t>*, kClasses> hist_of{};
+    std::array<const NullFit*, kClasses> fit_of{};
+    std::array<const std::vector<double>*, kClasses> q_of{};
+    std::array<int, kClasses> first_of{};
+    const auto class_slot = [&](int cls) { return ca == cb ? cls : 0; };
+    for (int cls = 0; cls < kClasses; ++cls) {
+        const int id = (cls == 0) ? trans_class : cls;
+        if ((cls == 0) != (ca != cb)) continue;
+        if (table == nullptr) {
+            std::vector<uint64_t>& v = (*hist)[id];
+            if (v.empty()) v.assign(kHistBins, 0);
+            hist_of[static_cast<size_t>(cls)] = &v;
+        } else {
+            first_of[static_cast<size_t>(cls)] = table->first_bin_of(id);
+            const auto fi = table->fit.find(id);
+            if (fi != table->fit.end()) {
+                fit_of[static_cast<size_t>(cls)] = &fi->second;
+                q_of[static_cast<size_t>(cls)] = &table->q.at(id);
+            }
+        }
+    }
+    std::vector<Candidate> found;
+    for (int64_t i = n; i <= na - n; ++i) {
+        for (int64_t j = std::max<int64_t>(n, ca == cb ? i + min_gap : 0); j <= nb - n; ++j) {
+            const std::array<Sums, 4> q = quadrants(block, fa + i, fb + j, n, true);
+            double lg[4], oe[4];
+            bool ok = true;
+            for (size_t k = 0; k < 4; ++k) {
+                if (!(q[k].v >= half && q[k].e > 0)) {
+                    ok = false;
+                    break;
+                }
+                oe[k] = q[k].o / q[k].e;
+                lg[k] = std::log(std::max(oe[k], kFloorOe));
+            }
+            if (!ok) continue;
+            const int cls = class_slot(corner_class(ca == cb, j - i));
+            for (int sa = 0; sa < 2; ++sa) {
+                for (int sb = 0; sb < 2; ++sb) {
+                    const double s = lg[sa * 2 + sb];
+                    if (table == nullptr) {
+                        ++(*hist_of[static_cast<size_t>(cls)])[static_cast<size_t>(hist_bin(s))];
+                        continue;
+                    }
+                    const int bin = hist_bin(s);
+                    if (fit_of[static_cast<size_t>(cls)] == nullptr || bin < first_of[static_cast<size_t>(cls)] || oe[sa * 2 + sb] < cfg.opt.min_obs_exp) continue;
+                    const double adj = std::max(oe[(1 - sa) * 2 + sb], oe[sa * 2 + (1 - sb)]);
+                    if (oe[sa * 2 + sb] < cfg.opt.min_ratio * adj) continue;
+                    Candidate c;
+                    c.ca = ca;
+                    c.cb = cb;
+                    c.i = i;
+                    c.j = j;
+                    c.sa = sa;
+                    c.sb = sb;
+                    c.s = s;
+                    const NullFit& f = *fit_of[static_cast<size_t>(cls)];
+                    c.t = (s - f.centre) / f.scale;
+                    c.p = stats::normal_sf(c.t);
+                    c.q = (*q_of[static_cast<size_t>(cls)])[static_cast<size_t>(bin)];
+                    c.oe = oe[sa * 2 + sb];
+                    c.ratio = adj > 0 ? oe[sa * 2 + sb] / adj : std::numeric_limits<double>::infinity();
+                    found.push_back(c);
+                }
+            }
+        }
+    }
+    if (table == nullptr) return out;
+    // A junction decays away from its corner (rho < 0); a flank of a hot region, or a square that
+    // straddles two hot quadrants, does not. The rank is t x step x -rho.
+    std::vector<Candidate> all;
+    for (Candidate c : found) {
+        const double rho = rho_from_cells(block, fa + c.i, fb + c.j, c.sa, c.sb, n);
+        if (!(rho < 0)) continue;
+        // the enrichment must be spread over the quadrant, not a hot pixel or a narrow stripe
+        c.spread = spread_of(block, fa + (c.sa == kL ? c.i - n : c.i), fb + (c.sb == kL ? c.j - n : c.j), n, kSpreadLevel);
+        if (c.spread < cfg.opt.min_spread) continue;
+        // ranking among the candidates of one hot region (not a test): the evidence, the step to the adjacent
+        // quadrants and the decay from the corner
+        const double step = c.oe > 1.0 ? 1.0 - std::clamp((c.oe / std::max(c.ratio, 1e-9) - 1.0) / (c.oe - 1.0), 0.0, 1.0) : 0.0;
+        c.rank = c.t * step * -rho;
+        all.push_back(c);
+    }
+    // Non-maximum suppression. The four corners of one square of n x n bins give the same predicted
+    // quadrant for four different orientations, and on a gradient a square shifted towards the hot
+    // corner does so too. So the candidates of all orientations are ranked; a candidate is dropped
+    // when a better one has the same orientation within +-n bins, or when the predicted quadrants
+    // overlap in two or more rows (columns) and lie within n bins of each other in the columns (rows):
+    // a flank of the same hot region. The two quadrants of a reciprocal translocation share one row
+    // and one column only and are both kept.
+    std::stable_sort(all.begin(), all.end(), [](const Candidate& x, const Candidate& y) {
+        if (x.rank != y.rank) return x.rank > y.rank;
+        return std::tie(x.i, x.j, x.sa, x.sb) < std::tie(y.i, y.j, y.sa, y.sb);
+    });
+    const auto span = [&](int64_t at, int side) { return std::make_pair(side == kL ? at - n : at, side == kL ? at - 1 : at + n - 1); };
+    const auto overlap = [](std::pair<int64_t, int64_t> a, std::pair<int64_t, int64_t> b) {
+        return std::min(a.second, b.second) - std::max(a.first, b.first) + 1;
+    };
+    for (const Candidate& c : all) {
+        bool dropped = false;
+        for (const Candidate& k : out) {
+            const bool same = k.sa == c.sa && k.sb == c.sb && std::llabs(k.i - c.i) <= n && std::llabs(k.j - c.j) <= n;
+            const int64_t rows = overlap(span(k.i, k.sa), span(c.i, c.sa));
+            const int64_t cols = overlap(span(k.j, k.sb), span(c.j, c.sb));
+            const bool flank = (rows >= 2 && cols >= -n) || (cols >= 2 && rows >= -n);
+            if (same || flank) {
+                dropped = true;
+                break;
+            }
+        }
+        if (!dropped) out.push_back(c);
+    }
+    return out;
+}
+
+// Two passes over the genome at the coarse resolution: the statistic of every corner calibrates the
+// null (pass 1), then the corners that the calibration accepts are collected (pass 2).
+std::vector<Candidate> discover(const Config& cfg, const Resolution& rd, unsigned threads, DiscTable* table_out) {
+    const size_t nc = rd.nchrom();
+    std::vector<size_t> chroms;
+    for (size_t a = 0; a < nc; ++a) {
+        if (rd.chrom_bins(a) >= 2 * rd.n) chroms.push_back(a);
+    }
+    std::stable_sort(chroms.begin(), chroms.end(), [&](size_t x, size_t y) { return rd.chrom_bins(x) > rd.chrom_bins(y); });
+    const auto run_pass = [&](const DiscTable* table, std::vector<Hist>& hists, std::vector<std::vector<Candidate>>& cands) {
+        hists.assign(chroms.size(), Hist{});
+        cands.assign(chroms.size(), {});
+        parallel_for(chroms.size(), threads, [&](size_t t) {
+            const size_t a = chroms[t];
+            const int64_t fa = rd.first(a);
+            const RowCache cache = load_rows(rd, fa, fa + rd.chrom_bins(a), fa, rd.layout.bins());
+            for (const size_t b : chroms) {
+                if (b < a) continue;
+                std::vector<Candidate> c = scan_pair(cfg, rd, static_cast<int>(a), static_cast<int>(b), cache,
+                                                     table == nullptr ? &hists[t] : nullptr, table);
+                cands[t].insert(cands[t].end(), c.begin(), c.end());
+            }
+        });
+    };
+    std::vector<Hist> hists;
+    std::vector<std::vector<Candidate>> cands;
+    run_pass(nullptr, hists, cands);
+    Hist total;
+    for (const Hist& h : hists) {
+        for (const auto& [cls, v] : h) {
+            std::vector<uint64_t>& target = total[cls];
+            if (target.empty()) target.assign(kHistBins, 0);
+            for (size_t b = 0; b < v.size(); ++b) target[b] += v[b];
+        }
+    }
+    DiscTable table = make_table(total, cfg.opt.detect_fdr);
+    run_pass(&table, hists, cands);
+    std::vector<Candidate> out;
+    for (auto& v : cands) out.insert(out.end(), v.begin(), v.end());
+    if (table_out != nullptr) *table_out = std::move(table);
+    return out;
+}
+
+// Refinement at the finest resolution: among the corners within one coarse bin of the coarse corner
+// the one with the largest log(oe_pred / oe_adj) x -rho. Sets the breakends and the precision.
+// The fine boundaries within one coarse bin of the coarse boundary.
+std::pair<int64_t, int64_t> refine_window(const Resolution& coarse, const Resolution& fine, int64_t boundary, int64_t chrom_bins) {
+    const int64_t n = fine.n;
+    return {std::max<int64_t>(n, (boundary - 1) * coarse.res / fine.res), std::min(chrom_bins - n, (boundary + 1) * coarse.res / fine.res)};
+}
+
+void refine(const Resolution& coarse, const Resolution& fine, Candidate& c, const RowCache* cache) {
+    // side L: the last base before the boundary; side R: the first base after it
+    auto bp_of = [&](const Resolution& rd, int chrom, int64_t boundary, int side) {
+        const int64_t length = rd.length(static_cast<size_t>(chrom));
+        return side == kL ? std::min(length, boundary * rd.res) - 1 : std::min(length - 1, boundary * rd.res);
+    };
+    c.precision = coarse.res;
+    c.pos_a = bp_of(coarse, c.ca, c.i, c.sa);
+    c.pos_b = bp_of(coarse, c.cb, c.j, c.sb);
+    if (fine.res >= coarse.res) return;
+    const int n = fine.n;
+    const int64_t fa = fine.first(static_cast<size_t>(c.ca));
+    const int64_t fb = fine.first(static_cast<size_t>(c.cb));
+    const int64_t na = fine.chrom_bins(static_cast<size_t>(c.ca));
+    const int64_t nb = fine.chrom_bins(static_cast<size_t>(c.cb));
+    const auto [ia0, ia1] = refine_window(coarse, fine, c.i, na);
+    const auto [ib0, ib1] = refine_window(coarse, fine, c.j, nb);
+    if (ia1 < ia0 || ib1 < ib0) return;
+    const Block block = build_block(fine, c.ca, c.cb, fa + ia0 - n, fa + ia1 + n, fb + ib0 - n, fb + ib1 + n, true, false, cache);
+    double best = 0.0;
+    int64_t bi = -1, bj = -1;
+    for (int64_t i = ia0; i <= ia1; ++i) {
+        for (int64_t j = ib0; j <= ib1; ++j) {
+            if (c.ca == c.cb && j - i < 2 * n) continue;
+            const std::array<Sums, 4> q = quadrants(block, fa + i, fb + j, n, true);
+            const Decision d = decide(q, c.sa, c.sb, n, false);
+            if (!(d.lr > 0)) continue;
+            const double rho = rho_from_cells(block, fa + i, fb + j, c.sa, c.sb, n);
+            const double rank = rho < 0 ? d.lr * -rho : 0.0;
+            if (rank > best) {
+                best = rank;
+                bi = i;
+                bj = j;
+            }
+        }
+    }
+    if (bi >= 0) {
+        c.precision = fine.res;
+        c.pos_a = bp_of(fine, c.ca, bi, c.sa);
+        c.pos_b = bp_of(fine, c.cb, bj, c.sb);
+    }
+}
+
+void refine_all(const Resolution& coarse, const Resolution& fine, std::vector<Candidate>& candidates, unsigned threads) {
+    std::vector<RowRequest> requests;
+    for (Candidate& c : candidates) refine(coarse, coarse, c, nullptr);  // the coarse positions
+    for (const Candidate& c : candidates) {
+        const auto w = refine_window(coarse, fine, c.i, fine.chrom_bins(static_cast<size_t>(c.ca)));
+        requests.push_back({c.ca, w.first - fine.n, w.second + fine.n});
+    }
+    batch_rows(fine, requests, threads, [&](size_t k, const RowCache& cache) { refine(coarse, fine, candidates[k], &cache); });
+}
+
+// ---------------------------------------------------------------------------------------------
+// Output rows
+
+struct Row {
+    int c1 = 0, c2 = 0;
+    std::string name1, name2;
+    int64_t pos1 = 0, pos2 = 0;
+    int side1 = kL, side2 = kL;
+    std::string type;
+    std::string support = "NA", partners1 = "NA", partners2 = "NA";
+    std::string layer;
+    std::string precision;
+    std::vector<Score> scores;
+    std::string nearest = "NA";
+    int nearby = 0;
+    double score = kNaN;  // -log10 p of s at the finest resolution where the row is supported
+    std::vector<std::string> extra;
+    Oriented o;
+};
+
+std::string num(double v, const char* fmt) {
+    if (std::isinf(v) && v > 0) return "Inf";
+    if (!std::isfinite(v)) return "NA";
+    char buf[64];
+    std::snprintf(buf, sizeof buf, fmt, v);
+    return buf;
+}
+
+std::string derive_type(int c1, int64_t p1, int s1, int c2, int64_t p2, int s2) {
+    if (c1 != c2) return "interchromosomal";
+    const bool forward = p1 <= p2;
+    const int sa = forward ? s1 : s2;
+    const int sb = forward ? s2 : s1;
+    if (sa == kL && sb == kR) return "deletion_like";
+    if (sa == kR && sb == kL) return "duplication_like";
+    return "inversion_like";
+}
+
+std::vector<std::pair<int64_t, std::string>> select_resolutions(const Options& opt) {
+    std::vector<std::pair<int64_t, std::string>> all;
+    for (const std::string& path : opt.matrices) {
+        if (path.find("::") != std::string::npos) {
+            const CoolFile cool(path);
+            const json::Value* bs = cool.info_value("bin-size");
+            all.emplace_back(bs != nullptr && bs->is_number() ? static_cast<int64_t>(bs->as_double()) : 0, path);
+            continue;
+        }
+        for (auto& entry : matrixqc::cool_uris(path)) {
+            if (entry.first == 0) {
+                const CoolFile cool(entry.second);
+                const json::Value* bs = cool.info_value("bin-size");
+                if (bs != nullptr && bs->is_number()) entry.first = static_cast<int64_t>(bs->as_double());
+            }
+            all.push_back(entry);
+        }
+    }
+    std::sort(all.begin(), all.end());
+    for (size_t k = 1; k < all.size(); ++k) {
+        if (all[k].first == all[k - 1].first) fail("two matrices have the resolution " + std::to_string(all[k].first));
+    }
+    std::vector<std::pair<int64_t, std::string>> chosen;
+    if (!opt.resolutions.empty()) {
+        for (const int64_t want : opt.resolutions) {
+            const auto it = std::find_if(all.begin(), all.end(), [&](const auto& e) { return e.first == want; });
+            if (it == all.end()) fail("no matrix has the resolution " + std::to_string(want));
+            chosen.push_back(*it);
+        }
+    } else if (all.size() <= 2) {
+        chosen = all;
+    } else {
+        for (const int64_t want : {int64_t{10000}, int64_t{100000}}) {
+            const std::pair<int64_t, std::string>* best = nullptr;
+            for (const auto& e : all) {
+                if (std::find(chosen.begin(), chosen.end(), e) != chosen.end()) continue;
+                if (best == nullptr || std::llabs(e.first - want) < std::llabs(best->first - want)) best = &e;
+            }
+            chosen.push_back(*best);
+        }
+    }
+    std::sort(chosen.begin(), chosen.end());
+    chosen.erase(std::unique(chosen.begin(), chosen.end()), chosen.end());
+    return chosen;
+}
+
+int chrom_index(const Config& cfg, const std::string& name) {
+    for (size_t c = 0; c < cfg.chroms.size(); ++c) {
+        if (cfg.chroms[c] == name) return static_cast<int>(c);
+    }
+    const std::string alt = name.rfind("chr", 0) == 0 ? name.substr(3) : "chr" + name;
+    for (size_t c = 0; c < cfg.chroms.size(); ++c) {
+        if (cfg.chroms[c] == alt) return static_cast<int>(c);
+    }
+    return -1;
+}
+
+}  // namespace
+
+Result run(const Options& options) {
+    const auto t0 = std::chrono::steady_clock::now();
+    const auto log = [&](const std::string& what) {
+        std::fprintf(stderr, "hicMatrixSV: %s (%.0f s)\n", what.c_str(),
+                     std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count());
+    };
+    if (options.matrices.empty()) fail("no matrix given");
+    Config cfg;
+    cfg.opt = options;
+    const unsigned threads = std::max(1U, options.threads);
+    const auto chosen = select_resolutions(options);
+    if (chosen.empty()) fail("no resolution selected");
+    cfg.res.resize(chosen.size());
+    // the first (finest) resolution defines the numbering of the chromosomes
+    cfg.chroms = CoolFile(chosen[0].second).chrom_names();
+    for (size_t k = 0; k < chosen.size(); ++k) {
+        cfg.res[k].uri = chosen[k].second;
+        load_resolution(cfg.res[k], options, threads, cfg.chroms);
+        log("expected values of resolution " + std::to_string(cfg.res[k].res));
+    }
+    for (size_t k = 0; k < cfg.res.size(); ++k) {
+        cfg.res[k].n = options.quadrant_bins > 0 ? static_cast<int>(options.quadrant_bins)
+                                                 : (k + 1 == cfg.res.size() && cfg.res.size() > 1 ? 5
+                                                    : (cfg.res.size() == 1 ? 5 : 10));
+    }
+    const Resolution& coarse = cfg.res.back();
+    const Resolution& fine = cfg.res.front();
+
+    Result result;
+    JunctionTable table;
+    if (!options.junctions.empty()) table = read_junctions(options.junctions, options.junction_format);
+
+    // Read junctions: scored when the support is high enough.
+    struct ReadJ {
+        const Junction* j;
+        int c1, c2;
+        bool scored;
+    };
+    std::vector<ReadJ> reads;
+    for (const Junction& j : table.junctions) {
+        reads.push_back({&j, chrom_index(cfg, j.chrom1), chrom_index(cfg, j.chrom2), j.support >= options.min_support});
+    }
+    std::vector<Row> rows;
+    std::vector<size_t> row_of_read(reads.size(), static_cast<size_t>(-1));
+    for (size_t k = 0; k < reads.size(); ++k) {
+        if (!reads[k].scored) continue;
+        const Junction& j = *reads[k].j;
+        Row r;
+        r.c1 = reads[k].c1;
+        r.c2 = reads[k].c2;
+        r.name1 = j.chrom1;
+        r.name2 = j.chrom2;
+        r.pos1 = j.pos1;
+        r.pos2 = j.pos2;
+        r.side1 = j.side1;
+        r.side2 = j.side2;
+        r.type = j.type;
+        r.support = std::to_string(j.support);
+        r.partners1 = j.partners1;
+        r.partners2 = j.partners2;
+        r.precision = "bp";
+        r.extra = j.extra;
+        r.scores.assign(cfg.res.size(), Score{});
+        if (r.c1 >= 0 && r.c2 >= 0) {
+            r.o = orient(r.c1, j.pos1, j.side1, r.c2, j.pos2, j.side2);
+        } else {
+            for (Score& s : r.scores) s.status = "unknown_chromosome";
+        }
+        row_of_read[k] = rows.size();
+        rows.push_back(std::move(r));
+    }
+    // Chromosome index of an unknown chromosome is kept sortable
+    for (Row& r : rows) {
+        if (r.c1 < 0) r.c1 = static_cast<int>(cfg.chroms.size());
+        if (r.c2 < 0) r.c2 = static_cast<int>(cfg.chroms.size());
+    }
+
+    // Discovery
+    std::vector<Candidate> candidates;
+    if (options.detect) {
+        candidates = discover(cfg, coarse, threads, nullptr);
+        log("detection: " + std::to_string(candidates.size()) + " candidates");
+        if (fine.res < coarse.res) {
+            refine_all(coarse, fine, candidates, threads);
+        } else {
+            for (Candidate& c : candidates) refine(coarse, fine, c, nullptr);
+        }
+        log("refined");
+    }
+
+    // Merge: a candidate that matches a read junction of enough support belongs to it.
+    std::vector<std::string> nearest_for_read;
+    for (const Candidate& c : candidates) {
+        int best_read = -1;
+        int64_t best_dist = std::numeric_limits<int64_t>::max();
+        bool absorbed = false;
+        for (size_t k = 0; k < reads.size(); ++k) {
+            if (reads[k].c1 < 0 || reads[k].c2 < 0) continue;
+            const Junction& j = *reads[k].j;
+            const Oriented o = orient(reads[k].c1, j.pos1, j.side1, reads[k].c2, j.pos2, j.side2);
+            if (o.ca != c.ca || o.cb != c.cb || o.sa != c.sa || o.sb != c.sb) continue;
+            const int64_t da = std::llabs(o.pa / coarse.res - (c.sa == kL ? c.i - 1 : c.i));
+            const int64_t db = std::llabs(o.pb / coarse.res - (c.sb == kL ? c.j - 1 : c.j));
+            if (da > options.match_tolerance || db > options.match_tolerance) continue;
+            if (reads[k].scored) {
+                absorbed = true;
+                break;
+            }
+            if (da + db < best_dist) {
+                best_dist = da + db;
+                best_read = static_cast<int>(k);
+            }
+        }
+        if (absorbed) continue;
+        Row r;
+        r.c1 = c.ca;
+        r.c2 = c.cb;
+        r.name1 = cfg.chroms[static_cast<size_t>(c.ca)];
+        r.name2 = cfg.chroms[static_cast<size_t>(c.cb)];
+        r.pos1 = c.pos_a;
+        r.pos2 = c.pos_b;
+        r.side1 = c.sa;
+        r.side2 = c.sb;
+        r.type = derive_type(c.ca, c.pos_a, c.sa, c.cb, c.pos_b, c.sb);
+        r.layer = "matrix_only";
+        r.precision = std::to_string(c.precision);
+        r.o = {c.ca, c.cb, c.pos_a, c.pos_b, c.sa, c.sb};
+        r.scores.assign(cfg.res.size(), Score{});
+        if (best_read >= 0) {
+            const Junction& j = *reads[static_cast<size_t>(best_read)].j;
+            r.nearest = j.chrom1 + ":" + std::to_string(j.pos1) + ":" + side_char(j.side1) + "-" + j.chrom2 + ":" +
+                        std::to_string(j.pos2) + ":" + side_char(j.side2) + ":" + std::to_string(j.support);
+        }
+        rows.push_back(std::move(r));
+    }
+
+    // Score everything at every resolution, with the empirical null of that resolution.
+    for (size_t k = 0; k < cfg.res.size(); ++k) {
+        const Resolution& rd = cfg.res[k];
+        std::vector<Item> items;
+        for (const Row& r : rows) {
+            Item it;
+            it.o = r.o;
+            it.skip = r.scores[k].status == "unknown_chromosome";
+            items.push_back(it);
+        }
+        const size_t row_items = items.size();
+        std::vector<std::pair<int, int>> trans_pairs;
+        for (const Item& it : items) {
+            if (!it.skip && it.o.ca != it.o.cb) trans_pairs.emplace_back(it.o.ca, it.o.cb);
+        }
+        std::sort(trans_pairs.begin(), trans_pairs.end());
+        trans_pairs.erase(std::unique(trans_pairs.begin(), trans_pairs.end()), trans_pairs.end());
+        const std::vector<Item> samples = sample_corners(rd, trans_pairs);
+        items.insert(items.end(), samples.begin(), samples.end());
+        score_items(rd, items, threads);
+        log("scored " + std::to_string(row_items) + " rows and " + std::to_string(samples.size()) + " sampled corners at " + std::to_string(rd.res));
+        const int nchrom = static_cast<int>(rd.nchrom());
+        const auto class_of = [&](const Item& it) {
+            if (it.null_class >= 0) return it.null_class;
+            return it.o.ca != it.o.cb ? kPairClass + it.o.ca * nchrom + it.o.cb : it.sc.cls;
+        };
+        std::map<int, std::vector<double>> null_values;
+        std::vector<double> pooled_cis;
+        for (size_t m = row_items; m < items.size(); ++m) {
+            if (!std::isfinite(items[m].sc.s)) continue;
+            const int cls = class_of(items[m]);
+            null_values[cls].push_back(items[m].sc.s);
+            if (cls >= 1 && cls < kClasses) pooled_cis.push_back(items[m].sc.s);
+        }
+        const NullFit cis_fit = fit_values(pooled_cis);
+        const NullFit trans_fit = fit_values(null_values[0]);
+        std::map<int, NullFit> fit;
+        for (const auto& [cls, v] : null_values) {
+            NullFit f = fit_values(v);
+            if (!f.ok) f = (cls >= 1 && cls < kClasses) ? cis_fit : trans_fit;
+            fit[cls] = f;
+        }
+        const auto null_of = [&](const Item& it) -> NullFit {
+            const auto f = fit.find(class_of(it));
+            if (f != fit.end() && f->second.ok) return f->second;
+            return it.o.ca == it.o.cb ? cis_fit : trans_fit;
+        };
+        std::vector<size_t> tested;
+        std::vector<double> pvalues;
+        for (size_t m = 0; m < row_items; ++m) {
+            if (items[m].skip) continue;
+            Score sc = items[m].sc;
+            sc.p = sc.status == "pending" ? null_p(null_of(items[m]), sc.s) : kNaN;
+            if (std::isfinite(sc.p)) {
+                const NullFit nf = null_of(items[m]);
+                sc.nlogp = minus_log10_tail((sc.s - nf.centre) / nf.scale);
+            }
+            rows[m].scores[k] = sc;
+            if (std::isfinite(sc.p)) {
+                tested.push_back(m);
+                pvalues.push_back(sc.p);
+            }
+        }
+        const std::vector<double> qvalues = stats::benjamini_hochberg_adjusted(pvalues);
+        for (size_t m = 0; m < tested.size(); ++m) rows[tested[m]].scores[k].q = qvalues[m];
+        for (size_t m = 0; m < row_items; ++m) {
+            Score& sc = rows[m].scores[k];
+            if (sc.status != "pending") continue;
+            const bool strong = sc.oe_pred >= options.min_obs_exp && sc.oe_pred >= options.min_ratio * sc.oe_adj && sc.rho < 0;
+            sc.status = strong && std::isfinite(sc.q) && sc.q <= options.score_fdr ? "supported" : "not_supported";
+        }
+    }
+    // A matrix-only candidate stays only when the junction scoring supports it at the finest
+    // resolution and its predicted quadrant there is spread (--minSpread).
+    rows.erase(std::remove_if(rows.begin(), rows.end(),
+                              [&](const Row& r) {
+                                  return r.layer == "matrix_only" && (r.scores.front().status != "supported" || !(r.scores.front().spread >= options.min_spread));
+                              }),
+               rows.end());
+    for (Row& r : rows) {
+        if (r.layer.empty()) {
+            const bool supported = std::any_of(r.scores.begin(), r.scores.end(),
+                                               [](const Score& s) { return s.status == "supported"; });
+            r.layer = supported ? "both" : "read_only";
+        }
+        for (const Score& sc : r.scores) {
+            if (sc.status == "supported") {
+                r.score = sc.nlogp;
+                break;
+            }
+        }
+        if (r.layer == "both") ++result.both;
+        else if (r.layer == "read_only") ++result.read_only;
+        else ++result.matrix_only;
+    }
+    result.read_junctions = reads.size();
+    for (const ReadJ& rj : reads) result.skipped_junctions += rj.scored ? 0 : 1;
+
+    // Other junctions within two coarse bins at both breakends, to explain a neighbour that
+    // enriches the adjacent quadrant.
+    {
+        struct NearKey {
+            int ca, cb;
+            int64_t a, b;
+            size_t row;
+        };
+        std::vector<NearKey> keys;
+        for (size_t m = 0; m < rows.size(); ++m) {
+            const Oriented& o = rows[m].o;
+            if (rows[m].c1 >= static_cast<int>(cfg.chroms.size()) || rows[m].c2 >= static_cast<int>(cfg.chroms.size())) continue;
+            keys.push_back({o.ca, o.cb, o.pa / coarse.res, o.pb / coarse.res, m});
+        }
+        std::sort(keys.begin(), keys.end(), [](const NearKey& x, const NearKey& y) {
+            return std::tie(x.ca, x.cb, x.a, x.b, x.row) < std::tie(y.ca, y.cb, y.a, y.b, y.row);
+        });
+        for (size_t k = 0; k < keys.size(); ++k) {
+            int count = 0;
+            for (size_t m = k; m-- > 0;) {
+                if (keys[m].ca != keys[k].ca || keys[m].cb != keys[k].cb || keys[k].a - keys[m].a > 2) break;
+                if (std::llabs(keys[m].b - keys[k].b) <= 2) ++count;
+            }
+            for (size_t m = k + 1; m < keys.size(); ++m) {
+                if (keys[m].ca != keys[k].ca || keys[m].cb != keys[k].cb || keys[m].a - keys[k].a > 2) break;
+                if (std::llabs(keys[m].b - keys[k].b) <= 2) ++count;
+            }
+            rows[keys[k].row].nearby = count;
+        }
+    }
+
+    // Sort: chromosome order of the matrix, then position.
+    std::stable_sort(rows.begin(), rows.end(), [](const Row& a, const Row& b) {
+        return std::tie(a.c1, a.pos1, a.c2, a.pos2, a.side1, a.side2) <
+               std::tie(b.c1, b.pos1, b.c2, b.pos2, b.side1, b.side2);
+    });
+
+    // Output
+    std::string& out = result.tsv;
+    out += std::string("# hicMatrixSV ") + kVersion + "\n";
+    out += "# matrix: ";
+    for (size_t k = 0; k < options.matrices.size(); ++k) out += (k ? "," : "") + options.matrices[k];
+    out += "\n# resolutions:";
+    for (const Resolution& rd : cfg.res) out += " " + std::to_string(rd.res) + "(n=" + std::to_string(rd.n) + ")";
+    out += "\n";
+    char thr[320];
+    std::snprintf(thr, sizeof thr,
+                  "# thresholds: minObsExp=%g minRatio=%g scoreFDR=%g detectFDR=%g minSupport=%lld "
+                  "minCisDistance=%lld matchTolerance=%lld detect=%s\n",
+                  options.min_obs_exp, options.min_ratio, options.score_fdr, options.detect_fdr,
+                  static_cast<long long>(options.min_support), static_cast<long long>(options.min_cis_distance),
+                  static_cast<long long>(options.match_tolerance), options.detect ? "yes" : "no");
+    out += thr;
+    std::vector<std::string> header = {"id",   "chrom1", "pos1",     "side1",   "chrom2",     "pos2",
+                                       "side2", "type",   "size",     "support_dedup", "partners1",
+                                       "partners2", "layer", "position_precision"};
+    for (const Resolution& rd : cfg.res) {
+        const std::string s = std::to_string(rd.res);
+        for (const char* m : {"oe_pred_", "oe_adj_max_", "oe_opp_", "ratio_", "spread_", "z_", "p_", "q_", "rho_", "status_"}) header.push_back(m + s);
+    }
+    header.push_back("nearest_read_junction");
+    header.push_back("nearby_junctions");
+    header.push_back("score");
+    const std::set<std::string> taken(header.begin(), header.end());
+    for (const std::string& name : table.extra_names) {
+        header.push_back(taken.count(name) ? "input_" + name : name);
+    }
+    for (size_t k = 0; k < header.size(); ++k) out += (k ? "\t" : "") + header[k];
+    out += "\n";
+    std::string bedpe;
+    std::vector<std::pair<double, std::string>> ranked;
+    size_t id = 0;
+    for (const Row& r : rows) {
+        ++id;
+        char idbuf[32];
+        std::snprintf(idbuf, sizeof idbuf, "SV%05zu", id);
+        const std::string& n1 = r.name1;
+        const std::string& n2 = r.name2;
+        std::string size = "NA";
+        if (r.c1 == r.c2) size = std::to_string(std::llabs(r.pos2 - r.pos1));
+        std::string line = std::string(idbuf) + "\t" + n1 + "\t" + std::to_string(r.pos1) + "\t" + side_char(r.side1) +
+                           "\t" + n2 + "\t" + std::to_string(r.pos2) + "\t" + side_char(r.side2) + "\t" + r.type + "\t" +
+                           size + "\t" + r.support + "\t" + r.partners1 + "\t" + r.partners2 + "\t" + r.layer + "\t" +
+                           r.precision;
+        for (const Score& s : r.scores) {
+            line += "\t" + num(s.oe_pred, "%.4g") + "\t" + num(s.oe_adj, "%.4g") + "\t" + num(s.oe_opp, "%.4g") + "\t" + num(s.ratio, "%.4g") + "\t" + num(s.spread, "%.2f") + "\t" +
+                    num(s.z, "%.3f") + "\t" + num(s.p, "%.3g") + "\t" + num(s.q, "%.3g") + "\t" + num(s.rho, "%.3f") + "\t" + s.status;
+        }
+        line += "\t" + r.nearest + "\t" + std::to_string(r.nearby) + "\t" + num(r.score, "%.2f");
+        for (size_t k = 0; k < table.extra_names.size(); ++k) {
+            line += "\t" + (k < r.extra.size() ? r.extra[k] : std::string("NA"));
+        }
+        out += line + "\n";
+        if (r.layer == "matrix_only") ranked.emplace_back(std::isfinite(r.score) ? r.score : -1.0, line + "\n");
+        bedpe += n1 + "\t" + std::to_string(r.pos1) + "\t" + std::to_string(r.pos1 + 1) + "\t" + n2 + "\t" +
+                 std::to_string(r.pos2) + "\t" + std::to_string(r.pos2 + 1) + "\t" + idbuf + "\t" +
+                 (r.support == "NA" ? "0" : r.support) + "\t" + (r.side1 == kL ? "+" : "-") + "\t" +
+                 (r.side2 == kL ? "+" : "-") + "\n";
+    }
+    result.bedpe = bedpe;
+    std::stable_sort(ranked.begin(), ranked.end(), [](const auto& a, const auto& b) { return a.first > b.first; });
+    {
+        // the comment lines and the header of the main file, then the matrix_only rows by score
+        std::istringstream in(out);
+        std::string line;
+        std::string head;
+        while (std::getline(in, line)) {
+            head += line + "\n";
+            if (line.rfind("id\t", 0) == 0) break;
+        }
+        result.ranked = head;
+        for (const auto& [score, text] : ranked) result.ranked += text;
+    }
+    return result;
+}
+
+}  // namespace hicx::matrixsv

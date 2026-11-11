@@ -31,6 +31,7 @@ set(HICX_TOOLS
     hicCorrectMatrix
     hicInfo
     hicMatrixQC
+    hicMatrixSV
     hicMergeMatrixBins
     hicMergeTADbins
     hicAverageRegions

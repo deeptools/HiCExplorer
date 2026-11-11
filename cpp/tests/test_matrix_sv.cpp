@@ -1,0 +1,349 @@
+// hicMatrixSV on synthetic balanced coolers with events (sv_fixture.hpp): a reciprocal and a
+// one-sided translocation, a 5 Mb deletion and a 3 Mb inversion; a control without events;
+// wrong-side and shifted junctions; threads identity; BEDPE input.
+
+#include <doctest/doctest.h>
+
+#include <cstdio>
+#include <fstream>
+#include <map>
+#include <set>
+#include <sstream>
+#include <string>
+#include <vector>
+
+#include "hicx/matrix_sv.hpp"
+#include "sv_fixture.hpp"
+
+namespace {
+
+const std::string kDir = HICX_TEST_OUTPUT_DIR;
+
+struct Table {
+    std::vector<std::string> header;
+    std::vector<std::map<std::string, std::string>> rows;
+};
+
+Table parse(const std::string& tsv) {
+    Table t;
+    std::istringstream in(tsv);
+    std::string line;
+    while (std::getline(in, line)) {
+        if (line.empty() || line[0] == '#') continue;
+        std::vector<std::string> f;
+        std::istringstream ls(line);
+        std::string cell;
+        while (std::getline(ls, cell, '\t')) f.push_back(cell);
+        if (t.header.empty()) {
+            t.header = f;
+            continue;
+        }
+        std::map<std::string, std::string> row;
+        for (std::size_t k = 0; k < f.size() && k < t.header.size(); ++k) row[t.header[k]] = f[k];
+        t.rows.push_back(row);
+    }
+    return t;
+}
+
+void make_fixtures() {
+    static bool done = false;
+    if (done) return;
+    svfixture::write_pair(kDir + "/sv_events", true, 11);
+    svfixture::write_pair(kDir + "/sv_control", false, 22);
+    svfixture::write_pair(kDir + "/sv_artefacts", false, 23, true);
+    done = true;
+}
+
+hicx::matrixsv::Options base_options(const std::string& prefix) {
+    hicx::matrixsv::Options o;
+    o.matrices = {prefix + ".50000.cool", prefix + ".250000.cool"};
+    o.threads = 4;
+    return o;
+}
+
+std::string junction_line(const std::string& c1, std::int64_t p1, char s1, const std::string& c2, std::int64_t p2,
+                          char s2, const std::string& type, int support) {
+    return c1 + "\t" + std::to_string(p1) + "\t" + s1 + "\t" + c2 + "\t" + std::to_string(p2) + "\t" + s2 + "\t" + type +
+           "\t" + std::to_string(support) + "\t" + std::to_string(support + 3) + "\t0\t2\t2\n";
+}
+
+const char* const kJunctionHeader = "chrom1\tpos1\tside1\tchrom2\tpos2\tside2\ttype\tsupport_dedup\tsupport_reads\tgap\tpartners1\tpartners2\n";
+
+std::string write_text(const std::string& name, const std::string& text) {
+    const std::string path = kDir + "/" + name;
+    std::ofstream(path) << text;
+    return path;
+}
+
+// true junctions of the fixture events, then wrong-side and shifted ones
+std::string junction_text() {
+    std::string text = std::string("# synthetic\n") + kJunctionHeader;
+    for (const svfixture::Event& e : svfixture::events()) {
+        text += junction_line(svfixture::kChroms[e.a.chrom], svfixture::pos_of(e.a), e.a.side, svfixture::kChroms[e.b.chrom],
+                              svfixture::pos_of(e.b), e.b.side, "true_" + e.name, 5);
+    }
+    // wrong sides: the deletion and the one-sided translocation with both sides flipped, an
+    // inversion junction (L, L) read as (L, R)
+    const auto flipped = [](char side) { return side == 'L' ? 'R' : 'L'; };
+    const auto ev = svfixture::events();
+    const auto name = [](const svfixture::Breakend& e) { return svfixture::kChroms[e.chrom]; };
+    auto wrong = [&](const svfixture::Event& e, const char* type) {
+        svfixture::Breakend a = e.a, b = e.b;
+        a.side = flipped(a.side);
+        b.side = flipped(b.side);
+        return junction_line(name(a), svfixture::pos_of(a), a.side, name(b), svfixture::pos_of(b), b.side, type, 5);
+    };
+    text += wrong(ev[3], "wrong_del");
+    text += wrong(ev[2], "wrong_oneside");
+    {
+        svfixture::Breakend a = ev[4].a, b = ev[4].b;
+        b.side = 'R';
+        text += junction_line(name(a), svfixture::pos_of(a), a.side, name(b), svfixture::pos_of(b), b.side, "wrong_inv", 5);
+    }
+    // right sides, partner chromosome position 3 Mb (60 bins) from the true one
+    {
+        svfixture::Breakend a = ev[2].a, b = ev[2].b;
+        b.bin += 60;
+        text += junction_line(name(a), svfixture::pos_of(a), a.side, name(b), svfixture::pos_of(b), b.side, "shifted_oneside", 5);
+    }
+    // low support: the position of recip1
+    text += junction_line("chrA", svfixture::pos_of(ev[0].a), 'L', "chrB", svfixture::pos_of(ev[0].b), 'R', "low_support", 1);
+    return text;
+}
+
+std::map<std::string, std::map<std::string, std::string>> by_type(const Table& t) {
+    std::map<std::string, std::map<std::string, std::string>> out;
+    for (const auto& r : t.rows) out[r.at("type")] = r;
+    return out;
+}
+
+}  // namespace
+
+TEST_CASE("hicMatrixSV scores true junctions as supported and wrong-side ones as not_supported") {
+    make_fixtures();
+    hicx::matrixsv::Options o = base_options(kDir + "/sv_events");
+    o.junctions = write_text("sv_junctions.tsv", junction_text());
+    o.detect = false;
+    const hicx::matrixsv::Result r = hicx::matrixsv::run(o);
+    const Table t = parse(r.tsv);
+    const auto rows = by_type(t);
+    for (const char* name : {"true_recip1", "true_recip2", "true_oneside", "true_del5Mb", "true_inv3Mb_LL", "true_inv3Mb_RR"}) {
+        CAPTURE(name);
+        REQUIRE(rows.count(name) == 1);
+        const auto& row = rows.at(name);
+        CHECK(row.at("layer") == "both");
+        CHECK(row.at("status_50000") == "supported");
+        CHECK(std::stod(row.at("rho_50000")) < 0);
+        CHECK(std::stod(row.at("oe_pred_50000")) > 2.0 * std::stod(row.at("oe_adj_max_50000")));
+    }
+    for (const char* name : {"wrong_del", "wrong_oneside", "wrong_inv", "shifted_oneside"}) {
+        CAPTURE(name);
+        REQUIRE(rows.count(name) == 1);
+        const auto& row = rows.at(name);
+        CHECK(row.at("layer") == "read_only");
+        CHECK(row.at("status_50000") == "not_supported");
+        CHECK(row.at("status_250000") == "not_supported");
+    }
+    // the sides of the wrong deletion lie on the opposite quadrant, which is strongly enriched
+    CHECK(std::stod(rows.at("wrong_del").at("oe_opp_50000")) > 2.0);
+    CHECK(rows.at("true_del5Mb").at("size") == "5000001");
+    // the three events of the larger structures are supported at both resolutions
+    for (const char* name : {"true_recip1", "true_recip2", "true_oneside", "true_del5Mb"}) {
+        CHECK(rows.at(name).at("status_250000") == "supported");
+    }
+    CHECK(rows.at("true_recip1").at("size") == "NA");
+    CHECK(r.both == 7);  // six events and the weak junction at recip1
+    CHECK(rows.at("low_support").at("layer") == "both");
+}
+
+TEST_CASE("hicMatrixSV --minSupport leaves out weak read junctions") {
+    make_fixtures();
+    hicx::matrixsv::Options o = base_options(kDir + "/sv_events");
+    o.junctions = write_text("sv_junctions.tsv", junction_text());
+    o.detect = false;
+    o.min_support = 2;
+    const Table t = parse(hicx::matrixsv::run(o).tsv);
+    CHECK(by_type(t).count("low_support") == 0);
+}
+
+TEST_CASE("hicMatrixSV detects the inserted events at the right corners and orientations") {
+    make_fixtures();
+    hicx::matrixsv::Options o = base_options(kDir + "/sv_events");
+    const Table t = parse(hicx::matrixsv::run(o).tsv);
+    std::size_t found = 0;
+    for (const svfixture::Event& e : svfixture::events()) {
+        bool hit = false;
+        for (const auto& row : t.rows) {
+            if (row.at("layer") != "matrix_only") continue;
+            const std::int64_t tol = 50000;
+            auto near = [&](const std::string& c1, const std::string& p1, const std::string& s1, const std::string& c2,
+                            const std::string& p2, const std::string& s2) {
+                return c1 == svfixture::kChroms[e.a.chrom] && c2 == svfixture::kChroms[e.b.chrom] &&
+                       s1 == std::string(1, e.a.side) && s2 == std::string(1, e.b.side) &&
+                       std::llabs(std::stoll(p1) - svfixture::pos_of(e.a)) <= tol &&
+                       std::llabs(std::stoll(p2) - svfixture::pos_of(e.b)) <= tol;
+            };
+            if (near(row.at("chrom1"), row.at("pos1"), row.at("side1"), row.at("chrom2"), row.at("pos2"), row.at("side2"))) {
+                hit = true;
+                CHECK(row.at("position_precision") == "50000");
+                CHECK(row.at("status_50000") == "supported");
+            }
+        }
+        CAPTURE(e.name);
+        CHECK(hit);
+        found += hit ? 1 : 0;
+    }
+    CHECK(found == 6);
+    // report the matrix-only calls that are not one of the inserted events
+    std::size_t extra = 0;
+    for (const auto& row : t.rows) {
+        if (row.at("layer") != "matrix_only") continue;
+        bool known = false;
+        for (const svfixture::Event& e : svfixture::events()) {
+            if (row.at("chrom1") == svfixture::kChroms[e.a.chrom] && row.at("chrom2") == svfixture::kChroms[e.b.chrom] &&
+                row.at("side1") == std::string(1, e.a.side) && row.at("side2") == std::string(1, e.b.side) &&
+                std::llabs(std::stoll(row.at("pos1")) - svfixture::pos_of(e.a)) <= 100000 &&
+                std::llabs(std::stoll(row.at("pos2")) - svfixture::pos_of(e.b)) <= 100000) {
+                known = true;
+            }
+        }
+        extra += known ? 0 : 1;
+    }
+    MESSAGE("matrix_only calls that are not an inserted event (false positives): " << extra);
+    CHECK(extra == 0);
+}
+
+TEST_CASE("hicMatrixSV finds nothing in a control without events") {
+    make_fixtures();
+    const hicx::matrixsv::Options o = base_options(kDir + "/sv_control");
+    const Table t = parse(hicx::matrixsv::run(o).tsv);
+    MESSAGE("false positives in the control matrix: " << t.rows.size());
+    CHECK(t.rows.size() == 0);
+}
+
+TEST_CASE("a read junction absorbs its matrix candidate; a weak one is reported as nearest") {
+    make_fixtures();
+    const auto ev = svfixture::events();
+    hicx::matrixsv::Options o = base_options(kDir + "/sv_events");
+    o.junctions = write_text("sv_junctions.tsv", junction_text());
+    o.min_support = 2;
+    Table t = parse(hicx::matrixsv::run(o).tsv);
+    // all six events have a strong read junction: nothing is matrix_only
+    for (const auto& row : t.rows) CHECK(row.at("layer") != "matrix_only");
+    // only the weak junction at recip1: that event is matrix_only and names the weak junction
+    o.junctions = write_text("sv_weak.tsv", std::string(kJunctionHeader) +
+        junction_line("chrA", svfixture::pos_of(ev[0].a), 'L', "chrB", svfixture::pos_of(ev[0].b), 'R', "low_support", 1));
+    t = parse(hicx::matrixsv::run(o).tsv);
+    std::size_t named = 0, matrix_only = 0;
+    for (const auto& row : t.rows) {
+        if (row.at("layer") == "matrix_only") ++matrix_only;
+        if (row.at("nearest_read_junction") == "chrA:10249999:L-chrB:12250000:R:1") ++named;
+    }
+    CHECK(matrix_only == 6);
+    CHECK(named == 1);
+}
+
+TEST_CASE("hicMatrixSV output does not depend on the number of threads") {
+    make_fixtures();
+    hicx::matrixsv::Options o = base_options(kDir + "/sv_events");
+    o.junctions = write_text("sv_junctions.tsv", junction_text());
+    o.threads = 1;
+    const hicx::matrixsv::Result one = hicx::matrixsv::run(o);
+    o.threads = 8;
+    const hicx::matrixsv::Result eight = hicx::matrixsv::run(o);
+    CHECK(one.tsv == eight.tsv);
+    CHECK(one.bedpe == eight.bedpe);
+    CHECK(one.tsv.size() > 1000);
+}
+
+TEST_CASE("hicMatrixSV reads BEDPE junctions") {
+    make_fixtures();
+    hicx::matrixsv::Options o = base_options(kDir + "/sv_events");
+    o.detect = false;
+    // strand + is side L (position = end - 1), strand - is side R (position = start)
+    std::string bedpe;
+    for (const svfixture::Event& e : svfixture::events()) {
+        const std::int64_t pa = svfixture::pos_of(e.a), pb = svfixture::pos_of(e.b);
+        bedpe += svfixture::kChroms[e.a.chrom] + "\t" + std::to_string(pa) + "\t" + std::to_string(pa + 1) + "\t" +
+                 svfixture::kChroms[e.b.chrom] + "\t" + std::to_string(pb) + "\t" + std::to_string(pb + 1) + "\t" + e.name +
+                 "\t7\t" + e.a.side + "\t" + e.b.side + "\n";
+    }
+    // the strands are + and -
+    for (char& c : bedpe) (void)c;
+    std::string fixed;
+    std::istringstream in(bedpe);
+    std::string line;
+    while (std::getline(in, line)) {
+        std::vector<std::string> f;
+        std::istringstream ls(line);
+        std::string cell;
+        while (std::getline(ls, cell, '\t')) f.push_back(cell);
+        f[8] = f[8] == "L" ? "+" : "-";
+        f[9] = f[9] == "L" ? "+" : "-";
+        for (std::size_t k = 0; k < f.size(); ++k) fixed += (k ? "\t" : "") + f[k];
+        fixed += "\n";
+    }
+    o.junctions = write_text("sv_junctions.bedpe", fixed);
+    o.junction_format = "bedpe";
+    const Table t = parse(hicx::matrixsv::run(o).tsv);
+    REQUIRE(t.rows.size() == 6);
+    for (const auto& row : t.rows) {
+        CHECK(row.at("layer") == "both");
+        CHECK(row.at("support_dedup") == "7");
+        CHECK(row.at("name").size() > 3);
+    }
+}
+
+TEST_CASE("hicMatrixSV reports q values and counts neighbouring junctions") {
+    make_fixtures();
+    const auto ev = svfixture::events();
+    hicx::matrixsv::Options o = base_options(kDir + "/sv_events");
+    o.detect = false;
+    const std::int64_t pa = svfixture::pos_of(ev[0].a), pb = svfixture::pos_of(ev[0].b);
+    o.junctions = write_text("sv_near.tsv", std::string(kJunctionHeader) +
+        junction_line("chrA", pa, 'L', "chrB", pb, 'R', "first", 9) +
+        junction_line("chrA", pa - 150, 'L', "chrB", pb + 40, 'R', "second", 9) +
+        junction_line("chrA", svfixture::pos_of(ev[3].a), 'L', "chrA", svfixture::pos_of(ev[3].b), 'R', "alone", 9));
+    const Table t = parse(hicx::matrixsv::run(o).tsv);
+    const auto rows = by_type(t);
+    CHECK(rows.at("first").at("nearby_junctions") == "1");
+    CHECK(rows.at("second").at("nearby_junctions") == "1");
+    CHECK(rows.at("alone").at("nearby_junctions") == "0");
+    for (const char* name : {"first", "alone"}) {
+        CHECK(std::stod(rows.at(name).at("q_50000")) <= 0.05);
+        CHECK(std::stod(rows.at(name).at("p_50000")) <= std::stod(rows.at(name).at("q_50000")));
+        CHECK(rows.at(name).at("status_50000") == "supported");
+    }
+}
+
+TEST_CASE("hicMatrixSV does not call an isolated hot pixel or a narrow stripe") {
+    make_fixtures();
+    const hicx::matrixsv::Options o = base_options(kDir + "/sv_artefacts");
+    const Table t = parse(hicx::matrixsv::run(o).tsv);
+    MESSAGE("calls in the matrix with a hot pixel and a stripe: " << t.rows.size());
+    CHECK(t.rows.size() == 0);
+}
+
+TEST_CASE("hicMatrixSV ranks the matrix_only rows by score in a separate output") {
+    make_fixtures();
+    const hicx::matrixsv::Result r = hicx::matrixsv::run(base_options(kDir + "/sv_events"));
+    const Table main = parse(r.tsv);
+    const Table ranked = parse(r.ranked);
+    REQUIRE(ranked.rows.size() == 6);
+    REQUIRE(main.rows.size() == 6);
+    double previous = 1e9;
+    for (const auto& row : ranked.rows) {
+        const double score = std::stod(row.at("score"));
+        CHECK(score <= previous);
+        previous = score;
+        CHECK(std::stod(row.at("spread_50000")) >= 0.5);
+        CHECK(std::stod(row.at("ratio_50000")) >= 1.5);
+    }
+    // the main file stays in coordinate order
+    CHECK(main.rows.front().at("chrom1") == "chrA");
+    // same ids in both files
+    std::set<std::string> a, b;
+    for (const auto& row : main.rows) a.insert(row.at("id"));
+    for (const auto& row : ranked.rows) b.insert(row.at("id"));
+    CHECK(a == b);
+}
