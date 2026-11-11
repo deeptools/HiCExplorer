@@ -8,6 +8,7 @@
 #include <cmath>
 #include <cstdio>
 #include <cstring>
+#include <filesystem>
 #include <fstream>
 #include <memory>
 #include <tuple>
@@ -431,6 +432,11 @@ AllocateResult allocate_multimappers(const AllocateOptions& opt) {
     counters["unique_bin_pairs"] = static_cast<std::int64_t>(tables.unique.size());
 
     if (!opt.mhic_dir.empty()) {
+        std::error_code ec;
+        std::filesystem::create_directories(opt.mhic_dir, ec);
+        if (ec) {
+            throw std::runtime_error("cannot create --mhicDirectory '" + opt.mhic_dir + "': " + ec.message());
+        }
         std::string valid;
         for (const PairRow& r : rows) {
             valid += dump_names[r.read];

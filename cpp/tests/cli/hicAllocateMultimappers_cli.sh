@@ -45,7 +45,7 @@ common=(--binSize 20000 --splineBins 60)
 
 expect "--help-json is a tool spec" bash -c "'$tool' --help-json | grep -q '\"tool\": *\"hicAllocateMultimappers\"'"
 
-mkdir -p "$work/mhic"
+
 "$tool" -s "$m1" "$m2" -o "$work/a" "${common[@]}" --mhicDirectory "$work/mhic" --noBam > "$work/out.txt" 2> "$work/err.txt"
 expect "step 4: unique bin pair counts equal mHi-C" \
     cmp -s "$work/mhic/sample.validPairs.binPairCount.uni" "$fixtures/expected_oracle.binPairCount.uni"
