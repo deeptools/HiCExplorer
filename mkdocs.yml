@@ -54,6 +54,7 @@ nav:
           - hicSumMatrices: tools/hicSumMatrices.md
           - hicMergeMatrixBins: tools/hicMergeMatrixBins.md
           - hicCorrectMatrix: tools/hicCorrectMatrix.md
+          - hicCorrectRandomLigation: tools/hicCorrectRandomLigation.md
           - hicNormalize: tools/hicNormalize.md
       - Quality control:
           - Overview: tools/qc.md

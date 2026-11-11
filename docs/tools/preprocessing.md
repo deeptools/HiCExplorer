@@ -8,4 +8,5 @@
 | [hicSumMatrices](hicSumMatrices.md) | Adds Hi-C matrices of the same size. |
 | [hicMergeMatrixBins](hicMergeMatrixBins.md) | Merges consecutive bins on a Hi-C matrix to reduce resolution. |
 | [hicCorrectMatrix](hicCorrectMatrix.md) | Uses iterative correction (ICE) or Knight-Ruiz to remove biases from a Hi-C matrix. |
+| [hicCorrectRandomLigation](hicCorrectRandomLigation.md) | Estimates the fraction of contacts from random ligation and removes it. New in v4.1. |
 | [hicNormalize](hicNormalize.md) | Normalizes matrices to a 0-1 range or to the smallest total read count. |

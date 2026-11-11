@@ -153,6 +153,11 @@ add_test(NAME hicMatrixQC_cli
          COMMAND ${HICX_BASH} "${CMAKE_CURRENT_SOURCE_DIR}/cli/hicMatrixQC_cli.sh"
                  $<TARGET_FILE:hicMatrixQC> $<TARGET_FILE:hicBuildMatrix> "${HICX_TEST_DATA}")
 
+# hicCorrectRandomLigation (no Python counterpart, new in 4.1).
+add_test(NAME hicCorrectRandomLigation_cli
+         COMMAND ${HICX_BASH} "${CMAKE_CURRENT_SOURCE_DIR}/cli/hicCorrectRandomLigation_cli.sh"
+                 $<TARGET_FILE:hicCorrectRandomLigation> $<TARGET_FILE:hicBuildMatrix> "${HICX_TEST_DATA}")
+
 # hicDetectStripes against Stripenn's own output on a small synthetic cooler.
 add_test(NAME hicDetectStripes_oracle
          COMMAND ${HICX_BASH} "${CMAKE_CURRENT_SOURCE_DIR}/cli/hicDetectStripes_oracle.sh"

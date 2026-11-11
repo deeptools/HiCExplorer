@@ -1,4 +1,4 @@
-// hicCorrectRandomLigation, new in HiCExplorer 4: estimates the fraction of
+// hicCorrectRandomLigation, new in HiCExplorer 4.1: estimates the fraction of
 // contacts that come from random ligation and optionally removes it.
 // The model and both estimators are described in hicx/random_ligation.hpp.
 
@@ -12,6 +12,7 @@
 
 #include "hicx/argparse.hpp"
 #include "hicx/cool_adapter.hpp"
+#include "hicx/matrix_qc.hpp"
 #include "hicx/random_ligation.hpp"
 #include "hicx/resource_usage.hpp"
 #include "hicx/version.hpp"
@@ -26,7 +27,7 @@ const char* const kUsage =
     "                                [--chromosomes CHROMOSOMES [CHROMOSOMES ...]]\n"
     "                                [--estimationBinSize ESTIMATIONBINSIZE]\n"
     "                                [--madThreshold MADTHRESHOLD] [--phi PHI]\n"
-    "                                [--seed SEED] [-h] [--version]\n";
+    "                                [--seed SEED] [--help] [--version]\n";
 
 const char* const kHelp =
     "\n"
@@ -37,7 +38,13 @@ const char* const kHelp =
     "structure, estimated from the trans contacts. With --reference, a library of\n"
     "the same cell type, phi is the random ligation in excess of the reference.\n"
     "\n"
-    "$ hicCorrectRandomLigation -m microc.cool --chromosomes chr1 chr2 ... chrX\n"
+    "The corrected matrix keeps the observed over expected values of its input\n"
+    "for every distance; to restore the contrast of compartments and loops,\n"
+    "observed over expected has to subtract the floor, (B - c) / (E - c).\n"
+    "Matrices of 100 kb to 1 Mb bins suit the estimate; a library with fewer\n"
+    "than about 10M contacts needs --estimationBinSize 5000000.\n"
+    "\n"
+    "$ hicCorrectRandomLigation -m microc.mcool::/resolutions/100000 --report rl.json\n"
     "$ hicCorrectRandomLigation -m microc.cool --reference hic.cool -o corrected.cool\n"
     "\n"
     "Required arguments:\n"
@@ -57,7 +64,8 @@ const char* const kHelp =
     "                        mean raw coverage.\n"
     "  --report REPORT       Write the estimate as JSON.\n"
     "  --chromosomes CHROMOSOMES [CHROMOSOMES ...]\n"
-    "                        Chromosomes to use; the others are masked. (Default: all.)\n"
+    "                        Chromosomes to use; the others are masked. (Default:\n"
+    "                        the autosomes and X.)\n"
     "  --estimationBinSize ESTIMATIONBINSIZE\n"
     "                        Coarse bin size in bp for the estimation. (Default: 1000000).\n"
     "  --madThreshold MADTHRESHOLD\n"
@@ -65,7 +73,7 @@ const char* const kHelp =
     "                        from the median are masked. (Default: 4).\n"
     "  --phi PHI             Use this random-ligation fraction instead of estimating it.\n"
     "  --seed SEED           Seed of the binomial split of the reference. (Default: 0).\n"
-    "  -h                    show the help message and exit.\n"
+    "  --help, -h            show this help message and exit\n"
     "  --version             show program's version number and exit\n";
 
 struct Arguments {
@@ -99,7 +107,7 @@ Arguments parse_arguments(int argc, char** argv) {
         .output({"cool"})
         .help("Write the corrected, balanced matrix.");
     optional.add({"--report"}).output({"json"}).help("Write the estimate as JSON.");
-    optional.add({"--chromosomes"}).nargs("+").help("Chromosomes to use.");
+    optional.add({"--chromosomes"}).nargs("+").help("Chromosomes to use. Default: the autosomes and X.");
     optional.add({"--estimationBinSize"})
         .type("int")
         .default_value(1000000)
@@ -110,7 +118,7 @@ Arguments parse_arguments(int argc, char** argv) {
         .help("MAD threshold of the bin filter.");
     optional.add({"--phi"}).type("float").help("Use this random-ligation fraction.");
     optional.add({"--seed"}).type("int").default_value(0).help("Seed of the binomial split.");
-    optional.add({"-h"}).action(cli::Action::Help).help("show the help message and exit.");
+    optional.add({"--help", "-h"}).action(cli::Action::Help).help("show this help message and exit");
     optional.add({"--version"}).version(std::string("%(prog)s ") + hicx::kVersion);
 
     const cli::Namespace ns = parser.parse(argc, argv);
@@ -164,8 +172,19 @@ int main(int argc, char** argv) {
         }
 
         hicx::MatrixData target = load_raw(args.matrix);
+        std::vector<std::string> chromosomes = args.chromosomes;
+        if (chromosomes.empty()) {
+            for (const hicx::CutInterval& bin : target.cut_intervals) {
+                const auto k = hicx::matrixqc::classify_chromosome(bin.chrom);
+                if ((k == hicx::matrixqc::ChromosomeClass::Autosome ||
+                     k == hicx::matrixqc::ChromosomeClass::X) &&
+                    (chromosomes.empty() || chromosomes.back() != bin.chrom)) {
+                    chromosomes.push_back(bin.chrom);
+                }
+            }
+        }
         std::vector<char> valid =
-            rl::valid_bins(target.matrix, target.cut_intervals, args.chromosomes, options);
+            rl::valid_bins(target.matrix, target.cut_intervals, chromosomes, options);
         std::optional<hicx::MatrixData> reference;
         if (args.reference.has_value() && !args.phi.has_value()) {
             reference = load_raw(*args.reference);
@@ -180,7 +199,7 @@ int main(int argc, char** argv) {
                 }
             }
             const std::vector<char> valid_ref = rl::valid_bins(
-                reference->matrix, reference->cut_intervals, args.chromosomes, options);
+                reference->matrix, reference->cut_intervals, chromosomes, options);
             for (std::size_t i = 0; i < valid.size(); ++i) {
                 valid[i] = static_cast<char>(valid[i] && valid_ref[i]);
             }
