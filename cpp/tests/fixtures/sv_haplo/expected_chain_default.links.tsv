@@ -1,0 +1,7 @@
+outer_A	segment	segment_len	outer_B	class	support_A	support_B	rr	ctrl	enrich	expected
+chr1:2000000L	chr3:50000-51000	1000	chr3:80000R	templated_insertion	15	9	34	0.2	30.00	0
+chr1:1000000L	chr2:100000-103000	3000	chr1:1400000R	templated_insertion	12	8	40	1.8	14.47	30
+chr3:51000L	chr3:80000-90000	10000	chr2:300000R	segment_link	9	7	32	4.8	5.66	13
+chr4:100000L	chr4:120000-150000	30000	chr4:170000R	adjacent_deletions(contacts_uninformative)	20	18	9	0.0	10.00	2
+chr5:200000L	chr5:450000-500000	50000	chr5:100000R	segment_link(contacts_uninformative)	6	6	0	0.2	0.86	0
+chr5:500000L	chr5:100000-200000	100000	chr5:450000R	segment_link(contacts_uninformative)	6	6	0	0.8	0.55	2

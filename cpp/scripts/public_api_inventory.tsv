@@ -100,6 +100,9 @@ hicexplorer.hicBuildMatrixMicroC	def	parse_arguments(args=None)	4	C++-backed (ru
 hicexplorer.hicBuildMatrixMicroC	class	Tester	3	C++-backed (hicexplorer._hicx)	
 hicexplorer.hicBuildMatrixMicroC	method	Tester.__init__(self)	2	C++-backed (hicexplorer._hicx)	
 hicexplorer.hicBuildMatrixMicroC	def	main(args=None)	4	C++-backed (runs/reads the executable)	
+hicexplorer.hicChainSV	module		13		cpp/tools/hicChainSV.cpp
+hicexplorer.hicChainSV	def	parse_arguments(args=None)	4	C++-backed (runs/reads the executable)	
+hicexplorer.hicChainSV	def	main(args=None)	4	C++-backed (runs/reads the executable)	
 hicexplorer.hicCompareMatrices	module		28		cpp/tools/hicCompareMatrices.cpp
 hicexplorer.hicCompareMatrices	def	parse_arguments(args=None)	4	C++-backed (runs/reads the executable)	
 hicexplorer.hicCompareMatrices	def	main(args=None)	4	C++-backed (runs/reads the executable)	

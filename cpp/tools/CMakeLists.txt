@@ -40,6 +40,7 @@ set(HICX_TOOLS
     hicFindSmallVariants
     hicSVHaplotype
     hicHaplotypeContacts
+    hicChainSV
     hicPrepareVariantBam
     hicMoleculeWalks
     hicMergeLoops

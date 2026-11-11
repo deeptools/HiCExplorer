@@ -163,6 +163,7 @@ add_library(hicx4core
     src/sv/phase.cpp
     src/sv/event_haplotype.cpp
     src/sv/hap_contacts.cpp
+    src/sv/chain.cpp
     src/vcf_file.cpp
     src/sv/variant_bam.cpp
     src/sv/walk.cpp
