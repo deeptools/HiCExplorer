@@ -36,6 +36,7 @@ set(HICX_TOOLS
     hicAverageRegions
     hicCreateThresholdFile
     hicFindRestSite
+    hicFindJunctions
     hicMergeLoops
     hicNormalize
     hicQuickQC

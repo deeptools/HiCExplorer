@@ -1,0 +1,58 @@
+// De novo genomic junction calling from Hi-C split reads (hicFindJunctions).
+//
+// Every primary read with an SA tag yields junctions between consecutive
+// aligned pieces (in read order). A junction is a pair of breakends, see
+// junction.hpp. Hi-C ligation junctions are removed by the two tests of
+// enzyme.hpp. With clipWindow > 0, soft clips (>= 20 bp) of reads with MAPQ >=
+// 20 whose clipped part has no confident SA piece are realigned locally
+// (clip_realign.hpp) and pass through the same filters. The remaining
+// junctions are clustered, PCR duplicates are collapsed (same outer molecule
+// ends and junction), and reported with their read support.
+//
+// The BAM must be coordinate sorted and indexed. The work is cut into tasks of
+// at most chunk_bp reference bases per region; the cut depends on nothing but
+// the options, and the results are merged in region and position order, so the
+// output is byte-identical for every number of threads.
+
+#ifndef HICX_SV_JUNCTION_CALLER_HPP
+#define HICX_SV_JUNCTION_CALLER_HPP
+
+#include <cstdint>
+#include <map>
+#include <memory>
+#include <string>
+#include <vector>
+
+#include "hicx/sv/chrom_table.hpp"
+#include "hicx/sv/junction.hpp"
+
+namespace hicx::sv {
+
+struct JunctionCallOptions {
+    std::string bam;
+    std::string reference;                // indexed FASTA
+    std::string enzyme = "arima";
+    std::vector<std::string> regions;     // samtools syntax; empty: every reference of the header
+    std::int32_t clip_window = 0;         // 0: no clip realignment
+    std::int32_t cluster_distance = 10;
+    std::int32_t min_support = 2;         // distinct molecules
+    unsigned int threads = 4;
+    std::int64_t chunk_bp = 8'000'000;
+};
+
+struct JunctionCallResult {
+    std::shared_ptr<ChromTable> chroms;
+    std::map<std::string, std::int64_t> counters;  // name order, zero counters absent
+    std::vector<JunctionCluster> calls;            // support filter applied, by decreasing support
+    std::size_t clusters = 0;                      // before the support filter
+};
+
+[[nodiscard]] JunctionCallResult call_junctions(const JunctionCallOptions& options);
+
+// The text of the output file: "#name=value ..." counters line, header line, one
+// tab separated line per call.
+[[nodiscard]] std::string format_junction_table(const JunctionCallResult& result);
+
+}  // namespace hicx::sv
+
+#endif  // HICX_SV_JUNCTION_CALLER_HPP
