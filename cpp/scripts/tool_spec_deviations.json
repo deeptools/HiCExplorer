@@ -110,6 +110,17 @@
             "reason": "No Python counterpart: new in 4.2, the small indel and tandem duplication caller of the Hi-C discarded reads work (caller/call_small_indels.py there is the oracle; the equivalence script lives in that repository, tests/equiv_cpp_small.py) and the ctest hicFindSmallVariants_cli. tool_specs.py checks the structure of its spec only."
         }
     ],
+    "hicFindInsertions": [
+        {
+            "where": "",
+            "dest": "",
+            "fields": [
+                "tool"
+            ],
+            "kind": "cpp_only_tool",
+            "reason": "No Python counterpart: new in 4.2, the insertion and integration site finder of the Hi-C discarded reads work. Its library search is the k-mer search of scripts/transgene.py there (bbduk, k=25, no mismatches), the oracle of the equivalence script tests/equiv_cpp_insertions.py in that repository; the insertion events are new and are checked on synthetic libraries by the ctest hicFindInsertions_cli (tests/synth_insertions.py there). tool_specs.py checks the structure of its spec only."
+        }
+    ],
     "hicPrepareVariantBam": [
         {
             "where": "",

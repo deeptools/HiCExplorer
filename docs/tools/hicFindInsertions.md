@@ -1,0 +1,69 @@
+# hicFindInsertions
+
+Finds non-reference insertions and integration sites (transposable elements, vectors, viruses, any sequence) in Hi-C reads whose partner sequence does not map to the reference. New in HiCExplorer 4.2.
+
+```text
+usage: hicFindInsertions --bam BAM --reference REFERENCE --outFileName OUTFILENAME
+                         [--library LIBRARY [LIBRARY ...]]
+                         [--enzyme {arima,mboi,dpnii,nlaiii,hindiii,none}]
+                         [--regions REGIONS [REGIONS ...]] [--kmer KMER]
+                         [--minKmerHits MINKMERHITS] [--minClip MINCLIP]
+                         [--clipWindow CLIPWINDOW] [--minMapq MINMAPQ]
+                         [--anchorMapq ANCHORMAPQ] [--window WINDOW]
+                         [--clusterDistance CLUSTERDISTANCE]
+                         [--pairDistance PAIRDISTANCE] [--minSupport MINSUPPORT]
+                         [--minJunctionSupport MINJUNCTIONSUPPORT]
+                         [--linkDistance LINKDISTANCE]
+                         [--multimapUnplaced] [--anchorAllHits] [--unplacedPairs]
+                         [--requireLibrary] [--libraryTables PREFIX]
+                         [--libraryClipMin LIBRARYCLIPMIN]
+                         [--chunkSize CHUNKSIZE] [--threads THREADS]
+                         [--help] [--version]
+```
+
+A sequence that is absent from the reference leaves reads that the aligner cannot place. In a Hi-C library such reads are not rare: the reads of an integrated vector or of a transposable element copy are sequenced like any other genomic read, and the ligation partner of such a read is a normal, uniquely mapped read in the spatial neighbourhood of the insertion. `hicFindInsertions` collects these reads, clusters them by position, pairs the two junctions of an insertion and reports each event with the library sequence that matches it and with the assembled inserted sequence. The vector search of the MOLM-13 feasibility test (`scripts/transgene.py` of the Hi-C discarded reads work) is the oracle of the k-mer search; `hicFindInsertions` gives the same hit reads, anchors and clip counts as that script on the same alignments.
+
+## Method
+
+**Evidence.** All primary records of the BAM are read. The mates of a pair are found by read name, so the mates may have been aligned alone (one record per mate with the same name and no pair flags) or as a proper pair.
+
+1. *Unplaced mate with a uniquely mapped partner.* An unmapped record is an unplaced read. With `--multimapUnplaced`, a record with MAPQ 0, no `XA` tag and a library hit is unplaced as well (without a library hit it lies in a repeat of the reference and says nothing about a sequence that is absent from it). The partner is the other primary record of the same name with MAPQ of at least `--anchorMapq` (default 30). Its 5' end is the anchor position, its strand the orientation.
+2. *Soft clip that is not placed.* A record with MAPQ of at least `--minMapq` (default 20) and a soft clip of at least `--minClip` bases (default 20) gives an evidence if the clipped bases are not placed by a confident SA piece (an SA piece with MAPQ of at least 20 that covers at least 80 % of the clip), are not found within `--clipWindow` bases of the clip point (ungapped, both strands, as in `hicFindJunctions`), and have no ligation motif of the enzyme within 10 bases of the clip point in the read. A clip that has a hit in the library is not placed by the SA pieces nor by the local search, because the copies of a repeat in the reference place it. The record is not used when the aligned part of the read has a library hit as well (the clip then marks the end of a copy of the library sequence in the reference, for instance a different length of a poly-A tail).
+3. *Pairs without any placed mate* are counted per library sequence with `--unplacedPairs` (column `unplaced_pairs` of the library table); they have no position.
+
+**Clustering.** Clips are clustered by chromosome, side of the junction and position (single linkage, `--clusterDistance`, default 10 bp); a cluster needs `--minJunctionSupport` molecules (default 2). Anchors are clustered by chromosome, orientation and position (single linkage, `--window`, default 500 bp). Molecules are collapsed by the outer ends of the read for clips and by the anchor position, strand and the first 16 bases of the unplaced mate for anchors, so PCR duplicates count once. The clustering is that of `hicFindJunctions` (`cluster_junctions_single_linkage`).
+
+**Events.** A clip cluster whose clipped bases follow the junction (left junction, last retained base at a) is paired with the clip cluster whose clipped bases precede it (right junction, first retained base at b) when b lies within `--pairDistance` of a + 1 (default 50 bp). The difference a + 1 - b is the target site duplication (`tsd`, negative for a gap). Junctions without partner stay events of their own. An anchor cluster belongs to the event nearest to it within `--window`; the others form events without junction (`precise` is `no`, the position is the median of the anchors). An event is reported when its distinct molecules (left, right and anchors) reach `--minSupport` (default 3). An event without junction that has the library sequence of an event with junction within `--linkDistance` (default 100 kb) is marked in the column `linked`: the unplaced mates of an insertion lie in contact with the region around it, so their partners scatter over the neighbourhood.
+
+**Sequence.** The clips of each junction are combined into a consensus (column-wise majority from the junction outwards, at least two reads per column and half of them in agreement). The longer one seeds a greedy overlap assembly that adds the other junction consensus and the unplaced mates of the anchors (both strands, at least 20 bases overlap at 90 % identity) in input order, so an insertion without a library match is reported with its sequence (`consensus`). Clip clusters that consist of adapter sequence or of a single base are dropped.
+
+**Library.** The k-mer index holds every k-mer of the library FASTA files (`--kmer`, odd, default 25). A read hits the library when it shares at least `--minKmerHits` k-mers with it on either strand. The k-mer search follows `bbduk` (k = 25, no mismatches), the tool of the feasibility test: the middle base of a k-mer is a wildcard, k-mers of the library with an N are not indexed, and a read k-mer with an N is treated as `bbduk` treats it (the N counts as A, the reverse complement is cut at the N, and a k-mer is looked up when at least k/2 bases follow the N). The k-mers of a read are grouped by library sequence, strand and diagonal; the group with most k-mers gives the best library sequence, the strand (`-`: the reverse complement of the read lies on the element) and the coordinates on the element. With a library hit the strand of an event is the strand of its junction sequences; an event that has only anchors gets `.`.
+
+## Output
+
+One tab separated line per event after the counters line (`#name=value`) and a header line, by chromosome and position:
+
+| Column | Meaning |
+|---|---|
+| `chrom` | reference sequence |
+| `pos` | 0-based first base after the left junction (`NA` when only the right junction was seen) |
+| `right_pos` | 0-based first base after the insertion, the right junction (`NA` when only the left was seen) |
+| `tsd` | `pos - right_pos`: target site duplication in bp, negative for a gap (`NA` without both junctions) |
+| `precise` | `yes` when a junction at base pair resolution supports the event |
+| `strand`, `element` | orientation and name of the best library sequence (`.` without hit) |
+| `element_start`, `element_end` | span of the consensus on the library sequence (0-based, half open) |
+| `library_reads` | clips and unplaced mates of the event that have a library hit |
+| `support_left`, `support_right`, `support_anchor`, `support` | distinct molecules per kind and in total |
+| `consensus_length`, `consensus_reads` | length of the assembled sequence and number of sequences in it |
+| `linked` | `chrom:pos` of the event with junction that explains an event without junction |
+| `left_seq`, `right_seq`, `consensus` | inserted bases from the left junction on, up to the right junction, and the assembly |
+
+`--libraryTables PREFIX` also writes `PREFIX.library.tsv` (reads, unmapped reads, anchored molecules, unplaced pairs and events per library sequence), `PREFIX.hit_reads.tsv` (every read with a library hit with its best placement), `PREFIX.anchors.tsv` (chromosome, 1-based position and name of the uniquely mapped mate of every unplaced read with a library hit), `PREFIX.clips.tsv` (soft clips of at least `--libraryClipMin` bases of mapped library hit reads with MAPQ of at least 30, per position) and `PREFIX.coverage.tsv` (hit reads per 500 bp of the library sequence). With `--anchorAllHits` every read with a library hit anchors its partner, mapped or not: this is the vector search of the feasibility test and is meant for libraries that are absent from the reference (vectors, viruses). For a transposable element library most reads of the genome hit, and the option should not be used.
+
+## Parallelism
+
+The BAM must be coordinate sorted and indexed and contain the unmapped reads. The reference is cut into tasks of `--chunkSize` bases that are processed by `--threads` threads and merged in task order, so the output is byte-identical for every thread count and chunk size. The unmapped reads without position (the end of the file) are read in an additional task; `--regions` limits the reads and the anchors to the given regions, the unmapped tail is always read. The reads of all unplaced mates are kept in memory (name and sequence), about 200 bytes per read.
+
+## Differences to the feasibility test
+
+The tool reads one BAM with all mates, `scripts/transgene.py` reads one BAM per mate; the hit reads of the two mates are reported together. The masking of the vector against the reference (minibwa tiles) is not part of the tool: a library with N in the shared regions is used as it is. The coverage table counts the first k-mer match of a read on the library sequence in bins of 500 bp, the script counted the alignment start of `bwa mem` in the same bins.

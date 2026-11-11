@@ -1,0 +1,119 @@
+// Non-reference insertions and integration sites (transposable elements,
+// vectors, viruses, any sequence) from Hi-C reads (hicFindInsertions).
+//
+// A sequence that is not in the reference leaves three kinds of evidence in a
+// Hi-C library:
+//   (i)   a read pair with one mate that is not placed (unmapped, or, with
+//         multimapUnplaced, MAPQ 0 without alternative hits and a library
+//         hit) and the other mate mapped uniquely: the unplaced mate lies in
+//         the inserted sequence, the anchor next to the insertion in the
+//         spatial neighbourhood (Hi-C contact),
+//   (ii)  a read with a soft clip of at least min_clip bases at a confidently
+//         mapped position, whose clip is not placed by an SA piece, not found
+//         near the clip point (local realignment) and not a Hi-C ligation
+//         (no ligation motif at the clip): the read crosses the junction of
+//         the insertion at base pair resolution,
+//   (iii) with unplacedPairs, pairs of which neither mate is placed, counted
+//         per library sequence only (no position).
+// Evidence is clustered by position and orientation, molecules are collapsed by
+// their outer read ends, the clusters of the two junctions are paired into one
+// event (the target site duplication, or a short gap, between them is
+// reported), the sequences of the event are compared with a k-mer index of the
+// library (library_index.hpp) and assembled into a consensus (consensus.hpp).
+//
+// The BAM must be coordinate sorted and indexed; the two mates of a pair are
+// found by read name, so the mates may be aligned independently (one record
+// per mate with the same name, without pair flags) or as a proper pair. The
+// work is cut into tasks of at most chunk_bp reference bases and merged in task
+// order, so the output is byte-identical for every number of threads.
+
+#ifndef HICX_SV_INSERTIONS_HPP
+#define HICX_SV_INSERTIONS_HPP
+
+#include <cstdint>
+#include <map>
+#include <string>
+#include <vector>
+
+namespace hicx::sv {
+
+struct InsertionOptions {
+    std::string bam;
+    std::string reference;                // indexed FASTA
+    std::vector<std::string> libraries;   // FASTA files; empty: no library search
+    std::string enzyme = "arima";
+    std::vector<std::string> regions;     // samtools syntax; empty: every reference of the header
+    std::int32_t kmer = 25;               // odd
+    std::int32_t min_kmer_hits = 1;
+    std::int32_t min_clip = 20;           // soft clip length of evidence (ii)
+    std::int32_t clip_window = 20000;     // local realignment window; 0: off
+    std::int32_t min_mapq = 20;           // mapping quality of a read with a clip
+    std::int32_t anchor_mapq = 30;        // mapping quality of an anchor
+    std::int32_t window = 500;            // anchor clustering distance
+    std::int32_t cluster_distance = 10;   // clip junction clustering distance
+    std::int32_t pair_distance = 50;      // largest target site duplication and gap between the junctions
+    std::int32_t min_support = 3;         // distinct molecules of an event
+    std::int32_t min_junction_support = 2;  // distinct molecules of a junction (clip) cluster
+    std::int32_t link_distance = 100000;  // an event without junction is linked to an event with junction within this distance
+    std::int32_t max_event_reads = 400;   // sequences per event that enter the assembly
+    bool multimap_unplaced = false;       // MAPQ 0 reads with a library hit and no XA tag are unplaced
+    bool anchor_all_hits = false;         // every read with a library hit anchors its mate
+    bool unplaced_pairs = false;          // evidence (iii)
+    bool require_library = false;         // report only events with a library hit
+    std::int32_t library_clip_min = 15;   // clip length of a library hit read in the clip table
+    bool library_tables = false;          // fill the detail tables of InsertionResult
+    unsigned int threads = 4;
+    std::int64_t chunk_bp = 8'000'000;
+};
+
+struct InsertionEvent {
+    std::string chrom;
+    std::int64_t pos = -1;        // 0-based position of the first base after the left junction, -1 when only the right junction is known
+    std::int64_t right_pos = -1;  // 0-based first base after the insertion (right junction), -1 when only the left one is known
+    std::int64_t tsd = 0;         // pos - right_pos: target site duplication (negative: gap); 0 when a junction is missing
+    bool precise = false;         // at least one junction at base pair resolution
+    char strand = '.';            // orientation of the library element relative to the reference
+    std::string element;          // best library sequence, empty without a hit
+    std::int32_t element_start = 0;
+    std::int32_t element_end = 0;
+    std::int32_t library_reads = 0;   // sequences of the event with a library hit
+    std::int32_t support_left = 0;    // distinct molecules with a clip at the left junction
+    std::int32_t support_right = 0;
+    std::int32_t support_anchor = 0;  // distinct molecules with an unplaced mate
+    std::string linked;               // chrom:pos of the event with junction this anchor-only event belongs to
+    std::string left_seq;             // consensus of the clips at the left junction (inserted bases from the junction on)
+    std::string right_seq;            // consensus of the clips at the right junction (inserted bases up to the junction)
+    std::string consensus;            // assembly of the sequences of the event
+    std::int32_t consensus_reads = 0;
+};
+
+struct LibraryRow {
+    std::string name;
+    std::int64_t length = 0;
+    std::int64_t reads = 0;            // primary reads whose best library hit is this sequence
+    std::int64_t unmapped_reads = 0;   // of these unmapped
+    std::int64_t anchored_molecules = 0;  // distinct molecules with an unplaced mate here and a unique mate
+    std::int64_t unplaced_pairs = 0;   // unplacedPairs: pairs of which neither mate is placed
+    std::int64_t events = 0;
+};
+
+struct InsertionResult {
+    std::map<std::string, std::int64_t> counters;  // name order, zero counters absent
+    std::vector<InsertionEvent> events;            // by chromosome name and position
+    std::vector<LibraryRow> library;
+    // library_tables only (text with a header line each):
+    std::string hit_reads_text;   // one line per read with a library hit
+    std::string anchors_text;     // chrom, pos (1-based), read name of the mate with a unique alignment
+    std::string clips_text;       // chrom, pos (1-based), left_clip / right_clip, reads: clips of library hit reads
+    std::string coverage_text;    // element, 500 bp bin, reads
+};
+
+[[nodiscard]] InsertionResult find_insertions(const InsertionOptions& options);
+
+// Header line and one tab separated line per event, preceded by the counters line.
+[[nodiscard]] std::string format_insertion_table(const InsertionResult& result);
+[[nodiscard]] std::string format_library_table(const InsertionResult& result);
+
+}  // namespace hicx::sv
+
+#endif  // HICX_SV_INSERTIONS_HPP

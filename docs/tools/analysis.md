@@ -10,6 +10,7 @@
 | [hicDetectStripes](hicDetectStripes.md) | Detects architectural stripes with the method of Stripenn (Yoon et al. 2022). New in v4. |
 | [hicFindJunctions](hicFindJunctions.md) | Finds genomic junctions (candidate structural variant breakpoints) in Hi-C split reads. New in v4.2. |
 | [hicFindSmallVariants](hicFindSmallVariants.md) | Finds small insertions, deletions and tandem duplications (ITDs) in Hi-C reads. New in v4.2. |
+| [hicFindInsertions](hicFindInsertions.md) | Finds non-reference insertions and integration sites (transposable elements, vectors, viruses) in Hi-C reads. New in v4.2. |
 | [hicPrepareVariantBam](hicPrepareVariantBam.md) | Pairs, fixes, sorts and duplicate-marks the per-mate BAM files of a Hi-C library for variant calling. New in v4.2. |
 | [hicMoleculeWalks](hicMoleculeWalks.md) | Reconstructs multi-fragment molecule walks from Hi-C pairs, long reads or Pore-C tables; calls junctions and their contacts. New in v4.2. |
 | [hicSVHaplotype](hicSVHaplotype.md) | Assigns structural variants and small variants to a haplotype with Hi-C read pairs. New in v4.2. |
