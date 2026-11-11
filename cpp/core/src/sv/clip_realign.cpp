@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <cstring>
+#include <stdexcept>
 #include <vector>
 
 #include "hicx/sv/alignment.hpp"
@@ -186,6 +187,31 @@ BreakendPair clip_breakends(std::int32_t chrom, std::int64_t anchor_pos, bool ri
         partner = hit.forward ? Breakend{chrom, pos(last), 'L'} : Breakend{chrom, pos(hit.start), 'R'};
     }
     return BreakendPair{anchor, partner};  // not sorted: anchor first, as the caller needs both
+}
+
+std::optional<ClipHit> LocalRealigner::realign(ReferenceFasta& reference, const std::string& chrom,
+                                               std::int64_t anchor, std::int64_t window,
+                                               std::string_view clip) {
+    const std::int64_t length = reference.length(chrom);
+    if (length < 0) {
+        throw std::runtime_error("reference sequence '" + chrom + "' is not in the reference FASTA");
+    }
+    const std::int64_t lo = std::max<std::int64_t>(0, anchor - window);
+    const std::int64_t hi = std::min(length, anchor + window);
+    const ReferenceFasta::Block block = reference.block_containing(chrom, lo, hi);
+    if (block.generation != generation_) {
+        index_.build(block.text);
+        generation_ = block.generation;
+    }
+    if (hi <= lo) {
+        return std::nullopt;
+    }
+    auto hit = realign_clip(index_, static_cast<std::size_t>(lo - block.start),
+                            static_cast<std::size_t>(hi - block.start), clip);
+    if (hit) {
+        hit->start += block.start;
+    }
+    return hit;
 }
 
 }  // namespace hicx::sv

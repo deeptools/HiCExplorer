@@ -89,6 +89,8 @@ class BamRecord {
     [[nodiscard]] bam1_t* handle() const noexcept { return record_; }
 
     [[nodiscard]] std::string qname() const;
+    // The read name in place (NUL terminated), valid until the record is overwritten.
+    [[nodiscard]] const char* qname_cstr() const;
     [[nodiscard]] std::uint16_t flag() const;
     [[nodiscard]] std::int32_t tid() const;
     [[nodiscard]] std::int32_t pos() const;
@@ -167,6 +169,9 @@ class BamReader {
     // the next region.
     void load_index();
     void fetch(std::int32_t tid, std::int64_t beg, std::int64_t end);
+    // The records without a reference (the unmapped tail of a coordinate sorted
+    // file, samtools view FILE '*'). Needs the index, like fetch().
+    void fetch_unmapped();
     // samtools region syntax ("chr", "chr:1,000-2,000", "chr:5000"): false when
     // the reference is unknown or the text does not parse. end is clipped to
     // the reference length.

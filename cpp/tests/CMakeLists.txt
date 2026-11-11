@@ -165,6 +165,12 @@ add_test(NAME hicFindSmallVariants_cli
          COMMAND ${HICX_BASH} "${CMAKE_CURRENT_SOURCE_DIR}/cli/hicFindSmallVariants_cli.sh"
                  $<TARGET_FILE:hicFindSmallVariants> "${CMAKE_CURRENT_SOURCE_DIR}/fixtures/sv_small")
 
+# hicFindInsertions (no Python counterpart): the k-mer hits equal bbduk's (the search of
+# scripts/transgene.py), the insertions of a synthetic Hi-C library are found, the control has none.
+add_test(NAME hicFindInsertions_cli
+         COMMAND ${HICX_BASH} "${CMAKE_CURRENT_SOURCE_DIR}/cli/hicFindInsertions_cli.sh"
+                 $<TARGET_FILE:hicFindInsertions> "${CMAKE_CURRENT_SOURCE_DIR}/fixtures/sv_insert")
+
 # hicPrepareVariantBam (no Python counterpart): the records equal those of the
 # prototype pipeline (pairing, samtools fixmate -m, sort, markdup -s) when samtools is available.
 add_test(NAME hicPrepareVariantBam_cli

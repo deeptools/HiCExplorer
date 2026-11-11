@@ -70,8 +70,7 @@ struct Worker {
     std::vector<Segment> segments;
     std::vector<SaHit> sa_scratch;
     std::vector<CigarElement> cigar_scratch;
-    SeedIndex seed_index;
-    std::uint64_t index_generation = 0;
+    LocalRealigner realigner;
 };
 
 std::atomic<std::uint64_t> g_run_counter{0};
@@ -89,7 +88,7 @@ Worker& worker_for(const Context& ctx) {
         worker.bam = std::make_unique<BamReader>(ctx.options->bam);
         worker.bam->load_index();
         worker.reference = std::make_unique<ReferenceFasta>(ctx.options->reference);
-        worker.index_generation = 0;
+        worker.realigner.reset();
         worker.run_id = ctx.run_id;
     }
     return worker;
@@ -225,14 +224,7 @@ void run_clip_task(const Context& ctx, const Task& task, TaskOutput& out) {
             const std::int64_t anchor = right ? pos + ref_length - 1 : pos;
             const std::int64_t qa = right ? cut : 0;
             const std::int64_t qb = right ? seq_length : cut;
-            bool explained = false;
-            for (const auto& [s, e] : covered) {
-                if (static_cast<double>(std::min<std::int64_t>(qb, e) - std::max<std::int64_t>(qa, s)) >=
-                    0.8 * static_cast<double>(qb - qa)) {
-                    explained = true;
-                    break;
-                }
-            }
+            const bool explained = clip_explained(covered, qa, qb);
             if (explained) {
                 continue;
             }
@@ -242,26 +234,7 @@ void run_clip_task(const Context& ctx, const Task& task, TaskOutput& out) {
             const std::string_view clip =
                 right ? std::string_view(w.seq).substr(static_cast<std::size_t>(seq_length - n))
                       : std::string_view(w.seq).substr(0, static_cast<std::size_t>(n));
-            const std::int64_t length = w.reference->length(chrom_name);
-            if (length < 0) {
-                throw std::runtime_error("reference sequence '" + chrom_name + "' is not in " +
-                                         ctx.options->reference);
-            }
-            const std::int64_t lo = std::max<std::int64_t>(0, anchor - window);
-            const std::int64_t hi = std::min(length, anchor + window);
-            const ReferenceFasta::Block block = w.reference->block_containing(chrom_name, lo, hi);
-            if (block.generation != w.index_generation) {
-                w.seed_index.build(block.text);
-                w.index_generation = block.generation;
-            }
-            auto hit = std::optional<ClipHit>();
-            if (hi > lo) {
-                hit = realign_clip(w.seed_index, static_cast<std::size_t>(lo - block.start),
-                                   static_cast<std::size_t>(hi - block.start), clip);
-            }
-            if (hit) {
-                hit->start += block.start;
-            }
+            const auto hit = w.realigner.realign(*w.reference, chrom_name, anchor, window, clip);
             if (!hit) {
                 continue;
             }

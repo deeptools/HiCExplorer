@@ -107,6 +107,7 @@ BamRecord& BamRecord::operator=(const BamRecord& other) {
 }
 
 std::string BamRecord::qname() const { return std::string(bam_get_qname(record_)); }
+const char* BamRecord::qname_cstr() const { return bam_get_qname(record_); }
 
 std::uint16_t BamRecord::flag() const { return record_->core.flag; }
 
@@ -297,6 +298,20 @@ void BamReader::fetch(std::int32_t tid, std::int64_t beg, std::int64_t end) {
     iterator_ = sam_itr_queryi(static_cast<hts_idx_t*>(index_), tid, beg, end);
     if (iterator_ == nullptr) {
         throw std::runtime_error("could not query " + path_);
+    }
+}
+
+void BamReader::fetch_unmapped() {
+    if (index_ == nullptr) {
+        load_index();
+    }
+    if (iterator_ != nullptr) {
+        hts_itr_destroy(static_cast<hts_itr_t*>(iterator_));
+        iterator_ = nullptr;
+    }
+    iterator_ = sam_itr_querys(static_cast<hts_idx_t*>(index_), as_header(header_), "*");
+    if (iterator_ == nullptr) {
+        throw std::runtime_error("could not query the unmapped reads of " + path_);
     }
 }
 

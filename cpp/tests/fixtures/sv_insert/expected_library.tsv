@@ -1,0 +1,6 @@
+element	length	reads	unmapped_reads	anchored_molecules	unplaced_pairs	events
+AluY	311	972	0	0	0	1
+L1HS_3end	902	550	336	253	0	5
+L1HS_5end	2136	0	0	0	0	0
+lentiCRISPRv2	14873	239	173	122	0	5
+decoy_random500	500	0	0	0	0	0

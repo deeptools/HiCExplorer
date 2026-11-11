@@ -39,6 +39,7 @@ set(HICX_TOOLS
     hicFindRestSite
     hicFindJunctions
     hicFindSmallVariants
+    hicFindInsertions
     hicSVHaplotype
     hicHaplotypeContacts
     hicChainSV
