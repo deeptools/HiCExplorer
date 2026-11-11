@@ -105,6 +105,27 @@ struct JunctionCluster {
 [[nodiscard]] std::vector<JunctionCluster> cluster_junctions(
     const std::vector<JunctionObservation>& observations, std::int32_t tolerance);
 
+// Clusters with their members, for tools that need to know which observations
+// formed a call (hicMoleculeWalks).
+struct LinkedClusters {
+    std::vector<JunctionCluster> clusters;
+    std::vector<std::vector<std::int32_t>> members;  // indices into the observations, in cluster order
+};
+
+// Single linkage variant of cluster_junctions, for breakends that scatter by
+// more than `tolerance` around the true junction (long reads). Observations of
+// one (chrom, side, chrom, side) key are sorted by (position 1, position 2,
+// index); from the lowest unused one a group grows over the following ones
+// while position 1 is at most `tolerance` beyond the last member added, and
+// position 2 lies within `tolerance` of the range of position 2 of the members
+// so far. The cluster's positions are the most frequent ones. Here
+// support_dedup counts the distinct DedupKeys of the members (the outer ends
+// of the molecule alone), support_reads the members, gap is the most frequent
+// gap; partner counts are not filled. Clusters come in the order of first
+// occurrence of their key, inside a key in order of formation.
+[[nodiscard]] LinkedClusters cluster_junctions_single_linkage(
+    const std::vector<JunctionObservation>& observations, std::int32_t tolerance);
+
 // Fills partners_first/second: the number of clusters (before any support
 // filter) that have a breakend on the same chromosome in the same 50 bp bin.
 // Genomic breakends have one or two partners, ligation and repeat hubs many.

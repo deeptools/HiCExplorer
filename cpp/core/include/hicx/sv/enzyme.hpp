@@ -42,6 +42,14 @@ struct Enzyme {
 // True when any pattern ('.' = any base) occurs in text.
 [[nodiscard]] bool contains_motif(std::string_view text, const std::vector<std::string>& patterns);
 
+// The split point of two consecutive pieces of a read: floor((a_qe + b_qs) / 2),
+// the middle of the gap (or of the overlap) between the end of the first piece
+// and the start of the second, as Python's // computes it.
+[[nodiscard]] inline std::int64_t split_point(std::int64_t a_qe, std::int64_t b_qs) noexcept {
+    const std::int64_t sum = a_qe + b_qs;
+    return sum >= 0 ? sum / 2 : -((-sum + 1) / 2);
+}
+
 // The read window around a split point: seq[max(0, cut - kMotifWindow) : cut + kMotifWindow].
 [[nodiscard]] std::string_view motif_window(std::string_view seq, std::int64_t cut);
 

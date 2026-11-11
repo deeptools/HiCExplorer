@@ -94,6 +94,7 @@ add_library(hicx4core
     src/cool_adapter.cpp
     src/correlate_api.cpp
     src/fasta_reader.cpp
+    src/gz_text.cpp
     src/find_tads.cpp
     src/h5_file.cpp
     src/hdf5_util.cpp
@@ -158,6 +159,8 @@ add_library(hicx4core
     src/sv/junction.cpp
     src/sv/junction_caller.cpp
     src/sv/reference.cpp
+    src/sv/walk.cpp
+    src/sv/molecule_walks.cpp
     ${HICX_COOLERCPP_SOURCES}
     ${HICX_HICFILECPP_SOURCES}
     ${HICX_HIC2COOL_SOURCES})

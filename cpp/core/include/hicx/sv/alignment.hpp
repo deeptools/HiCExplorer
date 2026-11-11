@@ -96,9 +96,12 @@ struct PrimaryAlignment {
 // hits, queries in SEQ orientation. Scratch vectors are reused by the caller.
 // Throws std::runtime_error on an SA hit with a reference missing from the
 // table or a malformed field.
+//
+// sort = false keeps the order primary first, then the SA hits as listed (for
+// callers that order the pieces themselves, e.g. stably by query start).
 void read_segments(const PrimaryAlignment& primary, std::string_view sa, const ChromTable& chroms,
                    std::vector<Segment>& out, std::vector<SaHit>& sa_scratch,
-                   std::vector<CigarElement>& cigar_scratch);
+                   std::vector<CigarElement>& cigar_scratch, bool sort = true);
 
 // Reverse complement as the prototype does it: A, C, G, T, N complemented, every
 // other letter kept, then reversed.

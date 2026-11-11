@@ -86,8 +86,11 @@ ReferenceFasta::Block ReferenceFasta::block_containing(const std::string& name, 
 }
 
 bool SiteTest::near(const std::string& chrom, std::int64_t pos) {
-    reference_->fetch_upper(chrom, std::max<std::int64_t>(0, pos - kSiteTolerance - 5),
-                            pos + kSiteTolerance + 6, buffer_);
+    if (reference_ == nullptr) {
+        return false;
+    }
+    reference_->fetch_upper(chrom, std::max<std::int64_t>(0, pos - tolerance_ - 5),
+                            pos + tolerance_ + 6, buffer_);
     return contains_motif(buffer_, *patterns_);
 }
 

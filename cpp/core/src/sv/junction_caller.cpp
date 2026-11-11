@@ -95,8 +95,6 @@ Worker& worker_for(const Context& ctx) {
     return worker;
 }
 
-std::int64_t floor_div2(std::int64_t v) { return v >= 0 ? v / 2 : -((-v + 1) / 2); }
-
 void primary_of(Worker& w, const Context& ctx, PrimaryAlignment& primary, std::string_view& sa,
                 bool& has_sa) {
     const BamRecord& r = w.record;
@@ -148,7 +146,7 @@ void run_split_task(const Context& ctx, const Task& task, TaskOutput& out) {
                 ++cnt.junction_low_quality;
                 continue;
             }
-            const std::int64_t cut = floor_div2(static_cast<std::int64_t>(a.qe) + b.qs);
+            const std::int64_t cut = split_point(a.qe, b.qs);
             if (has_ligation_motif(*ctx.enzyme, w.seq, cut)) {
                 ++cnt.junction_ligation_motif;
                 continue;

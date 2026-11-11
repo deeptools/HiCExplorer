@@ -52,17 +52,21 @@ class ReferenceFasta {
     std::string path_;
 };
 
-// Test (b): is there a restriction site within kSiteTolerance bp of `pos`?
+// Test (b): is there a restriction site within `tolerance` bp (default
+// kSiteTolerance) of `pos`? Without a reference (null) the test is off.
 class SiteTest {
   public:
     SiteTest(ReferenceFasta& reference, const Enzyme& enzyme)
         : reference_(&reference), patterns_(&enzyme.site) {}
-    [[nodiscard]] bool enabled() const noexcept { return !patterns_->empty(); }
+    SiteTest(ReferenceFasta* reference, const Enzyme& enzyme, std::int32_t tolerance)
+        : reference_(reference), patterns_(&enzyme.site), tolerance_(tolerance) {}
+    [[nodiscard]] bool enabled() const noexcept { return reference_ != nullptr && !patterns_->empty(); }
     [[nodiscard]] bool near(const std::string& chrom, std::int64_t pos);
 
   private:
     ReferenceFasta* reference_;
     const std::vector<std::string>* patterns_;
+    std::int32_t tolerance_ = kSiteTolerance;
     std::string buffer_;
 };
 
