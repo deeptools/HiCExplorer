@@ -666,7 +666,6 @@ InsertionResult find_insertions(const InsertionOptions& options) {
             }
         }
     }
-    (void)pairs_unplaced;
 
     // Clip clusters (ii).
     std::vector<JunctionObservation> clip_observations;
