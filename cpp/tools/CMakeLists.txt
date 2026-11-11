@@ -41,6 +41,7 @@ set(HICX_TOOLS
     hicSVHaplotype
     hicHaplotypeContacts
     hicChainSV
+    hicAllocateMultimappers
     hicPrepareVariantBam
     hicMoleculeWalks
     hicMergeLoops
