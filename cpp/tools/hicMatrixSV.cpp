@@ -23,6 +23,7 @@ const char* const kUsage =
     "                   [--quadrantBins N] [--minObsExp X] [--minRatio X] [--scoreFDR Q]\n"
     "                   [--detectFDR Q] [--matchTolerance BINS] [--weightColumn NAME]\n"
     "                   [--outBedpe FILE] [--outRanked FILE]\n"
+    "                   [--excludeJunctions BEDPE] [--excludeCornerBp BP]\n"
     "                   [--minSpread X] [--threads INT] [--help] [--version]\n";
 
 const char* const kHelp =
@@ -37,8 +38,8 @@ const char* const kHelp =
     "empirical null per class, Benjamini-Hochberg over the scored rows), ratio\n"
     "(oe_pred over the larger adjacent oe), spread (fraction of rows and columns of\n"
     "the predicted quadrant above obs/exp 1.5), rho (Spearman correlation of\n"
-    "obs/exp with the distance from the corner) and a status: supported (q, ratio\n"
-    "and rho<0), not_supported, masked or below_resolution. The column score ranks\n"
+    "obs/exp with the distance from the corner) and a status: supported (q, ratio,\n"
+    "rho<0 and spread), not_supported, masked or below_resolution. The column score ranks\n"
     "the rows.\n"
     "\n"
     "Junction table (hicexplorer): tab separated; # lines are comments; the header\n"
@@ -89,6 +90,15 @@ const char* const kHelp =
     "  --outRanked FILE      Also write the matrix_only rows sorted by score (the\n"
     "                        -log10 p of log(oe_pred) at the finest resolution where\n"
     "                        the row is supported).\n"
+    "  --excludeJunctions BEDPE\n"
+    "                        Panel of normals / blacklist (BEDPE): events whose two\n"
+    "                        breakends are both within --matchTolerance coarse bins of\n"
+    "                        an entry get artefact_blacklist yes and are never\n"
+    "                        supported.\n"
+    "  --excludeCornerBp BP  The pixels within about BP of the corner (k x k bins, at\n"
+    "                        least one) are left out of the quadrants, so that the read\n"
+    "                        pairs of the junction itself are not its evidence.\n"
+    "                        0 keeps them. (Default: 20000).\n"
     "  --minSpread X         A detected candidate needs this fraction of the rows and\n"
     "                        of the columns of its predicted quadrant above obs/exp\n"
     "                        1.5. (Default: 0.5).\n"
@@ -132,6 +142,8 @@ int main(int argc, char** argv) {
     optional.add({"--weightColumn"}).default_value("weight").help("Bin column with the balancing weights.");
     optional.add({"--outBedpe"}).output({"bedpe"}).help("Also write the events as BEDPE.");
     optional.add({"--outRanked"}).output({"tabular"}).help("Also write the matrix_only rows sorted by score.");
+    optional.add({"--excludeJunctions"}).input({"tabular"}).help("BEDPE of artefact events (panel of normals).");
+    optional.add({"--excludeCornerBp"}).type("int").default_value(std::int64_t{20000}).help("Pixels this close to the corner are left out of the quadrants.");
     optional.add({"--minSpread"}).type("float").default_value(0.5).help("Smallest fraction of rows and columns of the predicted quadrant above obs/exp 1.5.");
     optional.add({"--threads", "-p"}).type("int").metavar("INT").default_value(std::int64_t{4}).help("Number of threads.");
     optional.add({"--help", "-h"}).action(cli::Action::Help).help("Show this help message and exit.");
@@ -150,6 +162,8 @@ int main(int argc, char** argv) {
     o.min_obs_exp = ns.real("minObsExp");
     o.min_ratio = ns.real("minRatio");
     o.min_spread = ns.real("minSpread");
+    o.exclude_corner_bp = ns.integer("excludeCornerBp");
+    if (ns.given("excludeJunctions")) o.exclude_junctions = ns.str("excludeJunctions");
     o.score_fdr = ns.real("scoreFDR");
     o.detect_fdr = ns.real("detectFDR");
     o.match_tolerance = ns.integer("matchTolerance");

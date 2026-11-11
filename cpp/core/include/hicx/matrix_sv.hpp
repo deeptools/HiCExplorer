@@ -33,6 +33,8 @@ struct Options {
     double score_fdr = 0.05;  // a junction is supported when its BH q is at most this
     double detect_fdr = 0.01;  // a detected candidate needs a BH q at most this
     std::int64_t match_tolerance = 2;  // coarse bins
+    std::int64_t exclude_corner_bp = 20000;  // the pixels this close to the corner are left out of the quadrants
+    std::string exclude_junctions;  // BEDPE panel of normals: matching events are artefacts
     std::string weight_column = "weight";
     unsigned threads = 4;
 };
