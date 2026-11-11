@@ -58,7 +58,9 @@ inline std::int64_t chrom_start(int chrom) {
 }
 
 // Writes <prefix>.50000.cool and <prefix>.250000.cool.
-inline void write_pair(const std::string& prefix, bool with_events, std::uint64_t seed) {
+// `artefacts` adds an isolated hot pixel (chrA 100 x chrC 400) and a narrow stripe (chrB bin 300 against
+// chrC bins 200 to 259) that are not structural variants.
+inline void write_pair(const std::string& prefix, bool with_events, std::uint64_t seed, bool artefacts = false) {
     const std::int64_t nf = chrom_start(3);
     std::vector<int> chrom_of(static_cast<std::size_t>(nf));
     for (int c = 0; c < 3; ++c) {
@@ -94,6 +96,10 @@ inline void write_pair(const std::string& prefix, bool with_events, std::uint64_
                 }
             }
         }
+    }
+    if (artefacts) {
+        at(chrom_start(0) + 100, chrom_start(2) + 400) = 600.0;
+        for (std::int64_t k = 200; k < 260; ++k) at(chrom_start(1) + 300, chrom_start(2) + k) = 40.0;
     }
     // masked bins (fine numbering): the start of chrA and a 4 bin gap standing in for a centromere
     auto masked_fine = [&](std::int64_t b) { return b < 3 || (b >= 380 && b < 384); };

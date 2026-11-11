@@ -7,6 +7,7 @@
 #include <cstdio>
 #include <fstream>
 #include <map>
+#include <set>
 #include <sstream>
 #include <string>
 #include <vector>
@@ -49,6 +50,7 @@ void make_fixtures() {
     if (done) return;
     svfixture::write_pair(kDir + "/sv_events", true, 11);
     svfixture::write_pair(kDir + "/sv_control", false, 22);
+    svfixture::write_pair(kDir + "/sv_artefacts", false, 23, true);
     done = true;
 }
 
@@ -312,4 +314,36 @@ TEST_CASE("hicMatrixSV reports q values and counts neighbouring junctions") {
         CHECK(std::stod(rows.at(name).at("p_50000")) <= std::stod(rows.at(name).at("q_50000")));
         CHECK(rows.at(name).at("status_50000") == "supported");
     }
+}
+
+TEST_CASE("hicMatrixSV does not call an isolated hot pixel or a narrow stripe") {
+    make_fixtures();
+    const hicx::matrixsv::Options o = base_options(kDir + "/sv_artefacts");
+    const Table t = parse(hicx::matrixsv::run(o).tsv);
+    MESSAGE("calls in the matrix with a hot pixel and a stripe: " << t.rows.size());
+    CHECK(t.rows.size() == 0);
+}
+
+TEST_CASE("hicMatrixSV ranks the matrix_only rows by score in a separate output") {
+    make_fixtures();
+    const hicx::matrixsv::Result r = hicx::matrixsv::run(base_options(kDir + "/sv_events"));
+    const Table main = parse(r.tsv);
+    const Table ranked = parse(r.ranked);
+    REQUIRE(ranked.rows.size() == 6);
+    REQUIRE(main.rows.size() == 6);
+    double previous = 1e9;
+    for (const auto& row : ranked.rows) {
+        const double score = std::stod(row.at("score"));
+        CHECK(score <= previous);
+        previous = score;
+        CHECK(std::stod(row.at("spread_50000")) >= 0.5);
+        CHECK(std::stod(row.at("ratio_50000")) >= 1.5);
+    }
+    // the main file stays in coordinate order
+    CHECK(main.rows.front().at("chrom1") == "chrA");
+    // same ids in both files
+    std::set<std::string> a, b;
+    for (const auto& row : main.rows) a.insert(row.at("id"));
+    for (const auto& row : ranked.rows) b.insert(row.at("id"));
+    CHECK(a == b);
 }

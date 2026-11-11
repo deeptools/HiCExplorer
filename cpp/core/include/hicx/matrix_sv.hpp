@@ -29,6 +29,7 @@ struct Options {
     std::int64_t quadrant_bins = 0;  // 0: 10 at the finer resolutions, 5 at the coarsest
     double min_obs_exp = 2.0;
     double min_ratio = 1.5;
+    double min_spread = 0.5;  // detected candidates: fraction of the rows and of the columns of the quadrant above obs/exp 1.5
     double score_fdr = 0.05;  // a junction is supported when its BH q is at most this
     double detect_fdr = 0.01;  // a detected candidate needs a BH q at most this
     std::int64_t match_tolerance = 2;  // coarse bins
@@ -39,6 +40,7 @@ struct Options {
 struct Result {
     std::string tsv;
     std::string bedpe;
+    std::string ranked;  // the matrix_only rows, by score
     std::size_t read_junctions = 0;      // scored read junctions
     std::size_t skipped_junctions = 0;   // below min support or unknown chromosome handled in the table
     std::size_t both = 0;

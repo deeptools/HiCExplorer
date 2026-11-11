@@ -22,7 +22,8 @@ const char* const kUsage =
     "                   [--minSupport N] [--noDetect] [--minCisDistance BP]\n"
     "                   [--quadrantBins N] [--minObsExp X] [--minRatio X] [--scoreFDR Q]\n"
     "                   [--detectFDR Q] [--matchTolerance BINS] [--weightColumn NAME]\n"
-    "                   [--outBedpe FILE] [--threads INT] [--help] [--version]\n";
+    "                   [--outBedpe FILE] [--outRanked FILE]\n"
+    "                   [--minSpread X] [--threads INT] [--help] [--version]\n";
 
 const char* const kHelp =
     "\n"
@@ -32,10 +33,13 @@ const char* const kHelp =
     "the four quadrants around the breakpoint corner are compared: the predicted\n"
     "one (the sides of the junction), the two adjacent ones and the opposite one.\n"
     "Each resolution reports oe_pred, oe_adj_max, oe_opp, z (Poisson z of the raw\n"
-    "counts, reported only), p and q (the statistic log(oe_pred/oe_adj_max) against\n"
-    "an empirical null per class, Benjamini-Hochberg over the scored rows), rho\n"
-    "(Spearman correlation of obs/exp with the distance from the corner) and a\n"
-    "status: supported, not_supported, masked or below_resolution.\n"
+    "counts, reported only), p and q (the statistic log(oe_pred) against an\n"
+    "empirical null per class, Benjamini-Hochberg over the scored rows), ratio\n"
+    "(oe_pred over the larger adjacent oe), spread (fraction of rows and columns of\n"
+    "the predicted quadrant above obs/exp 1.5), rho (Spearman correlation of\n"
+    "obs/exp with the distance from the corner) and a status: supported (q, ratio\n"
+    "and rho<0), not_supported, masked or below_resolution. The column score ranks\n"
+    "the rows.\n"
     "\n"
     "Junction table (hicexplorer): tab separated; # lines are comments; the header\n"
     "starts with chrom1; columns chrom1 pos1 side1 chrom2 pos2 side2 type\n"
@@ -82,6 +86,12 @@ const char* const kHelp =
     "  --weightColumn NAME   Bin column with the balancing weights. (Default:\n"
     "                        weight).\n"
     "  --outBedpe FILE       Also write the events as BEDPE.\n"
+    "  --outRanked FILE      Also write the matrix_only rows sorted by score (the\n"
+    "                        -log10 p of log(oe_pred) at the finest resolution where\n"
+    "                        the row is supported).\n"
+    "  --minSpread X         A detected candidate needs this fraction of the rows and\n"
+    "                        of the columns of its predicted quadrant above obs/exp\n"
+    "                        1.5. (Default: 0.5).\n"
     "  --threads INT, -p INT\n"
     "                        Number of threads. The output does not depend on it.\n"
     "                        (Default: 4).\n"
@@ -121,6 +131,8 @@ int main(int argc, char** argv) {
     optional.add({"--matchTolerance"}).type("int").default_value(std::int64_t{2}).help("Match distance in coarse bins.");
     optional.add({"--weightColumn"}).default_value("weight").help("Bin column with the balancing weights.");
     optional.add({"--outBedpe"}).output({"bedpe"}).help("Also write the events as BEDPE.");
+    optional.add({"--outRanked"}).output({"tabular"}).help("Also write the matrix_only rows sorted by score.");
+    optional.add({"--minSpread"}).type("float").default_value(0.5).help("Smallest fraction of rows and columns of the predicted quadrant above obs/exp 1.5.");
     optional.add({"--threads", "-p"}).type("int").metavar("INT").default_value(std::int64_t{4}).help("Number of threads.");
     optional.add({"--help", "-h"}).action(cli::Action::Help).help("Show this help message and exit.");
     optional.add({"--version"}).version(std::string("%(prog)s ") + hicx::kVersion);
@@ -137,6 +149,7 @@ int main(int argc, char** argv) {
     o.quadrant_bins = ns.integer("quadrantBins");
     o.min_obs_exp = ns.real("minObsExp");
     o.min_ratio = ns.real("minRatio");
+    o.min_spread = ns.real("minSpread");
     o.score_fdr = ns.real("scoreFDR");
     o.detect_fdr = ns.real("detectFDR");
     o.match_tolerance = ns.integer("matchTolerance");
@@ -152,6 +165,7 @@ int main(int argc, char** argv) {
         const hicx::matrixsv::Result result = hicx::matrixsv::run(o);
         write_file(ns.str("outFileName"), result.tsv);
         if (ns.given("outBedpe")) write_file(ns.str("outBedpe"), result.bedpe);
+        if (ns.given("outRanked")) write_file(ns.str("outRanked"), result.ranked);
         std::fprintf(stderr, "hicMatrixSV: %zu read junctions (%zu below --minSupport); both %zu, read_only %zu, matrix_only %zu\n",
                      result.read_junctions, result.skipped_junctions, result.both, result.read_only, result.matrix_only);
     } catch (const std::exception& error) {
