@@ -175,6 +175,12 @@ add_test(NAME hicSVHaplotype_cli
          COMMAND ${HICX_BASH} "${CMAKE_CURRENT_SOURCE_DIR}/cli/hicSVHaplotype_cli.sh"
                  $<TARGET_FILE:hicSVHaplotype> "${CMAKE_CURRENT_SOURCE_DIR}/fixtures/sv_haplo")
 
+# hicHaplotypeContacts (no Python counterpart): its tables equal the ones the prototype wrote for the
+# same synthetic library (fixtures/sv_haplo).
+add_test(NAME hicHaplotypeContacts_cli
+         COMMAND ${HICX_BASH} "${CMAKE_CURRENT_SOURCE_DIR}/cli/hicHaplotypeContacts_cli.sh"
+                 $<TARGET_FILE:hicHaplotypeContacts> "${CMAKE_CURRENT_SOURCE_DIR}/fixtures/sv_haplo")
+
 # hicMatrixQC (no Python counterpart): the report and the table on the shared
 # test matrices, and the round trip with hicBuildMatrix' QC statistics, checked
 # here rather than through cpp/scripts/equiv.py.

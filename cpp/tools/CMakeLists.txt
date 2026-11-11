@@ -39,6 +39,7 @@ set(HICX_TOOLS
     hicFindJunctions
     hicFindSmallVariants
     hicSVHaplotype
+    hicHaplotypeContacts
     hicPrepareVariantBam
     hicMoleculeWalks
     hicMergeLoops
