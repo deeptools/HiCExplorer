@@ -112,8 +112,8 @@ def title_page(data):
         ("Sample", data["sampleName"] or "NA"),
         ("Matrix", data["matrix"]),
         ("Tool", "hicPlotSV " + data["version"]),
-        ("Events in the report", "{} ({} with a page, {} not drawn)".format(
-            page["events"], page["event_pages"], page["skipped"])),
+        ("Events shown", "{} on the genome pages, {} with an event page".format(page["events"], page["event_pages"])),
+        ("Filter", page["filter"]),
     ]
     y = 0.84
     for label, value in lines:
@@ -133,7 +133,8 @@ def title_page(data):
             cell.set_linewidth(0.4)
             if row == 0 or row == len(rows):
                 cell.set_text_props(weight="bold")
-    axis.text(0, 0.02, "Counts of events by type, size class and layer. Size classes: interchromosomal, "
+    axis.text(0, 0.06, page["caption"], fontsize=8.5, va="bottom", transform=axis.transAxes)
+    axis.text(0, 0.02, "Counts of the events shown, by type, size class and layer. Size classes: interchromosomal, "
                        "< 1 kb, 1 kb to 100 kb, 100 kb to 1 Mb, 1 Mb to 10 Mb, >= 10 Mb.",
               fontsize=8.5, va="bottom", transform=axis.transAxes)
     return figure
@@ -194,8 +195,9 @@ def circos_page(data):
                ("deletion", "duplication", "inversion", "insertion", "other")]
     axis.legend(handles=handles, loc="lower right", fontsize=8.5, frameon=False,
                 title="Ticks inside the ring (cis, < 1 Mb)", title_fontsize=8.5)
-    figure.text(0.5, 0.02, "Chords: interchromosomal and cis events of at least 1 Mb; line width grows with "
-                           "read support.", fontsize=8.5, ha="center", va="bottom")
+    note = ("Chords: interchromosomal and cis events of at least 1 Mb; line width grows with read support.\n"
+            + data["caption"])
+    figure.text(0.5, 0.012, note, fontsize=8.5, ha="center", va="bottom")
     figure.suptitle("Genome wide events", fontsize=13, y=0.985)
     return figure
 
@@ -232,7 +234,9 @@ def genome_matrix_page(data):
     colourbar.ax.tick_params(labelsize=8)
     handles = [Line2D([0], [0], color=LAYER_COLOURS[k], lw=2.5, label=LAYER_LABELS[k])
                for k in ("both", "read_only", "matrix_only")]
-    figure.legend(handles=handles, loc="lower center", ncol=3, fontsize=8.5, frameon=False)
+    figure.legend(handles=handles, loc="lower center", bbox_to_anchor=(0.5, 0.03), ncol=3, fontsize=8.5,
+                  frameon=False)
+    figure.text(0.5, 0.012, data["caption"], fontsize=8.5, ha="center", va="bottom")
     figure.suptitle("Genome wide contact matrix, {}".format(spec["resolution"]), fontsize=13, y=0.97)
     return figure
 
@@ -272,6 +276,7 @@ def karyogram_page(data):
                     for k, name in enumerate(spec["size_classes"])]
     axis.legend(handles=size_handles, loc="center right", fontsize=8.5, frameon=False,
                 title="Tick height: size class (short to tall)", title_fontsize=8.5)
+    figure.text(0.5, 0.012, data["caption"], fontsize=8.5, ha="center", va="bottom")
     figure.suptitle("Karyogram of events (one tick per breakpoint)", fontsize=13, y=0.97)
     return figure
 
@@ -301,7 +306,9 @@ def summary_page(data):
         for side in ("top", "right"):
             axis.spines[side].set_visible(False)
     handles = [Patch(color=TYPE_COLOURS[t], label=t) for t in spec["types"]]
-    figure.legend(handles=handles, loc="lower center", ncol=len(handles), fontsize=9, frameon=False)
+    figure.legend(handles=handles, loc="lower center", bbox_to_anchor=(0.5, 0.04), ncol=len(handles), fontsize=9,
+                  frameon=False)
+    figure.text(0.5, 0.012, data["caption"], fontsize=8.5, ha="center", va="bottom")
     figure.suptitle("Events by type, size class and layer", fontsize=13, y=0.96)
     return figure
 
@@ -340,13 +347,13 @@ def _matrix_panel(figure, axis, panel, crop, event, label, cmap):
 
 def _evidence_panel(axis, rows):
     axis.axis("off")
-    axis.set_title("C  Evidence", fontsize=10, loc="left")
+    axis.set_title("C  Evidence", fontsize=10.5, loc="left")
     y = 1.0
     for label, value in rows:
-        wrapped = textwrap.wrap(value, 27, break_long_words=True) or [""]
-        axis.text(0.0, y, label, fontsize=7.5, weight="bold", va="top", transform=axis.transAxes)
-        axis.text(0.47, y, "\n".join(wrapped), fontsize=7.5, va="top", transform=axis.transAxes)
-        y -= 0.052 * len(wrapped) + 0.012
+        wrapped = textwrap.wrap(value, 21, break_long_words=True) or [""]
+        axis.text(0.0, y, label, fontsize=9, weight="bold", va="top", transform=axis.transAxes)
+        axis.text(0.50, y, "\n".join(wrapped), fontsize=9, va="top", transform=axis.transAxes)
+        y -= 0.052 * len(wrapped) + 0.018
 
 
 def _stats_panel(axis, stats):
@@ -354,7 +361,7 @@ def _stats_panel(axis, stats):
     axis.set_title("Matrix evidence by resolution", fontsize=9.5, loc="left")
     table = axis.table(cellText=stats["rows"], colLabels=stats["header"], loc="upper left", cellLoc="left")
     table.auto_set_font_size(False)
-    table.set_fontsize(8)
+    table.set_fontsize(8.5)
     table.scale(1, 1.2)
     table.auto_set_column_width(list(range(len(stats["header"]))))
     for cell in table.get_celld().values():
@@ -397,17 +404,70 @@ def _schematic_panel(axis, schematic):
     axis.text(0.0, -0.45, "\n".join(textwrap.wrap(schematic["note"], 95)), fontsize=8, va="top")
 
 
+def _profile_panels(figure, spec_a, spec_b, profiles):
+    """D: summed balanced contacts of the window on each side of a breakend."""
+    first = profiles["first"]
+    second = profiles["second"]
+    for axis, p in ((spec_a, first), (spec_b, second)):
+        axis.plot(p["x"], p["kept"], color="#0072B2", lw=1.5, label=p["kept_label"])
+        axis.plot(p["x"], p["other"], color="#7F7F7F", lw=1.5, label=p["other_label"])
+        axis.axvline(p["marker"], color="#D55E00", lw=1.1, ls=":")
+        axis.set_xlabel(p["xlabel"], fontsize=8.5)
+        axis.set_ylabel("summed balanced contacts", fontsize=8.5)
+        axis.xaxis.set_major_locator(MaxNLocator(4))
+        axis.xaxis.set_major_formatter(FuncFormatter(_mb))
+        axis.tick_params(labelsize=8, length=2.5)
+        axis.set_title(p["title"], fontsize=8.5, loc="left")
+        axis.legend(fontsize=7.5, frameon=False, loc="upper center", bbox_to_anchor=(0.5, -0.32), ncol=2)
+        for side in ("top", "right"):
+            axis.spines[side].set_visible(False)
+        axis.margins(x=0)
+    spec_a.annotate("D  Contacts across the breakpoint ({} bins)".format(profiles["resolution"]),
+                    (0, 1.25), xycoords="axes fraction", fontsize=10.5)
+
+
+def _derivative_panel(axis, derivative):
+    """E: the joined sequence, each block drawn in the direction it is read."""
+    axis.axis("off")
+    axis.set_title("E  Derivative", fontsize=10.5, loc="left")
+    axis.set_xlim(0, 10)
+    axis.set_ylim(-0.2, 5.0)
+    for index, key in enumerate(("first", "second")):
+        block = derivative[key]
+        x0 = 0.4 + 4.6 * index
+        y = 3.4
+        forward = block["direction"] > 0
+        axis.add_patch(Rectangle((x0, y), 4.4, 0.7, facecolor="#BDBDBD", edgecolor="black", lw=0.6))
+        axis.annotate("", xy=(x0 + 4.2 if forward else x0 + 0.2, y + 0.35),
+                      xytext=(x0 + 0.2 if forward else x0 + 4.2, y + 0.35),
+                      arrowprops={"arrowstyle": "-|>", "lw": 1.2, "color": "black"})
+        axis.text(x0 + 2.2, y + 1.0, block["label"], fontsize=9, ha="center")
+        axis.text(x0 + 2.2, y - 0.25, block["kept"], fontsize=8, ha="center", va="top")
+    axis.plot([4.9, 4.9], [3.2, 4.3], color="#D55E00", lw=2)
+    axis.text(4.9, 4.45, "junction", fontsize=8.5, ha="center", color="#D55E00")
+    text = "\n".join("\n".join(textwrap.wrap(line, 48, subsequent_indent="  ")) for line in derivative["lines"])
+    axis.text(0.0, 2.1, text, fontsize=8.5, va="top")
+
+
 def event_page(event, crops):
     figure = _new_page()
     cmap = _colormap()
     schematic = event["schematic"]
     stats = event["stats"]
+    profiles = event.get("profiles")
+    derivative = event.get("derivative")
     figure.suptitle("\n".join(textwrap.wrap(event["title"], 120)), fontsize=11, y=0.985)
-    lower = stats is not None or schematic is not None
-    grid = figure.add_gridspec(2 if lower else 1, 3, width_ratios=[1, 1.12, 0.9],
-                               height_ratios=[2.4, 1] if lower else [1],
-                               left=0.07, right=0.98, top=0.9, bottom=0.07 if lower else 0.3,
-                               wspace=0.42, hspace=0.3)
+    if profiles is not None:
+        heights = [1.5, 1.0, 0.5] if stats is not None else [1.5, 1.0]
+        grid = figure.add_gridspec(len(heights), 3, width_ratios=[1, 1.12, 0.9], height_ratios=heights,
+                                   left=0.07, right=0.98, top=0.9, bottom=0.06 if stats is not None else 0.16,
+                                   wspace=0.42, hspace=0.42)
+    else:
+        lower = stats is not None or schematic is not None
+        grid = figure.add_gridspec(2 if lower else 1, 3, width_ratios=[1, 1.12, 0.9],
+                                   height_ratios=[2.4, 1] if lower else [1],
+                                   left=0.07, right=0.98, top=0.9, bottom=0.07 if lower else 0.3,
+                                   wspace=0.42, hspace=0.3)
     axis_a = figure.add_subplot(grid[0, 0])
     axis_b = figure.add_subplot(grid[0, 1])
     axis_a.set_anchor("N")
@@ -422,14 +482,19 @@ def event_page(event, crops):
     colourbar.set_label("log10 balanced contacts", fontsize=8.5)
     colourbar.ax.tick_params(labelsize=8)
     _evidence_panel(figure.add_subplot(grid[0, 2]), event["evidence"])
-    if stats is not None and schematic is not None:
+    if profiles is not None:
+        _profile_panels(figure, figure.add_subplot(grid[1, 0]), figure.add_subplot(grid[1, 1]), profiles)
+        _derivative_panel(figure.add_subplot(grid[1, 2]), derivative)
+        if stats is not None:
+            _stats_panel(figure.add_subplot(grid[2, 0:3]), stats)
+    elif stats is not None and schematic is not None:
         _stats_panel(figure.add_subplot(grid[1, 0:2]), stats)
         _schematic_panel(figure.add_subplot(grid[1, 2]), schematic)
     elif stats is not None:
         _stats_panel(figure.add_subplot(grid[1, 0:3]), stats)
     elif schematic is not None:
         _schematic_panel(figure.add_subplot(grid[1, 0:3]), schematic)
-    figure.text(0.07, 0.025, "Circle: breakpoint. Dashed rectangle: quadrant whose contacts the breakpoint "
+    figure.text(0.07, 0.006, "Circle: breakpoint. Dashed rectangle: quadrant whose contacts the breakpoint "
                              "predicts. Grey: masked bins or outside the chromosome. Page {}.".format(event["page"]),
                 fontsize=8)
     return figure

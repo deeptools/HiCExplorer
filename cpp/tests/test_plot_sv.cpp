@@ -12,6 +12,7 @@
 #include <filesystem>
 #include <fstream>
 #include <limits>
+#include <map>
 #include <regex>
 #include <sstream>
 #include <string>
@@ -170,10 +171,16 @@ void write_tables(const std::string& dir) {
        << "NA\ty\n";
     sv << "del300k\tchr3\t1000000\tL\tchr3\t1300000\tR\tdeletion-like\t300000\t12\t2\t2\tread_only\tbp\t" << none
        << "NA\tz\n";
-    sv << "del500bp\tchr3\t3000000\tL\tchr3\t3000500\tR\tdeletion-like\t500\t6\t1\t1\tread_only\tbp\t" << none
+    sv << "del500bp\tchr3\t3000000\tL\tchr3\t3000500\tR\tdeletion-like\t500\t14\t1\t1\tread_only\tbp\t" << none
        << "NA\tw\n";
     sv << "elsewhere\tchrZ\t100\tL\tchr1\t200\tR\tinterchromosomal\tNA\t9\t1\t1\tread_only\tbp\t" << none
        << "NA\tv\n";
+    sv << "excl\tchr2\t4000000\tL\tchr3\t3500000\tR\tinterchromosomal\tNA\t30\t1\t1\tread_only\tbp\t" << none
+       << "NA\tu\n";
+    sv << "manypartners\tchr1\t5000000\tL\tchr3\t3900000\tR\tinterchromosomal\tNA\t30\t9\t9\tread_only\tbp\t"
+       << none << "NA\tt\n";
+    std::ofstream bed(dir + "/exclude.bed");
+    bed << "chr2\t3999000\t4001000\n";
     std::ofstream small(dir + "/small.tsv");
     small << "chrom\tpos\ttype\tlength\tsupport\taf\tnote\n";
     small << "chr2\t1000261\tITD\t21\t81\t0.51\tn\n";
@@ -183,7 +190,7 @@ int run_tool(const std::string& dir, const std::string& out, int threads) {
     const std::string python = std::getenv("HICX_PLOT_PYTHON") ? std::getenv("HICX_PLOT_PYTHON") : "python3";
     const std::string command = "HICX_PLOT_PYTHON='" + python + "' '" HICX_PLOT_SV_EXE "' --matrix " + dir +
                                 "/syn.mcool --svs " + dir + "/svs.tsv --smallVariants " + dir +
-                                "/small.tsv --outFolder " + out + " --sampleName synthetic --threads " +
+                                "/small.tsv --excludeRegions " + dir + "/exclude.bed --outFolder " + out + " --sampleName synthetic --threads " +
                                 std::to_string(threads) + " --dpi 80 > " + out + ".log 2>&1";
     return std::system(command.c_str());
 }
@@ -251,7 +258,7 @@ TEST_CASE("hicPlotSV draws the events of a synthetic matrix in the order of the 
     }
     // The ITD gets a page; its file name comes from the generated id.
     const auto rows = read_tsv(out1 + "/events.tsv");
-    REQUIRE(rows.size() == 8);  // header, six pages, one event not in the matrix
+    REQUIRE(rows.size() == 10);  // header, six pages, three events without a page
     const std::vector<std::string> expected = {"m_only", "t_long_name_ins_11_9", "del3M", "del300k"};
     for (std::size_t k = 0; k < expected.size(); ++k) {
         CHECK(rows[k + 1][0] == std::to_string(6 + k));
@@ -261,8 +268,16 @@ TEST_CASE("hicPlotSV draws the events of a synthetic matrix in the order of the 
     CHECK(rows[5][9] == "ITD");
     CHECK(rows[6][0] == "11");
     CHECK(rows[6][1] == "del500bp");
-    CHECK(rows[7][0] == "NA");
-    CHECK(rows[7][14] == "chromosome_not_in_matrix");
+    std::map<std::string, std::vector<std::string>> by_id;
+    for (std::size_t k = 7; k < rows.size(); ++k) by_id[rows[k][1]] = rows[k];
+    CHECK(by_id.at("elsewhere")[0] == "NA");
+    CHECK(by_id.at("elsewhere")[14] == "chromosome_not_in_matrix");
+    CHECK(by_id.at("excl")[14] == "excluded_region");
+    CHECK(by_id.at("excl")[16] == "excluded_region");
+    CHECK(by_id.at("excl")[15] == "no");
+    CHECK(by_id.at("manypartners")[14] == "below_filter");
+    CHECK(by_id.at("manypartners")[16] == "low_confidence");
+    CHECK(rows[1][15] == "yes");
     fs::path itd_file;
     for (const auto& entry : fs::directory_iterator(out1 + "/events")) {
         if (entry.path().filename().string().rfind("small_", 0) == 0) itd_file = entry.path();

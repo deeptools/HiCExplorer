@@ -40,7 +40,7 @@ def main(calls, out_sv, out_small, min_support=10, max_partners=3):
                 "read_only", "bp"] + ["NA"] * 6 + ["NA"]) + "\n")
     with open(out_small, "w") as out:
         out.write("chrom\tpos\ttype\tlength\tsupport\taf\n")
-        out.write("chr13\t28608261\tITD\t21\t81\t0.51\n")
+        out.write("chr13\t28608260\tDUP\t21\t56\t0.397\n")
     print(n, "junctions")
 
 

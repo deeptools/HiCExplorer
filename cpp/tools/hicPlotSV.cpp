@@ -70,7 +70,9 @@ const char* const kUsage =
     "usage: hicPlotSV --matrix MATRIX --svs SVS --outFolder OUTFOLDER\n"
     "                 [--smallVariants SMALLVARIANTS] [--genomeMatrix GENOMEMATRIX]\n"
     "                 [--sampleName SAMPLENAME] [--maxEvents MAXEVENTS]\n"
-    "                 [--minSupport MINSUPPORT] [--dpi DPI] [--threads THREADS]\n"
+    "                 [--minSupport MINSUPPORT] [--genomeMinSupport N]\n"
+    "                 [--genomeMaxPartners N] [--excludeRegions BED]\n"
+    "                 [--dpi DPI] [--threads THREADS]\n"
     "                 [--help] [--version]\n";
 
 const char* const kHelp =
@@ -105,9 +107,18 @@ const char* const kHelp =
     "                        Largest number of event pages, taken in the order of the\n"
     "                        report (default: 200).\n"
     "  --minSupport MINSUPPORT\n"
-    "                        Events with read support (unique molecules) below this value\n"
-    "                        get no page. Events without read support (layer matrix_only)\n"
-    "                        are not affected (default: 1).\n"
+    "                        Event pages for every event with at least this read support\n"
+    "                        (unique molecules), layers both and matrix_only always. Default:\n"
+    "                        the pages follow the genome page filter.\n"
+    "  --genomeMinSupport N  Genome wide pages (and, by default, event pages) show read_only\n"
+    "                        events with at least this read support (default: 10). Layers\n"
+    "                        both and matrix_only are always included.\n"
+    "  --genomeMaxPartners N\n"
+    "                        Genome wide pages show read_only events with at most this\n"
+    "                        number of partners at either breakend (default: 3).\n"
+    "  --excludeRegions BED  Regions to hide; events with a breakend inside are hidden from\n"
+    "                        the genome wide pages, get no event page and are flagged in\n"
+    "                        events.tsv.\n"
     "  --dpi DPI             Resolution of the raster parts of the figures (default: 200).\n"
     "  --threads THREADS, -t THREADS\n"
     "                        Accepted for compatibility; the output does not depend on it\n"
@@ -128,7 +139,10 @@ struct Arguments {
     std::string out_folder;
     std::string sample_name;
     std::int64_t max_events = 200;
-    double min_support = 1;
+    std::optional<double> min_support;
+    double genome_min_support = 10;
+    double genome_max_partners = 3;
+    std::optional<std::string> exclude_regions;
     std::int64_t dpi = 200;
     std::int64_t threads = 4;
     std::optional<std::string> plot_data;
@@ -167,9 +181,18 @@ Arguments parse_arguments(int argc, char** argv) {
     optional.add({"--sampleName"}).default_value("").help("Name of the sample, for the title page.");
     optional.add({"--maxEvents"}).type("int").default_value(200).help(
         "Largest number of event pages. Events are taken in the order of the report.");
-    optional.add({"--minSupport"}).type("float").default_value(1.0).help(
-        "Events with read support (unique molecules) below this value get no page. Events "
-        "without read support (layer matrix_only) are not affected.");
+    optional.add({"--minSupport"}).type("float").help(
+        "Event pages for every event with at least this read support (unique molecules), "
+        "layers both and matrix_only always. Default: the pages follow the genome page filter.");
+    optional.add({"--genomeMinSupport"}).type("float").default_value(10.0).help(
+        "Genome wide pages (and, by default, event pages) show read_only events with at least this "
+        "read support. Layers both and matrix_only are always included.");
+    optional.add({"--genomeMaxPartners"}).type("float").default_value(3.0).help(
+        "Genome wide pages show read_only events with at most this number of partners at either "
+        "breakend.");
+    optional.add({"--excludeRegions"}).input({"bed"}).help(
+        "BED file of regions to hide; events with a breakend inside are hidden from the genome wide "
+        "pages and get no event page, and are flagged in events.tsv.");
     optional.add({"--dpi"}).type("int").default_value(200).help(
         "Resolution of the raster parts of the figures.");
     optional.add({"--threads", "-t"}).type("int").default_value(4).help(
@@ -191,7 +214,10 @@ Arguments parse_arguments(int argc, char** argv) {
     a.out_folder = ns.str("outFolder");
     a.sample_name = ns.str("sampleName");
     a.max_events = ns.integer("maxEvents");
-    a.min_support = ns.real("minSupport");
+    a.min_support = ns.opt_real("minSupport");
+    a.genome_min_support = ns.real("genomeMinSupport");
+    a.genome_max_partners = ns.real("genomeMaxPartners");
+    a.exclude_regions = ns.opt_str("excludeRegions");
     a.dpi = ns.integer("dpi");
     a.threads = ns.integer("threads");
     a.plot_data = ns.opt_str("plotData");
@@ -348,6 +374,11 @@ struct Event {
     double af = kNaN;
     bool itd = false;
     std::string source = "sv";
+    double partners_max = kNaN;
+    std::map<std::string, std::string> extra;  // pass-through columns shown on the page
+    bool genome = false;                       // shown on the genome pages
+    bool page_ok = false;                      // may get an event page
+    bool excluded = false;
     // set by the selection
     std::string status = "page";
     int page = 0;
@@ -457,6 +488,13 @@ std::vector<Event> read_sv_events(const std::string& path) {
         }
         e.partners1 = table.get(row, "partners1");
         e.partners2 = table.get(row, "partners2");
+        for (const std::string& p : {e.partners1, e.partners2}) {
+            if (const auto v = to_number(p)) e.partners_max = std::isnan(e.partners_max) ? *v : std::max(e.partners_max, *v);
+        }
+        for (const char* name : {"nearby_junctions", "chain_id", "haplotype1", "haplotype2"}) {
+            const std::string v = table.get(row, name);
+            if (!v.empty() && v != "NA" && v != ".") e.extra[name] = v;
+        }
         const std::string layer = table.get(row, "layer");
         e.layer = (layer == "both" || layer == "matrix_only") ? layer : "read_only";
         e.precision = table.get(row, "position_precision");
@@ -931,7 +969,7 @@ std::string evidence_json(const Event& e, std::int64_t focus_res) {
         row("Molecules", std::isnan(e.support) ? "NA" : fmt_int(static_cast<std::int64_t>(e.support)));
         row("Allele fraction", std::isnan(e.af) ? "NA" : fmt_double(e.af, "%.2f"));
     }
-    row("Position precision", e.precision.empty() ? "NA" : e.precision);
+    row("Precision", e.precision.empty() ? "NA" : e.precision);
     if (!e.nearest.empty() && e.nearest != "NA") {
         row("Nearest read junction", e.nearest);
     }
@@ -959,6 +997,136 @@ std::string stats_json(const Event& e) {
     }
     t.add("rows", plot::json_list(rows));
     return t.str();
+}
+
+// ---------------------------------------------------------------------------
+// Contacts across the breakpoint (D) and the derivative (E) of an event page.
+
+struct Region {
+    std::string chrom;
+    std::int64_t start = 0, end = 0;
+};
+
+std::string strip_chr(const std::string& name) { return name.rfind("chr", 0) == 0 ? name.substr(3) : name; }
+
+std::vector<Region> read_regions(const std::string& path) {
+    std::ifstream in(path);
+    if (!in) throw std::runtime_error("cannot open " + path);
+    std::vector<Region> regions;
+    std::string line;
+    while (std::getline(in, line)) {
+        if (line.empty() || line[0] == '#' || line.rfind("track", 0) == 0 || line.rfind("browser", 0) == 0) continue;
+        std::stringstream stream(line);
+        Region r;
+        if (stream >> r.chrom >> r.start >> r.end) regions.push_back(r);
+    }
+    return regions;
+}
+
+bool in_regions(const std::vector<Region>& regions, const std::string& chrom, std::int64_t pos) {
+    for (const Region& r : regions) {
+        if (strip_chr(r.chrom) == strip_chr(chrom) && pos >= r.start && pos < r.end) return true;
+    }
+    return false;
+}
+
+// The window starts of panel A (the same as panel_json).
+std::pair<std::int64_t, std::int64_t> window_starts(const Event& e, std::int64_t r, bool diagonal) {
+    const std::int64_t c1 = diagonal ? (e.pos1 + e.pos2) / 2 : e.pos1;
+    const std::int64_t c2 = diagonal ? (e.pos1 + e.pos2) / 2 : e.pos2;
+    return {c1 / r - kWindow / 2, c2 / r - kWindow / 2};
+}
+
+// Summed balanced contacts of a window of `n` bins around a breakend, on its
+// kept side and on the other side, with every bin of the partner window.
+// `crop` is panel A (rows chrom1, columns chrom2) before the logarithm.
+std::string profile_json(const Event& e, std::int64_t r, bool diagonal, const std::vector<double>& crop) {
+    const std::int64_t n = r <= kFocusResolution ? 10 : 5;
+    const auto [row_start, col_start] = window_starts(e, r, diagonal);
+    const double mb = 1e-6 * static_cast<double>(r);
+    const auto one = [&](bool breakend1) {
+        const std::int64_t index = (breakend1 ? e.pos1 / r - row_start : e.pos2 / r - col_start);
+        const char side = breakend1 ? e.side1 : e.side2;
+        const bool kept_left = side != 'R';
+        const std::int64_t k0 = kept_left ? index - n + 1 : index;
+        const std::int64_t o0 = kept_left ? index + 1 : index - n;
+        const auto sum = [&](std::int64_t first, std::int64_t along) {
+            double total = 0;
+            bool any = false;
+            for (std::int64_t k = first; k < first + n; ++k) {
+                if (k < 0 || k >= kWindow) continue;
+                const double v = breakend1 ? crop[static_cast<std::size_t>(k * kWindow + along)]
+                                           : crop[static_cast<std::size_t>(along * kWindow + k)];
+                if (std::isfinite(v)) {
+                    total += v;
+                    any = true;
+                }
+            }
+            return any ? total : kNaN;
+        };
+        std::vector<double> x, kept, other;
+        for (std::int64_t j = 0; j < kWindow; ++j) {
+            x.push_back((static_cast<double>(breakend1 ? col_start : row_start) + static_cast<double>(j) + 0.5) * mb);
+            kept.push_back(sum(k0, j));
+            other.push_back(sum(o0, j));
+        }
+        plot::JsonObject p;
+        p.add("x", plot::json_numbers(x));
+        p.add("kept", plot::json_numbers(kept));
+        p.add("other", plot::json_numbers(other));
+        p.add("marker", plot::json_number(static_cast<double>(breakend1 ? e.pos2 : e.pos1) * 1e-6));
+        p.add("xlabel", plot::json_string((breakend1 ? e.chrom2 : e.chrom1) + " (Mb)"));
+        p.add("title", plot::json_string(std::string("Breakend ") + (breakend1 ? "1" : "2") + " (" +
+                                         (breakend1 ? e.chrom1 : e.chrom2) + ") against " +
+                                         (breakend1 ? e.chrom2 : e.chrom1)));
+        p.add("kept_label", plot::json_string(std::string("kept side (") + (kept_left ? "left" : "right") + "), " +
+                                              std::to_string(n) + " bins"));
+        p.add("other_label", plot::json_string(std::string("other side (") + (kept_left ? "right" : "left") + ")"));
+        return p.str();
+    };
+    plot::JsonObject out;
+    out.add("resolution", plot::json_string(resolution_label(r)));
+    out.add("first", one(true));
+    out.add("second", one(false));
+    return out.str();
+}
+
+// The joined sequence: chrom1 on its kept side, the junction, chrom2 on its
+// kept side. A block points right when its sequence is read forward into the
+// junction (breakend 1 side L, breakend 2 side R), left otherwise.
+std::string derivative_json(const Event& e) {
+    const auto block = [](const std::string& chrom, std::int64_t pos, char side, bool first) {
+        plot::JsonObject b;
+        const bool forward = first ? side != 'R' : side == 'R';
+        b.add("label", plot::json_string(chrom));
+        b.add("direction", plot::json_int(forward ? 1 : -1));
+        b.add("coordinate", plot::json_string(fmt_int(pos)));
+        b.add("kept", plot::json_string(std::string(side == 'R' ? ">= " : "<= ") + fmt_int(pos)));
+        return b.str();
+    };
+    std::vector<std::string> lines;
+    lines.push_back("Junction " + coordinate(e.chrom1, e.pos1) + " (" + std::string(1, e.side1) + ") to " +
+                    coordinate(e.chrom2, e.pos2) + " (" + std::string(1, e.side2) + ")");
+    if (!std::isnan(e.support)) {
+        std::string t = "Read support: " + fmt_int(static_cast<std::int64_t>(e.support)) + " molecules";
+        if (!e.partners1.empty() && e.partners1 != "NA" && !e.partners2.empty()) {
+            t += "; partners " + e.partners1 + " / " + e.partners2;
+        }
+        lines.push_back(t);
+    }
+    const std::pair<const char*, const char*> labels[] = {{"nearby_junctions", "Nearby junctions"},
+                                                          {"chain_id", "Chain"},
+                                                          {"haplotype1", "Haplotype 1"},
+                                                          {"haplotype2", "Haplotype 2"}};
+    for (const auto& [key, label] : labels) {
+        const auto it = e.extra.find(key);
+        if (it != e.extra.end()) lines.push_back(std::string(label) + ": " + it->second);
+    }
+    plot::JsonObject d;
+    d.add("first", block(e.chrom1, e.pos1, e.side1, true));
+    d.add("second", block(e.chrom2, e.pos2, e.side2, false));
+    d.add("lines", plot::json_strings(lines));
+    return d.str();
 }
 
 // ---------------------------------------------------------------------------
@@ -1242,17 +1410,28 @@ int main(int argc, char** argv) {
             std::vector<Event> small = read_small_events(*args.small_variants);
             all.insert(all.end(), small.begin(), small.end());
         }
+        const std::vector<Region> regions = args.exclude_regions ? read_regions(*args.exclude_regions)
+                                                                 : std::vector<Region>();
         std::vector<Event> kept, skipped;
+        std::int64_t n_low = 0, n_excluded = 0, n_chrom = 0;
         for (Event& e : all) {
             if (!prepare(e, matrix)) {
                 e.status = "chromosome_not_in_matrix";
                 skipped.push_back(e);
-            } else if (e.layer != "matrix_only" && !std::isnan(e.support) && e.support < args.min_support) {
-                e.status = "below_minSupport";
-                skipped.push_back(e);
-            } else {
-                kept.push_back(e);
+                ++n_chrom;
+                continue;
             }
+            e.excluded = in_regions(regions, e.chrom1, e.pos1) || in_regions(regions, e.chrom2, e.pos2);
+            const bool high = e.layer != "read_only" ||
+                              ((std::isnan(e.support) || e.support >= args.genome_min_support) &&
+                               (std::isnan(e.partners_max) || e.partners_max <= args.genome_max_partners));
+            e.genome = high && !e.excluded;
+            if (e.excluded) ++n_excluded;
+            else if (!high) ++n_low;
+            e.page_ok = args.min_support ? (e.layer != "read_only" || std::isnan(e.support) || e.support >= *args.min_support)
+                                         : e.genome;
+            e.status = e.page_ok ? "page" : (e.excluded ? "excluded_region" : "below_filter");
+            kept.push_back(e);
         }
         std::stable_sort(kept.begin(), kept.end(), before);
         // Identifiers and file names, unique.
@@ -1274,12 +1453,38 @@ int main(int argc, char** argv) {
             used_files.insert(file);
             e.file = file + ".pdf";
         }
-        std::vector<std::size_t> selected;
-        for (std::size_t i = 0; i < kept.size() && static_cast<std::int64_t>(i) < args.max_events; ++i) {
-            selected.push_back(i);
-            kept[i].page = kFirstEventPage + static_cast<int>(i);
+        // At most maxEvents pages: layers matrix_only and both first, then by read support.
+        std::vector<std::size_t> priority;
+        for (std::size_t i = 0; i < kept.size(); ++i) {
+            if (kept[i].page_ok) priority.push_back(i);
         }
-        for (std::size_t i = selected.size(); i < kept.size(); ++i) kept[i].status = "above_maxEvents";
+        std::stable_sort(priority.begin(), priority.end(), [&](std::size_t x, std::size_t y) {
+            const Event &p = kept[x], &q = kept[y];
+            const int lp = p.layer == "read_only" ? 1 : 0, lq = q.layer == "read_only" ? 1 : 0;
+            if (lp != lq) return lp < lq;
+            const double sp = std::isnan(p.support) ? -1.0 : p.support, sq = std::isnan(q.support) ? -1.0 : q.support;
+            if (sp != sq) return sp > sq;
+            return x < y;
+        });
+        std::vector<bool> chosen(kept.size(), false);
+        for (std::size_t k = 0; k < priority.size(); ++k) {
+            if (static_cast<std::int64_t>(k) < args.max_events) {
+                chosen[priority[k]] = true;
+            } else {
+                kept[priority[k]].status = "above_maxEvents";
+            }
+        }
+        std::vector<std::size_t> selected;
+        for (std::size_t i = 0; i < kept.size(); ++i) {
+            if (chosen[i]) {
+                selected.push_back(i);
+                kept[i].page = kFirstEventPage + static_cast<int>(selected.size()) - 1;
+            }
+        }
+        std::vector<Event> shown;
+        for (const Event& e : kept) {
+            if (e.genome) shown.push_back(e);
+        }
 
         fs::create_directories(fs::path(args.out_folder) / "events");
 
@@ -1297,6 +1502,7 @@ int main(int argc, char** argv) {
             std::vector<double> a, b;
             const std::string panel_a = panel_json(matrix, e, res_a, diagonal, slot * 2, a);
             const std::string panel_b = panel_json(matrix, e, res_b, diagonal, slot * 2 + 1, b);
+            const std::string profiles = is_small(e) ? "null" : profile_json(e, res_a, diagonal, a);
             const LogScale scale = log_transform({&a, &b}, 0.02, 0.995);
             std::vector<float> both;
             for (const double v : a) both.push_back(static_cast<float>(v));
@@ -1317,6 +1523,8 @@ int main(int argc, char** argv) {
             ev.add("evidence", evidence_json(e, res_a));
             ev.add("stats", stats_json(e));
             ev.add("schematic", is_small(e) ? schematic_json(e) : "null");
+            ev.add("profiles", profiles);
+            ev.add("derivative", is_small(e) ? "null" : derivative_json(e));
             event_json.push_back(ev.str());
         }
         std::string crops_file;
@@ -1334,7 +1542,7 @@ int main(int argc, char** argv) {
         // Counts.
         std::vector<std::vector<std::vector<std::int64_t>>> counts(
             3, std::vector<std::vector<std::int64_t>>(6, std::vector<std::int64_t>(6, 0)));
-        for (const Event& e : kept) {
+        for (const Event& e : shown) {
             ++counts[static_cast<std::size_t>(layer_rank(e.layer))][static_cast<std::size_t>(e.type_class)]
                     [static_cast<std::size_t>(size_class(e))];
         }
@@ -1363,13 +1571,13 @@ int main(int argc, char** argv) {
             counts_nested.push_back(plot::json_list(per_type));
         }
 
-        GenomeMatrix genome = build_genome_matrix(args, matrix, canon, kept);
+        GenomeMatrix genome = build_genome_matrix(args, matrix, canon, shown);
         temporary.push_back(genome.temp_file);
 
         // events.tsv
         {
             std::ofstream out(fs::path(args.out_folder) / "events.tsv");
-            out << "page\tid\tfile\tchrom1\tpos1\tside1\tchrom2\tpos2\tside2\ttype\tsize\tlayer\tsupport\tsource\tstatus\n";
+            out << "page\tid\tfile\tchrom1\tpos1\tside1\tchrom2\tpos2\tside2\ttype\tsize\tlayer\tsupport\tsource\tstatus\tgenome_page\tflag\n";
             const auto write = [&](const Event& e) {
                 out << (e.page > 0 ? std::to_string(e.page) : "NA") << '\t' << (e.id.empty() ? "NA" : e.id) << '\t'
                     << (e.page > 0 ? "events/" + e.file : "NA") << '\t' << e.chrom1 << '\t' << e.pos1 << '\t' << e.side1
@@ -1377,13 +1585,23 @@ int main(int argc, char** argv) {
                     << (e.type_raw.empty() ? "NA" : e.type_raw) << '\t'
                     << (e.size ? std::to_string(*e.size) : "NA") << '\t' << layer_name(e) << '\t'
                     << (std::isnan(e.support) ? "NA" : std::to_string(static_cast<std::int64_t>(e.support))) << '\t'
-                    << e.source << '\t' << e.status << '\n';
+                    << e.source << '\t' << e.status << '\t' << (e.genome ? "yes" : "no") << '\t'
+                    << (e.excluded ? "excluded_region" : (e.genome ? "NA" : "low_confidence")) << '\n';
             };
-            for (const Event& e : kept) write(e);
+            for (const std::size_t i : selected) write(kept[i]);
+            for (std::size_t i = 0; i < kept.size(); ++i) {
+                if (!chosen[i]) write(kept[i]);
+            }
             for (const Event& e : skipped) write(e);
             if (!out) throw std::runtime_error("cannot write events.tsv");
         }
 
+        const std::string caption =
+            "Shown: " + std::to_string(shown.size()) + " events. Hidden: " +
+            std::to_string(kept.size() - shown.size() + static_cast<std::size_t>(n_chrom)) + " (support < " +
+            fmt_double(args.genome_min_support, "%g") + " or partners > " + fmt_double(args.genome_max_partners, "%g") +
+            ": " + std::to_string(n_low) + "; in excluded regions: " + std::to_string(n_excluded) +
+            "; chromosome not in the matrix: " + std::to_string(n_chrom) + ").";
         plot::JsonObject data;
         data.add("outFolder", plot::json_string(args.out_folder));
         data.add("sampleName", plot::json_string(args.sample_name));
@@ -1395,14 +1613,20 @@ int main(int argc, char** argv) {
             plot::JsonObject t;
             t.add("header", plot::json_strings({"Type", "Size class", "both", "read_only", "matrix_only", "all"}));
             t.add("rows", plot::json_list(count_rows));
-            t.add("events", plot::json_int(static_cast<std::int64_t>(kept.size())));
+            t.add("events", plot::json_int(static_cast<std::int64_t>(shown.size())));
+            t.add("caption", plot::json_string(caption));
+            t.add("filter", plot::json_string("Genome wide pages: layers both and matrix_only, and read_only events with support >= " +
+                                              fmt_double(args.genome_min_support, "%g") + " and partners <= " +
+                                              fmt_double(args.genome_max_partners, "%g") + "; " +
+                                              (args.exclude_regions ? "regions of " + *args.exclude_regions + " excluded" : "no regions excluded")));
             t.add("event_pages", plot::json_int(static_cast<std::int64_t>(selected.size())));
             t.add("skipped", plot::json_int(static_cast<std::int64_t>(skipped.size())));
             return t.str();
         }());
-        data.add("circos", circos_json(canon, kept));
+        data.add("caption", plot::json_string(caption));
+        data.add("circos", circos_json(canon, shown));
         data.add("genome_matrix", genome.json);
-        data.add("karyogram", karyogram_json(canon, kept));
+        data.add("karyogram", karyogram_json(canon, shown));
         data.add("summary", [&] {
             plot::JsonObject s;
             s.add("layers", plot::json_strings({"matrix_only", "both", "read_only"}));
