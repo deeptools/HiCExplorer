@@ -45,6 +45,7 @@ from matplotlib.patches import Circle, PathPatch, Rectangle, Wedge  # noqa: E402
 from matplotlib.path import Path  # noqa: E402
 from matplotlib.lines import Line2D  # noqa: E402
 from matplotlib.patches import Patch  # noqa: E402
+from mpl_toolkits.axes_grid1 import make_axes_locatable  # noqa: E402
 from matplotlib.ticker import FuncFormatter, MaxNLocator  # noqa: E402
 
 from hicexplorer_plot.hicPlotMatrix import as_colour_input, draw_tiles  # noqa: E402
@@ -180,7 +181,7 @@ def circos_page(data):
     for chord in spec["chords"]:
         p = chord["points"]
         patch = PathPatch(Path([(p[0], p[1]), (p[2], p[3]), (p[4], p[5])], codes), fill=False,
-                          edgecolor=LAYER_COLOURS[chord["layer"]], lw=chord["width"], alpha=0.8)
+                          edgecolor=LAYER_COLOURS[chord["layer"]], lw=chord["width"], alpha=0.55)
         axis.add_patch(patch)
     for dot in spec["dots"]:
         angle = np.deg2rad(dot["angle"])
@@ -224,8 +225,8 @@ def genome_matrix_page(data):
     radius = spec["mark_radius"]
     for mark in spec["marks"]:
         for x, y in ((mark["x"], mark["y"]), (mark["y"], mark["x"])):
-            axis.add_patch(Circle((x, y), radius, fill=False, edgecolor=LAYER_COLOURS[mark["layer"]], lw=1.3,
-                                  path_effects=HALO))
+            axis.add_patch(Circle((x, y), radius, fill=False, edgecolor=LAYER_COLOURS[mark["layer"]], lw=0.9,
+                                  path_effects=[patheffects.withStroke(linewidth=1.8, foreground="white")]))
     colourbar = figure.colorbar(image, cax=cax)
     colourbar.set_label("log10 balanced contacts, {} bins".format(spec["resolution"]), fontsize=9)
     colourbar.ax.tick_params(labelsize=8)
@@ -267,7 +268,8 @@ def karyogram_page(data):
     first = axis.legend(handles=handles, loc="lower right", fontsize=8.5, frameon=False, title="Type",
                         title_fontsize=8.5)
     axis.add_artist(first)
-    size_handles = [Line2D([0], [0], color="black", lw=1, marker="", label=name) for name in spec["size_classes"]]
+    size_handles = [Line2D([0], [0], color="black", ls="none", marker="|", markersize=4 + 3 * k, label=name)
+                    for k, name in enumerate(spec["size_classes"])]
     axis.legend(handles=size_handles, loc="center right", fontsize=8.5, frameon=False,
                 title="Tick height: size class (short to tall)", title_fontsize=8.5)
     figure.suptitle("Karyogram of events (one tick per breakpoint)", fontsize=13, y=0.97)
@@ -279,13 +281,13 @@ def summary_page(data):
     figure = _new_page()
     sizes = spec["size_classes"]
     grid = figure.add_gridspec(1, 3, left=0.06, right=0.98, top=0.82, bottom=0.2, wspace=0.28)
-    top = max([max(sum(spec["counts"][l][t][s] for t in range(len(spec["types"]))) for s in range(len(sizes)))
-               for l in range(len(spec["layers"]))] + [1])
-    for l, layer in enumerate(spec["layers"]):
-        axis = figure.add_subplot(grid[0, l])
+    top = max([max(sum(spec["counts"][k][t][s] for t in range(len(spec["types"]))) for s in range(len(sizes)))
+               for k in range(len(spec["layers"]))] + [1])
+    for k, layer in enumerate(spec["layers"]):
+        axis = figure.add_subplot(grid[0, k])
         bottom = np.zeros(len(sizes))
         for t, name in enumerate(spec["types"]):
-            values = np.array(spec["counts"][l][t], dtype=float)
+            values = np.array(spec["counts"][k][t], dtype=float)
             axis.bar(range(len(sizes)), values, bottom=bottom, color=TYPE_COLOURS[name], edgecolor="white",
                      lw=0.4, label=name)
             bottom += values
@@ -295,7 +297,7 @@ def summary_page(data):
         axis.set_xticklabels(sizes, rotation=40, ha="right", fontsize=8)
         axis.tick_params(axis="y", labelsize=8)
         axis.set_title(LAYER_LABELS[layer], fontsize=10.5, color=LAYER_COLOURS[layer])
-        axis.set_ylabel("Events" if l == 0 else "", fontsize=10)
+        axis.set_ylabel("Events" if k == 0 else "", fontsize=10)
         for side in ("top", "right"):
             axis.spines[side].set_visible(False)
     handles = [Patch(color=TYPE_COLOURS[t], label=t) for t in spec["types"]]
@@ -401,25 +403,28 @@ def event_page(event, crops):
     schematic = event["schematic"]
     stats = event["stats"]
     figure.suptitle("\n".join(textwrap.wrap(event["title"], 120)), fontsize=11, y=0.985)
-    grid = figure.add_gridspec(2, 4, width_ratios=[1, 1, 0.04, 0.95], height_ratios=[2.3, 1],
-                               left=0.07, right=0.98, top=0.9, bottom=0.07, wspace=0.42, hspace=0.3)
+    lower = stats is not None or schematic is not None
+    grid = figure.add_gridspec(2 if lower else 1, 3, width_ratios=[1, 1.12, 0.9],
+                               height_ratios=[2.4, 1] if lower else [1],
+                               left=0.07, right=0.98, top=0.9, bottom=0.07 if lower else 0.12,
+                               wspace=0.42, hspace=0.3)
     axis_a = figure.add_subplot(grid[0, 0])
     axis_b = figure.add_subplot(grid[0, 1])
-    cax = figure.add_subplot(grid[0, 2])
     slot_a, slot_b = event["panel_a"]["slot"], event["panel_b"]["slot"]
     _matrix_panel(figure, axis_a, event["panel_a"], crops[slot_a], event, "A", cmap)
     image = _matrix_panel(figure, axis_b, event["panel_b"], crops[slot_b], event, "B", cmap)
+    cax = make_axes_locatable(axis_b).append_axes("right", size="4%", pad=0.12)
     colourbar = figure.colorbar(image, cax=cax)
     colourbar.set_label("log10 balanced contacts", fontsize=8.5)
     colourbar.ax.tick_params(labelsize=8)
-    _evidence_panel(figure.add_subplot(grid[0, 3]), event["evidence"])
+    _evidence_panel(figure.add_subplot(grid[0, 2]), event["evidence"])
     if stats is not None and schematic is not None:
         _stats_panel(figure.add_subplot(grid[1, 0:2]), stats)
-        _schematic_panel(figure.add_subplot(grid[1, 2:4]), schematic)
+        _schematic_panel(figure.add_subplot(grid[1, 2]), schematic)
     elif stats is not None:
-        _stats_panel(figure.add_subplot(grid[1, 0:4]), stats)
+        _stats_panel(figure.add_subplot(grid[1, 0:3]), stats)
     elif schematic is not None:
-        _schematic_panel(figure.add_subplot(grid[1, 0:4]), schematic)
+        _schematic_panel(figure.add_subplot(grid[1, 0:3]), schematic)
     figure.text(0.07, 0.025, "Circle: breakpoint. Dashed rectangle: quadrant whose contacts the breakpoint "
                              "predicts. Grey: masked bins or outside the chromosome. Page {}.".format(event["page"]),
                 fontsize=8)

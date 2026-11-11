@@ -572,8 +572,19 @@ class Matrix {
             throw std::runtime_error(path + ": no resolutions");
         }
         const hicx::CoolFile& first = *levels_.begin()->second.cool;
-        names_ = first.chrom_names();
-        lengths_ = first.chrom_lengths();
+        // Chromosomes shorter than the bin size can be missing at coarse
+        // resolutions of an mcool; only chromosomes of every resolution are used.
+        for (std::size_t i = 0; i < first.chrom_names().size(); ++i) {
+            bool everywhere = true;
+            for (const auto& [r, level] : levels_) {
+                const auto& n = level.cool->chrom_names();
+                everywhere = everywhere && std::find(n.begin(), n.end(), first.chrom_names()[i]) != n.end();
+            }
+            if (everywhere) {
+                names_.push_back(first.chrom_names()[i]);
+                lengths_.push_back(first.chrom_lengths()[i]);
+            }
+        }
     }
 
     [[nodiscard]] std::vector<std::int64_t> resolutions() const {
@@ -934,9 +945,17 @@ std::string stats_json(const Event& e) {
                                         "rho", "status"}));
     std::vector<std::string> rows;
     for (const Stat& s : e.stats) {
+        const auto blank = [](const std::string& v) { return v.empty() || v == "NA"; };
+        if (blank(s.oe_pred) && blank(s.oe_adj) && blank(s.oe_opp) && blank(s.z) && blank(s.rho) &&
+            blank(s.status)) {
+            continue;
+        }
         rows.push_back(plot::json_strings({resolution_label(s.resolution), display_cell(s.oe_pred),
                                            display_cell(s.oe_adj), display_cell(s.oe_opp), display_cell(s.z),
                                            display_cell(s.rho), s.status.empty() ? "NA" : s.status}));
+    }
+    if (rows.empty()) {
+        return "null";
     }
     t.add("rows", plot::json_list(rows));
     return t.str();
@@ -1092,7 +1111,7 @@ GenomeMatrix build_genome_matrix(const Arguments& args, Matrix& matrix,
     out.add("size", plot::json_int(n));
     out.add("chromosomes", plot::json_list(chrom_json));
     out.add("marks", plot::json_list(marks));
-    out.add("mark_radius", plot::json_number(static_cast<double>(n) / 70.0));
+    out.add("mark_radius", plot::json_number(static_cast<double>(n) / 110.0));
     g.json = out.str();
     return g;
 }
@@ -1139,8 +1158,8 @@ std::string circos_json(const std::vector<Canonical>& canon, const std::vector<E
             plot::JsonObject c;
             c.add("points", plot::json_numbers({x0, y0, 0.12 * (x0 + x1), 0.12 * (y0 + y1), x1, y1}));
             c.add("layer", plot::json_string(layer_name(e)));
-            c.add("width", plot::json_number(std::isnan(e.support) ? 1.2
-                                                                   : std::min(3.5, 0.7 + 0.5 * std::log2(1.0 + e.support))));
+            c.add("width", plot::json_number(std::isnan(e.support) ? 1.0
+                                                                   : std::min(2.2, 0.4 + 0.25 * std::log2(1.0 + e.support))));
             chords.push_back(c.str());
         } else if (!e.small_table) {
             plot::JsonObject t;
@@ -1296,7 +1315,7 @@ int main(int argc, char** argv) {
             ev.add("vmin", plot::json_number(scale.vmin));
             ev.add("vmax", plot::json_number(scale.vmax));
             ev.add("evidence", evidence_json(e, res_a));
-            ev.add("stats", e.stats.empty() ? "null" : stats_json(e));
+            ev.add("stats", stats_json(e));
             ev.add("schematic", is_small(e) ? schematic_json(e) : "null");
             event_json.push_back(ev.str());
         }
