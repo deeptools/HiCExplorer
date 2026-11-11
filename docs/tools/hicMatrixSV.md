@@ -10,7 +10,8 @@ usage: hicMatrixSV --matrix MATRIX [MATRIX ...] --outFileName OUTFILENAME
                    [--quadrantBins N] [--minObsExp X] [--minRatio X] [--scoreFDR Q]
                    [--detectFDR Q] [--matchTolerance BINS] [--weightColumn NAME]
                    [--outBedpe FILE] [--outRanked FILE] [--minSpread X]
-                   [--excludeJunctions BEDPE] [--excludeCornerBp BP] [--threads INT] [--help] [--version]
+                   [--excludeJunctions BEDPE] [--excludeCornerBp BP]
+                   [--minEndDistance BP] [--secondaryWindow BP] [--threads INT] [--help] [--version]
 ```
 
 `hicMatrixSV` scores junctions from read-level calling against the balanced contact matrix and detects structural
@@ -39,6 +40,8 @@ The output does not depend on `--threads`.
 | `--outRanked FILE` | Also write the `matrix_only` rows sorted by `score` (same ids as the main file, which stays in coordinate order). |
 | `--excludeJunctions BEDPE` | Panel of normals or blacklist. An event whose two breakends are both within `--matchTolerance` coarse bins of an entry gets `artefact_blacklist` = `yes`, status `blacklisted` and is never `supported`. |
 | `--excludeCornerBp BP` | The pixels within about BP of the corner are left out of the quadrant statistics (default: 20000; 0 keeps them). |
+| `--minEndDistance BP` | A matrix-only candidate with both breakends within BP of a chromosome end gets layer `matrix_subtelomeric` (telomere clustering is a 3D feature). Read junctions are not affected (default: 2000000). |
+| `--secondaryWindow BP` | The derivative block of an event is its predicted quadrant up to BP from the corner. A weaker matrix-only candidate of the same chromosome pair whose corner and predicted quadrant lie inside the block of a stronger event gets layer `matrix_secondary` and `secondary_of` (default: 10000000; 0 switches it off). |
 | `--minSpread X` | A detected candidate needs this fraction of the rows and of the columns of its predicted quadrant above obs/exp 1.5 (default: 0.5). |
 | `--threads INT, -p` | Number of threads (default: 4). |
 
@@ -146,6 +149,18 @@ Sources of false positives: the plaid pattern of compartments is symmetric and i
 stripes are closer than `--minCisDistance` or narrow (spread); centromere and satellite edges are masked bins; copy
 number changes shift the trans expectation of whole chromosomes, which the per-class null absorbs only in part.
 
+### Layers of the matrix-only candidates
+
+- `matrix_only`: the primary candidates.
+- `matrix_secondary`: a weaker candidate inside the derivative block of a stronger `both` or `matrix_only` event.
+  An inserted segment contacts the whole receiving chromosome arm with distance decay, so many bin boundaries of the
+  enriched block look like corners. The events are ordered by `score`, then `read support`, then position, so the
+  result is deterministic; `secondary_of` is the id of the primary. Not counted as `matrix_only`.
+- `matrix_subtelomeric`: both breakends within `--minEndDistance` of a chromosome end. `end_distance` (every row) is
+  the distance of the nearer breakend to its chromosome end.
+
+`hicPlotSV` ignores rows of these two layers.
+
 ### Merge
 
 A matrix candidate and a read junction are one event when they lie on the same chromosome pair (either order), both
@@ -160,7 +175,7 @@ A header line and `#` comment lines (version, matrices, resolutions, thresholds)
 `side1`, `chrom2`, `pos2`, `side2`, `type`, `size` (NA in trans), `support_dedup`, `partners1`, `partners2`, `layer`,
 `position_precision` (`bp` or the bin size), then per resolution `oe_pred_R`, `oe_adj_max_R`, `oe_opp_R`, `ratio_R`, `spread_R`, `z_R`, `p_R`, `q_R` (of s), `rho_R`, `status_R`, then `nearest_read_junction`,
 `nearby_junctions` (the number of other rows within two coarse bins at both breakends, to explain a neighbour that
-enriches an adjacent quadrant), `score`, `artefact_blacklist` and the pass-through columns of the input. The rows are sorted by
+enriches an adjacent quadrant), `score`, `artefact_blacklist`, `end_distance`, `secondary_of` and the pass-through columns of the input. The rows are sorted by
 the chromosome order of the matrix and the position. The type of a matrix-only event is `interchromosomal`,
 `deletion_like` (L-R with A < B), `duplication_like` (R-L) or `inversion_like` (L-L, R-R).
 

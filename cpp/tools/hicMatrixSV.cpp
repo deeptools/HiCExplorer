@@ -24,6 +24,7 @@ const char* const kUsage =
     "                   [--detectFDR Q] [--matchTolerance BINS] [--weightColumn NAME]\n"
     "                   [--outBedpe FILE] [--outRanked FILE]\n"
     "                   [--excludeJunctions BEDPE] [--excludeCornerBp BP]\n"
+    "                   [--minEndDistance BP] [--secondaryWindow BP]\n"
     "                   [--minSpread X] [--threads INT] [--help] [--version]\n";
 
 const char* const kHelp =
@@ -99,6 +100,14 @@ const char* const kHelp =
     "                        least one) are left out of the quadrants, so that the read\n"
     "                        pairs of the junction itself are not its evidence.\n"
     "                        0 keeps them. (Default: 20000).\n"
+    "  --minEndDistance BP   A matrix-only candidate with both breakends within BP of a\n"
+    "                        chromosome end is subtelomeric (layer matrix_subtelomeric).\n"
+    "                        Read junctions are not affected. (Default: 2000000).\n"
+    "  --secondaryWindow BP  A weaker matrix-only candidate whose corner and predicted\n"
+    "                        quadrant lie within BP of the corner of a stronger event of\n"
+    "                        the same chromosome pair, in the predicted quadrant of that\n"
+    "                        event, is secondary to it (layer matrix_secondary, column\n"
+    "                        secondary_of). 0 switches it off. (Default: 10000000).\n"
     "  --minSpread X         A detected candidate needs this fraction of the rows and\n"
     "                        of the columns of its predicted quadrant above obs/exp\n"
     "                        1.5. (Default: 0.5).\n"
@@ -144,6 +153,8 @@ int main(int argc, char** argv) {
     optional.add({"--outRanked"}).output({"tabular"}).help("Also write the matrix_only rows sorted by score.");
     optional.add({"--excludeJunctions"}).input({"tabular"}).help("BEDPE of artefact events (panel of normals).");
     optional.add({"--excludeCornerBp"}).type("int").default_value(std::int64_t{20000}).help("Pixels this close to the corner are left out of the quadrants.");
+    optional.add({"--minEndDistance"}).type("int").default_value(std::int64_t{2000000}).help("Matrix-only candidates with both breakends this close to a chromosome end are subtelomeric.");
+    optional.add({"--secondaryWindow"}).type("int").default_value(std::int64_t{10000000}).help("Derivative block of an event for the secondary corners; 0 switches it off.");
     optional.add({"--minSpread"}).type("float").default_value(0.5).help("Smallest fraction of rows and columns of the predicted quadrant above obs/exp 1.5.");
     optional.add({"--threads", "-p"}).type("int").metavar("INT").default_value(std::int64_t{4}).help("Number of threads.");
     optional.add({"--help", "-h"}).action(cli::Action::Help).help("Show this help message and exit.");
@@ -162,6 +173,8 @@ int main(int argc, char** argv) {
     o.min_obs_exp = ns.real("minObsExp");
     o.min_ratio = ns.real("minRatio");
     o.min_spread = ns.real("minSpread");
+    o.min_end_distance = ns.integer("minEndDistance");
+    o.secondary_window = ns.integer("secondaryWindow");
     o.exclude_corner_bp = ns.integer("excludeCornerBp");
     if (ns.given("excludeJunctions")) o.exclude_junctions = ns.str("excludeJunctions");
     o.score_fdr = ns.real("scoreFDR");
@@ -180,8 +193,9 @@ int main(int argc, char** argv) {
         write_file(ns.str("outFileName"), result.tsv);
         if (ns.given("outBedpe")) write_file(ns.str("outBedpe"), result.bedpe);
         if (ns.given("outRanked")) write_file(ns.str("outRanked"), result.ranked);
-        std::fprintf(stderr, "hicMatrixSV: %zu read junctions (%zu below --minSupport); both %zu, read_only %zu, matrix_only %zu\n",
-                     result.read_junctions, result.skipped_junctions, result.both, result.read_only, result.matrix_only);
+        std::fprintf(stderr, "hicMatrixSV: %zu read junctions (%zu below --minSupport); both %zu, read_only %zu, matrix_only %zu, matrix_secondary %zu, matrix_subtelomeric %zu\n",
+                     result.read_junctions, result.skipped_junctions, result.both, result.read_only, result.matrix_only,
+                     result.matrix_secondary, result.matrix_subtelomeric);
     } catch (const std::exception& error) {
         std::fprintf(stderr, "hicMatrixSV: %s\n", error.what());
         return 1;

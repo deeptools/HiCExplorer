@@ -34,6 +34,8 @@ struct Options {
     double detect_fdr = 0.01;  // a detected candidate needs a BH q at most this
     std::int64_t match_tolerance = 2;  // coarse bins
     std::int64_t exclude_corner_bp = 20000;  // the pixels this close to the corner are left out of the quadrants
+    std::int64_t min_end_distance = 2000000;  // candidates with both breakends this close to a chromosome end are subtelomeric
+    std::int64_t secondary_window = 10000000;  // derivative block of an event: its predicted quadrant up to this far; 0 off
     std::string exclude_junctions;  // BEDPE panel of normals: matching events are artefacts
     std::string weight_column = "weight";
     unsigned threads = 4;
@@ -48,6 +50,8 @@ struct Result {
     std::size_t both = 0;
     std::size_t read_only = 0;
     std::size_t matrix_only = 0;
+    std::size_t matrix_secondary = 0;     // weaker corners inside the derivative block of a stronger event
+    std::size_t matrix_subtelomeric = 0;  // candidates with both breakends near chromosome ends
 };
 
 // Throws std::runtime_error with a message for the user.

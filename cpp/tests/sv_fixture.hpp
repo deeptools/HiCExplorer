@@ -29,6 +29,7 @@ struct Breakend {
 struct Event {
     std::string name;
     Breakend a, b;
+    std::int64_t max_db = -1;  // the joined sequence on side b is this many bins long (an insertion); -1: unlimited
 };
 
 inline const std::vector<std::string> kChroms = {"chrA", "chrB", "chrC"};
@@ -51,6 +52,14 @@ inline std::vector<Event> events() {
     };
 }
 
+// A 5 Mb segment (chrB bins 100 to 199) inserted into chrA between bins 599 and 600: two junctions.
+inline std::vector<Event> insertion_events() {
+    return {
+        {"ins_left", {0, 599, 'L'}, {1, 100, 'R'}, 99},
+        {"ins_right", {0, 600, 'R'}, {1, 199, 'L'}, 99},
+    };
+}
+
 inline std::int64_t chrom_start(int chrom) {
     std::int64_t s = 0;
     for (int c = 0; c < chrom; ++c) s += kLengths[static_cast<std::size_t>(c)] / kFine;
@@ -60,7 +69,8 @@ inline std::int64_t chrom_start(int chrom) {
 // Writes <prefix>.50000.cool and <prefix>.250000.cool.
 // `artefacts` adds an isolated hot pixel (chrA 100 x chrC 400) and a narrow stripe (chrB bin 300 against
 // chrC bins 200 to 259) that are not structural variants.
-inline void write_pair(const std::string& prefix, bool with_events, std::uint64_t seed, bool artefacts = false) {
+// `scenario` 1 inserts the segment of insertion_events() instead of events(); 2 adds a flat telomere-telomere contact block.
+inline void write_pair(const std::string& prefix, bool with_events, std::uint64_t seed, bool artefacts = false, int scenario = 0) {
     const std::int64_t nf = chrom_start(3);
     std::vector<int> chrom_of(static_cast<std::size_t>(nf));
     for (int c = 0; c < 3; ++c) {
@@ -80,7 +90,7 @@ inline void write_pair(const std::string& prefix, bool with_events, std::uint64_
     }
     if (with_events) {
         const std::int64_t W = 400;  // 20 Mb: the field fades into the background without an edge
-        for (const Event& e : events()) {
+        for (const Event& e : (scenario == 1 ? insertion_events() : events())) {
             // contact scale of the joined sequence: the near-diagonal scale in cis, weaker in trans
             const double Ae = e.a.chrom == e.b.chrom ? A : 40.0;
             const std::int64_t ia = chrom_start(e.a.chrom) + e.a.bin;
@@ -89,11 +99,22 @@ inline void write_pair(const std::string& prefix, bool with_events, std::uint64_
                 for (std::int64_t db = 0; db <= W; ++db) {
                     const std::int64_t i = ia + (e.a.side == 'L' ? -da : da);
                     const std::int64_t j = ib + (e.b.side == 'L' ? -db : db);
-                    if (da + db > W || i < 0 || j < 0 || i >= nf || j >= nf) continue;
+                    if ((e.max_db >= 0 && db > e.max_db) || da + db > W || i < 0 || j < 0 || i >= nf || j >= nf) continue;
                     if (chrom_of[static_cast<std::size_t>(i)] != e.a.chrom || chrom_of[static_cast<std::size_t>(j)] != e.b.chrom) continue;
                     double& m = at(i, j);
                     m = std::max(m, Ae / static_cast<double>(da + db + 1));
                 }
+            }
+        }
+    }
+    if (scenario == 2) {
+        // contacts between the first 1.5 Mb of chrA, the last 1.5 Mb of chrB and the first 1.5 Mb of chrC
+        const std::int64_t span = 30;
+        for (std::int64_t u = 0; u < span; ++u) {
+            for (std::int64_t v = 0; v < span; ++v) {
+                at(chrom_start(0) + u, chrom_start(1) + (chrom_start(2) - chrom_start(1)) - 1 - v) = 4.0;
+                at(chrom_start(0) + u, chrom_start(2) + v) = 4.0;
+                at(chrom_start(1) + (chrom_start(2) - chrom_start(1)) - 1 - u, chrom_start(2) + v) = 4.0;
             }
         }
     }
