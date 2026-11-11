@@ -27,6 +27,7 @@
 #include <vector>
 
 #include "hicx/sv/junction.hpp"
+#include "hicx/sv/reference.hpp"
 
 namespace hicx::sv {
 
@@ -82,6 +83,38 @@ class SeedIndex {
 // at `anchor_pos` (side R).
 [[nodiscard]] BreakendPair clip_breakends(std::int32_t chrom, std::int64_t anchor_pos, bool right_clip,
                                           const ClipHit& hit, std::size_t clip_length);
+
+// True when one of the confident SA pieces (query intervals [first, second))
+// covers at least 80 % of the clipped query interval [qa, qb).
+[[nodiscard]] inline bool clip_explained(const std::vector<std::pair<std::int32_t, std::int32_t>>& covered,
+                                         std::int64_t qa, std::int64_t qb) {
+    for (const auto& [s, e] : covered) {
+        if (static_cast<double>(std::min<std::int64_t>(qb, e) - std::max<std::int64_t>(qa, s)) >=
+            0.8 * static_cast<double>(qb - qa)) {
+            return true;
+        }
+    }
+    return false;
+}
+
+// The local search of a clip around its anchor on the reference of one handle:
+// the block of the chromosome that holds the window is cached and its seed
+// index rebuilt only when the block changes. One per thread.
+class LocalRealigner {
+  public:
+    // The unique best placement of `clip` within `window` bp of `anchor` on
+    // `chrom`; the start is a chromosome coordinate. Throws std::runtime_error
+    // when the chromosome is not in the reference.
+    [[nodiscard]] std::optional<ClipHit> realign(ReferenceFasta& reference, const std::string& chrom,
+                                                 std::int64_t anchor, std::int64_t window,
+                                                 std::string_view clip);
+    // Forget the cached block (the reference handle was replaced).
+    void reset() noexcept { generation_ = 0; }
+
+  private:
+    SeedIndex index_;
+    std::uint64_t generation_ = 0;
+};
 
 template <class Visit>
 bool SeedIndex::for_each_occurrence(std::string_view seed, std::size_t lo, std::size_t hi,
