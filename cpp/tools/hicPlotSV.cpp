@@ -1484,6 +1484,7 @@ std::string circos_json(const std::vector<Canonical>& canon, const std::vector<E
 
 std::string karyogram_json(const std::vector<Canonical>& canon, const std::vector<Event>& kept) {
     std::vector<std::string> chroms, ticks, dots;
+    std::set<std::string> labelled_chroms;
     std::set<std::string> names;
     for (const Canonical& c : canon) {
         names.insert(c.name);
@@ -1507,7 +1508,7 @@ std::string karyogram_json(const std::vector<Canonical>& canon, const std::vecto
             plot::JsonObject d;
             d.add("chrom", plot::json_string(e.chrom1));
             d.add("position", plot::json_number(static_cast<double>(e.pos1) / 1e6));
-            d.add("label", plot::json_string(dots.size() < 5 ? e.type_raw + " " + fmt_int(static_cast<std::int64_t>(e.length)) + " bp" : ""));
+            d.add("label", plot::json_string((dots.size() < 5 && labelled_chroms.insert(e.chrom1).second) ? e.type_raw + " " + fmt_int(static_cast<std::int64_t>(e.length)) + " bp" : ""));
             dots.push_back(d.str());
             continue;
         }
