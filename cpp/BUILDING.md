@@ -21,7 +21,7 @@ host (build time):
 | `hdf5` | >=1.14.3,<1.15 | cool, mcool, h5 matrices |
 | `blosc` | >=1.21.6,<1.22 | blosc-compressed PyTables datasets |
 | `libzlib` | >=1.3.1,<2 | gzip, .hic blocks, bigWig |
-| `htslib` | >=1.21,<1.22 | BAM reading and writing |
+| `htslib` | >=1.23.1,<1.25 | BAM reading and writing |
 | `libopenblas` | >=0.3.28,<0.4 | LAPACK (the library numpy and scipy use) |
 | `libblas`, `liblapack` | 3.9.0 (openblas build) | LAPACK symbols |
 | `eigen` | >=3.4.0,<3.5 | Spectra (hicPCA --eigenSolver lanczos) |
@@ -51,7 +51,7 @@ A build environment with exactly these packages:
     mamba create -n hicx-build -c conda-forge -c bioconda --override-channels \
         python=3.12 pybind11=2.13.6 libboost-headers=1.85 libbigwig=0.4.8 \
         eigen=3.4.0 doctest=2.4.11 hdf5=1.14.3 blosc=1.21.6 \
-        libzlib=1.3.1 htslib=1.21 libopenblas=0.3.28 \
+        libzlib=1.3.2 htslib=1.24 libopenblas=0.3.28 \
         libblas=3.9.0=25_linux64_openblas liblapack=3.9.0=25_linux64_openblas \
         graphviz
 
