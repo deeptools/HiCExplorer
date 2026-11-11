@@ -74,6 +74,7 @@ nav:
           - hicDetectStripes: tools/hicDetectStripes.md
           - hicFindJunctions: tools/hicFindJunctions.md
           - hicFindSmallVariants: tools/hicFindSmallVariants.md
+          - hicPrepareVariantBam: tools/hicPrepareVariantBam.md
           - hicMoleculeWalks: tools/hicMoleculeWalks.md
           - hicValidateLocations: tools/hicValidateLocations.md
           - hicMergeLoops: tools/hicMergeLoops.md

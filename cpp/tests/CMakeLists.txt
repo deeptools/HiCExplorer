@@ -163,6 +163,12 @@ add_test(NAME hicFindSmallVariants_cli
          COMMAND ${HICX_BASH} "${CMAKE_CURRENT_SOURCE_DIR}/cli/hicFindSmallVariants_cli.sh"
                  $<TARGET_FILE:hicFindSmallVariants> "${CMAKE_CURRENT_SOURCE_DIR}/fixtures/sv_small")
 
+# hicPrepareVariantBam (no Python counterpart): the records equal those of the
+# prototype pipeline (pairing, samtools fixmate -m, sort, markdup -s) when samtools is available.
+add_test(NAME hicPrepareVariantBam_cli
+         COMMAND ${HICX_BASH} "${CMAKE_CURRENT_SOURCE_DIR}/cli/hicPrepareVariantBam_cli.sh"
+                 $<TARGET_FILE:hicPrepareVariantBam> "${CMAKE_CURRENT_SOURCE_DIR}/fixtures/sv_prepare")
+
 # hicMatrixQC (no Python counterpart): the report and the table on the shared
 # test matrices, and the round trip with hicBuildMatrix' QC statistics, checked
 # here rather than through cpp/scripts/equiv.py.

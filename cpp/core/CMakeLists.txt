@@ -160,6 +160,7 @@ add_library(hicx4core
     src/sv/junction_caller.cpp
     src/sv/reference.cpp
     src/sv/small_variants.cpp
+    src/sv/variant_bam.cpp
     src/sv/walk.cpp
     src/sv/molecule_walks.cpp
     ${HICX_COOLERCPP_SOURCES}

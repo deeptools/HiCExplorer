@@ -302,18 +302,46 @@ bool BamReader::read(BamRecord& record) {
 }
 
 BamWriter::BamWriter(const std::string& path, const BamReader& template_reader)
+    : BamWriter(path, template_reader, BamWriterOptions{}) {}
+
+BamWriter::BamWriter(const std::string& path, const BamReader& template_reader,
+                     const BamWriterOptions& options)
     : path_(path) {
-    file_ = sam_open(path.c_str(), "wb");
+    std::string mode = "wb";
+    if (options.compression >= 0 && options.compression <= 9) {
+        mode += static_cast<char>('0' + options.compression);
+    }
+    file_ = sam_open(path.c_str(), mode.c_str());
     if (file_ == nullptr) {
         throw std::runtime_error("could not open " + path + " for writing");
+    }
+    if (options.threads > 1) {
+        hts_set_threads(as_file(file_), static_cast<int>(options.threads));
     }
     header_ = sam_hdr_dup(
         const_cast<sam_hdr_t*>(static_cast<const sam_hdr_t*>(template_reader.header())));
     if (header_ == nullptr) {
         throw std::runtime_error("could not duplicate the template header");
     }
+    if (!options.sort_order.empty() &&
+        sam_hdr_update_hd(as_header(header_), "SO", options.sort_order.c_str()) != 0 &&
+        sam_hdr_add_line(as_header(header_), "HD", "VN", "1.6", "SO", options.sort_order.c_str(), nullptr) != 0) {
+        throw std::runtime_error("could not set the sort order in the header of " + path);
+    }
+    if (!options.program_name.empty() &&
+        sam_hdr_add_pg(as_header(header_), options.program_name.c_str(), "VN", options.program_version.c_str(),
+                       options.command_line.empty() ? nullptr : "CL",
+                       options.command_line.empty() ? nullptr : options.command_line.c_str(), nullptr) != 0) {
+        throw std::runtime_error("could not add the program line to the header of " + path);
+    }
     if (sam_hdr_write(as_file(file_), as_header(header_)) < 0) {
         throw std::runtime_error("could not write the header of " + path);
+    }
+}
+
+void BamReader::set_threads(unsigned int threads) {
+    if (threads > 1) {
+        hts_set_threads(as_file(file_), static_cast<int>(threads));
     }
 }
 

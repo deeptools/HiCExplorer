@@ -110,6 +110,17 @@
             "reason": "No Python counterpart: new in 4.2, the small indel and tandem duplication caller of the Hi-C discarded reads work (caller/call_small_indels.py there is the oracle; the equivalence script lives in that repository, tests/equiv_cpp_small.py) and the ctest hicFindSmallVariants_cli. tool_specs.py checks the structure of its spec only."
         }
     ],
+    "hicPrepareVariantBam": [
+        {
+            "where": "",
+            "dest": "",
+            "fields": [
+                "tool"
+            ],
+            "kind": "cpp_only_tool",
+            "reason": "No Python counterpart: new in 4.2, the pairing, mate fixing, sorting and duplicate marking of the Hi-C as WGS pipeline of the Hi-C discarded reads work (prototype/hic_as_wgs_calls.sh and hic_pairs_for_calling.py there are the oracle, with samtools 1.21; the equivalence script lives in that repository, tests/equiv_cpp_small.py) and the ctest hicPrepareVariantBam_cli. tool_specs.py checks the structure of its spec only."
+        }
+    ],
     "hicFindJunctions": [
         {
             "where": "",

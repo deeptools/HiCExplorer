@@ -167,6 +167,9 @@ hicexplorer.hicFindJunctions	def	main(args=None)	4	C++-backed (runs/reads the ex
 hicexplorer.hicFindSmallVariants	module		13		cpp/tools/hicFindSmallVariants.cpp
 hicexplorer.hicFindSmallVariants	def	parse_arguments(args=None)	4	C++-backed (runs/reads the executable)	
 hicexplorer.hicFindSmallVariants	def	main(args=None)	4	C++-backed (runs/reads the executable)	
+hicexplorer.hicPrepareVariantBam	module		13		cpp/tools/hicPrepareVariantBam.cpp
+hicexplorer.hicPrepareVariantBam	def	parse_arguments(args=None)	4	C++-backed (runs/reads the executable)	
+hicexplorer.hicPrepareVariantBam	def	main(args=None)	4	C++-backed (runs/reads the executable)	
 hicexplorer.hicFindRestSite	module		83		cpp/tools/hicFindRestSite.cpp
 hicexplorer.hicFindRestSite	def	parse_arguments(args=None)	4	C++-backed (runs/reads the executable)	
 hicexplorer.hicFindRestSite	def	find_pattern(pPattern, fasta_file, out_file)	43	C++-backed (hicexplorer._hicx)	
