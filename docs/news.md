@@ -1,5 +1,11 @@
 # News
 
+### Release 4.2.0 (in preparation)
+
+New tools:
+
+- `hicFindJunctions` finds genomic junctions, the candidate breakpoints of structural variants, in the split reads of a Hi-C library. It removes Hi-C ligations with the ligation motifs and the restriction sites of the enzyme (Arima, MboI, DpnII, NlaIII, HindIII or none), realigns soft clips locally, and reports clustered junctions with the number of independent molecules. It gives the same calls as the read level junction caller of the Hi-C discarded reads work.
+
 ### Release 4.0.0
 **November 2026**
 

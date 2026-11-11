@@ -161,6 +161,9 @@ hicexplorer.hicDifferentialTAD	def	parse_arguments(args=None)	4	C++-backed (runs
 hicexplorer.hicDifferentialTAD	def	readDomainBoundaries(pFile)	2	C++-backed (hicexplorer._hicx)	
 hicexplorer.hicDifferentialTAD	def	computeDifferentialTADs(pMatrixTarget, pMatrixControl, pDomainList, pCoolOrH5, pPValue, pThreadId, pQueue)	2	C++-backed (hicexplorer._hicx)	
 hicexplorer.hicDifferentialTAD	def	main(args=None)	4	C++-backed (runs/reads the executable)	
+hicexplorer.hicFindJunctions	module		13		cpp/tools/hicFindJunctions.cpp
+hicexplorer.hicFindJunctions	def	parse_arguments(args=None)	4	C++-backed (runs/reads the executable)	
+hicexplorer.hicFindJunctions	def	main(args=None)	4	C++-backed (runs/reads the executable)	
 hicexplorer.hicFindRestSite	module		83		cpp/tools/hicFindRestSite.cpp
 hicexplorer.hicFindRestSite	def	parse_arguments(args=None)	4	C++-backed (runs/reads the executable)	
 hicexplorer.hicFindRestSite	def	find_pattern(pPattern, fasta_file, out_file)	43	C++-backed (hicexplorer._hicx)	
