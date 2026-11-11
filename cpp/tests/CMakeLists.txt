@@ -68,6 +68,7 @@ add_executable(hicx_tests
     test_qc_report_api.cpp
     test_matrix_qc.cpp
     test_matrix_qc_report.cpp
+    test_cool_balanced_raw.cpp
     test_tool_list.cpp
     test_cpython_oracles.cpp
     # The computational cores of hicDifferentialAnalysis, of hicDetectStripes

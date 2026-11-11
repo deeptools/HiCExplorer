@@ -203,6 +203,31 @@ void for_each_corrected_pixel_chunk(const CoolFile& cool, std::int64_t row_first
                                     std::int64_t col_last, const CoolLoadOptions& options,
                                     const std::function<void(const PixelChunk&)>& visit);
 
+// One chunk of stored pixels with both values of every pixel: the raw stored
+// count and the corrected (balanced) value the load would give it.
+struct RawBalancedChunk {
+    std::vector<std::int64_t> bin1;
+    std::vector<std::int64_t> bin2;
+    std::vector<double> raw;
+    std::vector<double> balanced;
+};
+
+// The pixels of rows [row_first, row_last) with a column in [col_first,
+// col_last), as for_each_corrected_pixel_chunk delivers them (a pixel whose
+// corrected value is NaN or 0 is dropped), but each with its raw count next to
+// the corrected value, for statistics that need the counting noise of a
+// balanced pixel (a Poisson z-score on raw counts). `correction` is the
+// result of cool_correction, read once by the caller instead of once per call,
+// which matters for many small rectangles; nullopt delivers raw = balanced.
+// Any rectangle is allowed, so the inter-chromosomal block between two
+// chromosomes (rows of the first, columns of the second) is one call; a cool
+// stores the upper triangle, so rows must belong to the lower bin numbers.
+void for_each_balanced_raw_pixel_chunk(const CoolFile& cool,
+                                       const std::optional<CoolCorrection>& correction,
+                                       std::int64_t row_first, std::int64_t row_last,
+                                       std::int64_t col_first, std::int64_t col_last,
+                                       const std::function<void(const RawBalancedChunk&)>& visit);
+
 // hicmatrix.lib.Cool.load.
 [[nodiscard]] CoolLoadResult read_cool(const std::string& uri,
                                        const CoolLoadOptions& options = CoolLoadOptions());

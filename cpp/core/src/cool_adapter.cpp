@@ -514,6 +514,37 @@ void for_each_corrected_pixel_chunk(const CoolFile& cool, std::int64_t row_first
     });
 }
 
+void for_each_balanced_raw_pixel_chunk(const CoolFile& cool,
+                                       const std::optional<CoolCorrection>& correction,
+                                       std::int64_t row_first, std::int64_t row_last,
+                                       std::int64_t col_first, std::int64_t col_last,
+                                       const std::function<void(const RawBalancedChunk&)>& visit) {
+    const bool divide = correction.has_value() && correction->op == '/';
+    RawBalancedChunk out;
+    cool.for_each_pixel_chunk(row_first, row_last, col_first, col_last, [&](const PixelChunk& chunk) {
+        out.bin1.clear();
+        out.bin2.clear();
+        out.raw.clear();
+        out.balanced.clear();
+        for (std::size_t k = 0; k < chunk.bin1.size(); ++k) {
+            double value = chunk.count[k];
+            if (correction.has_value()) {
+                const double factor = correction->factors[static_cast<std::size_t>(chunk.bin1[k])] *
+                                      correction->factors[static_cast<std::size_t>(chunk.bin2[k])];
+                value = divide ? chunk.count[k] / factor : chunk.count[k] * factor;
+            }
+            if (std::isnan(value) || value == 0.0) {
+                continue;
+            }
+            out.bin1.push_back(chunk.bin1[k]);
+            out.bin2.push_back(chunk.bin2[k]);
+            out.raw.push_back(chunk.count[k]);
+            out.balanced.push_back(value);
+        }
+        visit(out);
+    });
+}
+
 CoolLoadResult read_cool(const std::string& uri, const CoolLoadOptions& options) {
     const CoolFile cool(uri);
     CoolLoadResult result;
