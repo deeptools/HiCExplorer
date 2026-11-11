@@ -78,6 +78,7 @@ nav:
           - hicMoleculeWalks: tools/hicMoleculeWalks.md
           - hicSVHaplotype: tools/hicSVHaplotype.md
           - hicHaplotypeContacts: tools/hicHaplotypeContacts.md
+          - hicAllocateMultimappers: tools/hicAllocateMultimappers.md
           - hicChainSV: tools/hicChainSV.md
           - hicValidateLocations: tools/hicValidateLocations.md
           - hicMergeLoops: tools/hicMergeLoops.md
