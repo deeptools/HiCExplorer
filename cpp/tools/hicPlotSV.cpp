@@ -72,6 +72,7 @@ const char* const kUsage =
     "                 [--sampleName SAMPLENAME] [--maxEvents MAXEVENTS]\n"
     "                 [--minSupport MINSUPPORT] [--genomeMinSupport N]\n"
     "                 [--genomeMaxPartners N] [--genomeMaxEvents N]\n"
+    "                 [--maxSmallEvents N] [--smallMinSupport N]\n"
     "                 [--excludeRegions BED]\n"
     "                 [--dpi DPI] [--threads THREADS]\n"
     "                 [--help] [--version]\n";
@@ -121,6 +122,10 @@ const char* const kHelp =
     "                        priority: layer both (by q and score, then support),\n"
     "                        matrix_only (by score, else o/e), read_only (by support).\n"
     "                        Small variants are always drawn (default: 100).\n"
+    "  --maxSmallEvents N    Largest number of event pages for small variants, a quota of its\n"
+    "                        own: ITD and DUP first, then by support (default: 50).\n"
+    "  --smallMinSupport N   Small variants with at least this support get a page and a place\n"
+    "                        on the genome pages and are listed on the title page (default: 10).\n"
     "  --excludeRegions BED  Regions to hide; events with a breakend inside are hidden from\n"
     "                        the genome wide pages, get no event page and are flagged in\n"
     "                        events.tsv.\n"
@@ -149,6 +154,8 @@ struct Arguments {
     double genome_max_partners = 3;
     std::optional<std::string> exclude_regions;
     std::int64_t genome_max_events = 100;
+    std::int64_t max_small_events = 50;
+    double small_min_support = 10;
     std::int64_t dpi = 200;
     std::int64_t threads = 4;
     std::optional<std::string> plot_data;
@@ -200,6 +207,12 @@ Arguments parse_arguments(int argc, char** argv) {
         "Largest number of events drawn on the genome wide pages, taken by priority: layer both "
         "(by q and score, then support), matrix_only (by score, else o/e), read_only (by support). "
         "Small variants of --smallVariants are always drawn.");
+    optional.add({"--maxSmallEvents"}).type("int").default_value(50).help(
+        "Largest number of event pages for small variants (--smallVariants), a quota of its own: "
+        "ITD and DUP first, then by support.");
+    optional.add({"--smallMinSupport"}).type("float").default_value(10.0).help(
+        "Small variants with at least this support (molecules) get a page and a place on the genome "
+        "pages and are listed in the table of the title page.");
     optional.add({"--excludeRegions"}).input({"bed"}).help(
         "BED file of regions to hide; events with a breakend inside are hidden from the genome wide "
         "pages and get no event page, and are flagged in events.tsv.");
@@ -229,6 +242,8 @@ Arguments parse_arguments(int argc, char** argv) {
     a.genome_max_partners = ns.real("genomeMaxPartners");
     a.exclude_regions = ns.opt_str("excludeRegions");
     a.genome_max_events = ns.integer("genomeMaxEvents");
+    a.max_small_events = ns.integer("maxSmallEvents");
+    a.small_min_support = ns.real("smallMinSupport");
     a.dpi = ns.integer("dpi");
     a.threads = ns.integer("threads");
     a.plot_data = ns.opt_str("plotData");
@@ -870,6 +885,15 @@ bool priority_before(const Event& x, const Event& y) {
     return x.pos2 < y.pos2;
 }
 
+// Small variants: ITD and DUP first, then by support.
+bool small_before(const Event& x, const Event& y) {
+    if (x.itd != y.itd) return x.itd;
+    const double sx = std::isnan(x.support) ? -1.0 : x.support, sy = std::isnan(y.support) ? -1.0 : y.support;
+    if (sx != sy) return sx > sy;
+    if (x.chrom1 != y.chrom1) return x.chrom1 < y.chrom1;
+    return x.pos1 < y.pos1;
+}
+
 double percentile(std::vector<double> values, double p) {
     if (values.empty()) {
         return kNaN;
@@ -1399,6 +1423,8 @@ std::string circos_json(const std::vector<Canonical>& canon, const std::vector<E
     };
     const double radius = 0.9;
     std::vector<std::string> chords, inner, dots;
+    std::vector<double> dot_angles;
+    std::vector<std::string> dot_labels;
     for (const Event& e : kept) {
         if (!start_angle.count(e.chrom1) || !start_angle.count(e.chrom2)) continue;
         if (is_trans(e) || e.size.value_or(0) >= kCircosChordLimit) {
@@ -1418,11 +1444,33 @@ std::string circos_json(const std::vector<Canonical>& canon, const std::vector<E
             inner.push_back(t.str());
         }
         if (e.small_table) {
-            plot::JsonObject d;
-            d.add("angle", plot::json_number(theta(e.chrom1, e.pos1) * 180.0 / M_PI));
-            d.add("label", plot::json_string(e.type_raw + " " + fmt_int(static_cast<std::int64_t>(e.length)) + " bp"));
-            dots.push_back(d.str());
+            dot_angles.push_back(theta(e.chrom1, e.pos1) * 180.0 / M_PI);
+            dot_labels.push_back(e.chrom1 + " " + e.type_raw + " " + fmt_int(static_cast<std::int64_t>(e.length)) + " bp");
         }
+    }
+    // The first kLabelled small variants (the list is in priority order) are labelled; their labels are
+    // spread to at least kMinSeparation degrees apart (greedy, then centred on the dots).
+    const std::size_t labelled = std::min<std::size_t>(5, dot_angles.size());
+    std::vector<std::size_t> order(labelled);
+    for (std::size_t i = 0; i < labelled; ++i) order[i] = i;
+    std::sort(order.begin(), order.end(), [&](std::size_t a, std::size_t b) { return dot_angles[a] < dot_angles[b]; });
+    std::vector<double> label_angle(dot_angles);
+    const double kMinSeparation = 13.0;
+    double shift = 0;
+    for (std::size_t k = 0; k < labelled; ++k) {
+        if (k > 0) label_angle[order[k]] = std::max(label_angle[order[k]], label_angle[order[k - 1]] + kMinSeparation);
+        shift += dot_angles[order[k]] - label_angle[order[k]];
+    }
+    if (labelled > 0) {
+        shift /= static_cast<double>(labelled);
+        for (std::size_t k = 0; k < labelled; ++k) label_angle[order[k]] += shift;
+    }
+    for (std::size_t i = 0; i < dot_angles.size(); ++i) {
+        plot::JsonObject d;
+        d.add("angle", plot::json_number(dot_angles[i]));
+        d.add("label_angle", plot::json_number(label_angle[i]));
+        d.add("label", plot::json_string(i < labelled ? dot_labels[i] : ""));
+        dots.push_back(d.str());
     }
     plot::JsonObject o;
     o.add("arcs", plot::json_list(arcs));
@@ -1459,7 +1507,7 @@ std::string karyogram_json(const std::vector<Canonical>& canon, const std::vecto
             plot::JsonObject d;
             d.add("chrom", plot::json_string(e.chrom1));
             d.add("position", plot::json_number(static_cast<double>(e.pos1) / 1e6));
-            d.add("label", plot::json_string(e.type_raw + " " + fmt_int(static_cast<std::int64_t>(e.length)) + " bp"));
+            d.add("label", plot::json_string(dots.size() < 5 ? e.type_raw + " " + fmt_int(static_cast<std::int64_t>(e.length)) + " bp" : ""));
             dots.push_back(d.str());
             continue;
         }
@@ -1508,9 +1556,10 @@ int main(int argc, char** argv) {
             const bool high = e.layer != "read_only" ||
                               ((std::isnan(e.support) || e.support >= args.genome_min_support) &&
                                (std::isnan(e.partners_max) || e.partners_max <= args.genome_max_partners));
-            e.genome = high && !e.excluded;
+            const bool small_ok = !e.small_table || std::isnan(e.support) || e.support >= args.small_min_support;
+            e.genome = (e.small_table ? small_ok : high) && !e.excluded;
             if (e.excluded) ++n_excluded;
-            else if (!high) ++n_low;
+            else if (!(e.small_table ? small_ok : high)) ++n_low;
             e.page_ok = args.min_support ? (e.layer != "read_only" || std::isnan(e.support) || e.support >= *args.min_support)
                                          : e.genome;
             e.status = e.page_ok ? "page" : (e.excluded ? "excluded_region" : "below_filter");
@@ -1544,11 +1593,29 @@ int main(int argc, char** argv) {
         std::stable_sort(priority.begin(), priority.end(),
                          [&](std::size_t x, std::size_t y) { return priority_before(kept[x], kept[y]); });
         std::vector<bool> chosen(kept.size(), false);
-        for (std::size_t k = 0; k < priority.size(); ++k) {
-            if (static_cast<std::int64_t>(k) < args.max_events) {
-                chosen[priority[k]] = true;
+        std::int64_t n_sv_chosen = 0, n_small_chosen = 0;
+        std::vector<std::size_t> small_priority;
+        for (const std::size_t i : priority) {
+            if (kept[i].small_table) {
+                small_priority.push_back(i);
+                continue;
+            }
+            if (n_sv_chosen < args.max_events) {
+                chosen[i] = true;
+                ++n_sv_chosen;
             } else {
-                kept[priority[k]].status = "above_maxEvents";
+                kept[i].status = "above_maxEvents";
+            }
+        }
+        std::stable_sort(small_priority.begin(), small_priority.end(), [&](std::size_t x, std::size_t y) {
+            return small_before(kept[x], kept[y]);
+        });
+        for (const std::size_t i : small_priority) {
+            if (n_small_chosen < args.max_small_events) {
+                chosen[i] = true;
+                ++n_small_chosen;
+            } else {
+                kept[i].status = "above_maxSmallEvents";
             }
         }
         std::vector<std::size_t> selected;
@@ -1571,9 +1638,12 @@ int main(int argc, char** argv) {
             if (eligible.size() > limit) eligible.resize(limit);
             for (std::size_t k = 0; k < eligible.size(); ++k) eligible[k].rank = static_cast<int>(k);
             shown = eligible;
+            std::vector<Event> small_shown;
             for (const Event& e : kept) {
-                if (e.genome && e.small_table) shown.push_back(e);
+                if (e.genome && e.small_table) small_shown.push_back(e);
             }
+            std::stable_sort(small_shown.begin(), small_shown.end(), small_before);
+            for (const Event& e : small_shown) shown.push_back(e);
             n_small_shown = static_cast<std::int64_t>(shown.size() - eligible.size());
         }
 
@@ -1708,6 +1778,24 @@ int main(int argc, char** argv) {
             t.add("rows", plot::json_list(count_rows));
             t.add("events", plot::json_int(static_cast<std::int64_t>(shown.size())));
             t.add("caption", plot::json_string(caption));
+            {
+                std::vector<std::string> rows;
+                std::size_t total = 0;
+                for (const Event& e : shown) {
+                    if (!e.small_table) continue;
+                    ++total;
+                    if (rows.size() < 14) {
+                        rows.push_back(plot::json_strings({e.type_raw, fmt_int(static_cast<std::int64_t>(e.length)),
+                                                           std::isnan(e.support) ? "NA" : fmt_int(static_cast<std::int64_t>(e.support)),
+                                                           std::isnan(e.af) ? "NA" : fmt_double(e.af, "%.2f"),
+                                                           coordinate(e.chrom1, e.pos1)}));
+                    }
+                }
+                t.add("small_header", plot::json_strings({"Type", "Length (bp)", "Molecules", "AF", "Coordinate"}));
+                t.add("small_rows", plot::json_list(rows));
+                t.add("small_total", plot::json_int(static_cast<std::int64_t>(total)));
+                t.add("small_min_support", plot::json_number(args.small_min_support));
+            }
             t.add("filter", plot::json_string("Genome wide pages: layers both and matrix_only, and read_only events with support >= " +
                                               fmt_double(args.genome_min_support, "%g") + " and partners <= " +
                                               fmt_double(args.genome_max_partners, "%g") + "; " +

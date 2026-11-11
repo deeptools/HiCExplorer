@@ -103,6 +103,11 @@ def _new_page():
     return plt.figure(figsize=PAGE)
 
 
+def _wrap(text, width=120):
+    """Line breaks for a caption so that it stays inside the page margins."""
+    return "\n".join(textwrap.wrap(text, width))
+
+
 def _short(name):
     return name[3:] if name.startswith("chr") else name
 
@@ -119,30 +124,45 @@ def title_page(data):
         ("Matrix", data["matrix"]),
         ("Tool", "hicPlotSV " + data["version"]),
         ("Events shown", "{} on the genome pages, {} with an event page".format(page["events"], page["event_pages"])),
-        ("Filter", page["filter"]),
     ]
     y = 0.84
     for label, value in lines:
         figure.text(0.06, y, label, fontsize=10.5, weight="bold", va="top")
         figure.text(0.22, y, "\n".join(textwrap.wrap(value, 95)) or "NA", fontsize=10.5, va="top")
         y -= 0.035 * (1 + len(textwrap.wrap(value, 95)) - 1) + 0.01
-    axis = figure.add_axes([0.06, 0.05, 0.88, y - 0.08])
-    axis.axis("off")
     rows = page["rows"]
+    top = y - 0.04
+    axis = figure.add_axes([0.06, 0.12, 0.47, top - 0.12])
+    axis.axis("off")
+    axis.set_title("Events shown by type, size class and layer", fontsize=10, loc="left")
     if rows:
         table = axis.table(cellText=rows, colLabels=page["header"], loc="upper left", cellLoc="left",
-                           colWidths=[0.24, 0.24, 0.13, 0.13, 0.13, 0.13])
+                           colWidths=[0.24, 0.26, 0.1, 0.12, 0.14, 0.1])
         table.auto_set_font_size(False)
-        table.set_fontsize(9.5)
-        table.scale(1, 1.25)
+        table.set_fontsize(8)
+        table.scale(1, 1.2)
         for (row, _column), cell in table.get_celld().items():
             cell.set_linewidth(0.4)
             if row == 0 or row == len(rows):
                 cell.set_text_props(weight="bold")
-    axis.text(0, 0.06, page["caption"], fontsize=8.5, va="bottom", transform=axis.transAxes)
-    axis.text(0, 0.02, "Counts of the events shown, by type, size class and layer. Size classes: interchromosomal, "
-                       "< 1 kb, 1 kb to 100 kb, 100 kb to 1 Mb, 1 Mb to 10 Mb, >= 10 Mb.",
-              fontsize=8.5, va="bottom", transform=axis.transAxes)
+    axis2 = figure.add_axes([0.56, 0.12, 0.38, top - 0.12])
+    axis2.axis("off")
+    axis2.set_title("Small variants (support >= {:g} molecules; {} in total)".format(
+        page["small_min_support"], page["small_total"]), fontsize=10, loc="left")
+    if page["small_rows"]:
+        table = axis2.table(cellText=page["small_rows"], colLabels=page["small_header"], loc="upper left",
+                            cellLoc="left", colWidths=[0.14, 0.2, 0.2, 0.12, 0.34])
+        table.auto_set_font_size(False)
+        table.set_fontsize(8)
+        table.scale(1, 1.2)
+        for cell in table.get_celld().values():
+            cell.set_linewidth(0.4)
+        if page["small_total"] > len(page["small_rows"]):
+            axis2.text(0, 0.0, "{} more not listed.".format(page["small_total"] - len(page["small_rows"])),
+                       fontsize=8, transform=axis2.transAxes)
+    figure.text(0.06, 0.09, _wrap(page["caption"], 150), fontsize=8.5, va="top")
+    figure.text(0.06, 0.04, _wrap("Size classes: interchromosomal, < 1 kb, 1 kb to 100 kb, 100 kb to 1 Mb, "
+                                  "1 Mb to 10 Mb, >= 10 Mb. " + page["filter"], 150), fontsize=8.5, va="top")
     return figure
 
 
@@ -192,17 +212,24 @@ def circos_page(data):
         axis.add_patch(patch)
     for dot in spec["dots"]:
         angle = np.deg2rad(dot["angle"])
-        axis.plot([0.97 * np.cos(angle)], [0.97 * np.sin(angle)], "o", color="black", ms=4)
+        axis.plot([0.97 * np.cos(angle)], [0.97 * np.sin(angle)], "o", color="black", ms=4 if dot["label"] else 2.5)
+    for dot in spec["dots"]:
+        if not dot["label"]:
+            continue
+        angle = np.deg2rad(dot["angle"])
+        label_angle = np.deg2rad(dot["label_angle"])
+        right = np.cos(label_angle) >= 0
         axis.annotate(dot["label"], (0.97 * np.cos(angle), 0.97 * np.sin(angle)),
-                      (1.33 * np.cos(angle), 1.30 * np.sin(angle)), fontsize=8, ha="center", va="center",
+                      (1.33 * np.cos(label_angle), 1.33 * np.sin(label_angle)), fontsize=8,
+                      ha="left" if right else "right", va="center",
                       arrowprops={"arrowstyle": "-", "lw": 0.6, "color": "black"})
     _layer_legend(axis)
     handles = [Line2D([0], [0], color=TYPE_COLOURS[k], lw=2, label=k) for k in
                ("deletion", "duplication", "inversion", "insertion", "other")]
     axis.legend(handles=handles, loc="lower right", fontsize=8.5, frameon=False,
                 title="Ticks inside the ring (cis, < 1 Mb)", title_fontsize=8.5)
-    note = ("Chords: interchromosomal and cis events of at least 1 Mb; line width grows with read support.\n"
-            + data["caption"])
+    note = _wrap("Chords: interchromosomal and cis events of at least 1 Mb; line width grows with read support. "
+                 + data["caption"], 150)
     figure.text(0.5, 0.012, note, fontsize=8.5, ha="center", va="bottom")
     figure.suptitle("Genome wide events", fontsize=13, y=0.985)
     return figure
@@ -243,7 +270,7 @@ def genome_matrix_page(data):
                for k in ("both", "read_only", "matrix_only")]
     figure.legend(handles=handles, loc="lower center", bbox_to_anchor=(0.5, 0.03), ncol=3, fontsize=8.5,
                   frameon=False)
-    figure.text(0.5, 0.012, data["caption"], fontsize=8.5, ha="center", va="bottom")
+    figure.text(0.5, 0.012, _wrap(data["caption"], 150), fontsize=8.5, ha="center", va="bottom")
     figure.suptitle("Genome wide contact matrix, {}".format(spec["resolution"]), fontsize=13, y=0.97)
     return figure
 
@@ -268,6 +295,8 @@ def karyogram_page(data):
     for k, dot in enumerate(spec["dots"]):
         i = row[dot["chrom"]]
         axis.plot([dot["position"]], [i], "o", color="black", ms=4)
+        if not dot["label"]:
+            continue
         axis.annotate(dot["label"], (dot["position"], i), (dot["position"] + 0.04 * longest, i + 0.38),
                       fontsize=8, ha="left", va="center", arrowprops={"arrowstyle": "-", "lw": 0.6})
     axis.set_ylim(len(chromosomes) - 0.4, -1.0)
@@ -289,7 +318,7 @@ def karyogram_page(data):
                     for k, name in enumerate(spec["size_classes"])]
     axis.legend(handles=size_handles, loc="center right", fontsize=8.5, frameon=False,
                 title="Tick height: size class (short to tall)", title_fontsize=8.5)
-    figure.text(0.5, 0.012, data["caption"], fontsize=8.5, ha="center", va="bottom")
+    figure.text(0.5, 0.012, _wrap(data["caption"], 150), fontsize=8.5, ha="center", va="bottom")
     figure.suptitle("Karyogram of events (one tick per breakpoint)", fontsize=13, y=0.97)
     return figure
 
@@ -321,7 +350,7 @@ def summary_page(data):
     handles = [Patch(color=TYPE_COLOURS[t], label=t) for t in spec["types"]]
     figure.legend(handles=handles, loc="lower center", bbox_to_anchor=(0.5, 0.04), ncol=len(handles), fontsize=9,
                   frameon=False)
-    figure.text(0.5, 0.012, data["caption"], fontsize=8.5, ha="center", va="bottom")
+    figure.text(0.5, 0.012, _wrap(data["caption"], 150), fontsize=8.5, ha="center", va="bottom")
     figure.suptitle("Events by type, size class and layer", fontsize=13, y=0.96)
     return figure
 
