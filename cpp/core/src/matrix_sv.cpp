@@ -184,8 +184,13 @@ struct Resolution {
     std::vector<double> trans_expected;  // chromosome a * nchrom + b
     int n = 5;
 
-    [[nodiscard]] size_t nchrom() const { return layout.names.size(); }
-    [[nodiscard]] int64_t chrom_bins(size_t c) const { return layout.first_bin[c + 1] - layout.first_bin[c]; }
+    // The chromosomes are numbered as in the matrix of the first (finest) resolution; a chromosome
+    // that this file lacks has no bins.
+    std::vector<int64_t> cfirst, cbins, clen;
+    [[nodiscard]] size_t nchrom() const { return cbins.size(); }
+    [[nodiscard]] int64_t chrom_bins(size_t c) const { return cbins[c]; }
+    [[nodiscard]] int64_t first(size_t c) const { return cfirst[c]; }
+    [[nodiscard]] int64_t length(size_t c) const { return clen[c]; }
 };
 
 struct Config {
@@ -194,7 +199,7 @@ struct Config {
     std::vector<std::string> chroms;
 };
 
-void load_resolution(Resolution& rd, const Options& opt, unsigned threads) {
+void load_resolution(Resolution& rd, const Options& opt, unsigned threads, const std::vector<std::string>& master) {
     rd.cool = std::make_shared<CoolFile>(rd.uri);
     const std::optional<matrixqc::Layout> layout = matrixqc::layout_of(*rd.cool);
     if (!layout.has_value()) fail(rd.uri + ": the bins are not of a fixed size");
@@ -218,7 +223,8 @@ void load_resolution(Resolution& rd, const Options& opt, unsigned threads) {
             rd.valid[static_cast<size_t>(b)] = 1;
         }
     }
-    const size_t nc = rd.nchrom();
+    const size_t nc = layout->names.size();
+    const auto local_bins = [&](size_t c) { return layout->first_bin[c + 1] - layout->first_bin[c]; };
     rd.chrom_of_bin.assign(static_cast<size_t>(bins), 0);
     for (size_t c = 0; c < nc; ++c) {
         for (int64_t b = layout->first_bin[c]; b < layout->first_bin[c + 1]; ++b) {
@@ -248,7 +254,7 @@ void load_resolution(Resolution& rd, const Options& opt, unsigned threads) {
         const Task& task = tasks[t];
         Partial& p = partial[t];
         const int64_t first = layout->first_bin[task.chrom];
-        p.diag.assign(static_cast<size_t>(rd.chrom_bins(task.chrom)), 0.0);
+        p.diag.assign(static_cast<size_t>(local_bins(task.chrom)), 0.0);
         p.trans.assign(nc, 0.0);
         for_each_balanced_raw_pixel_chunk(
             *rd.cool, rd.correction, task.r0, task.r1, first, bins, [&](const RawBalancedChunk& chunk) {
@@ -270,7 +276,7 @@ void load_resolution(Resolution& rd, const Options& opt, unsigned threads) {
     {
         size_t t = 0;
         for (size_t c = 0; c < nc; ++c) {
-            std::vector<double> chrom_diag(static_cast<size_t>(rd.chrom_bins(c)), 0.0);
+            std::vector<double> chrom_diag(static_cast<size_t>(local_bins(c)), 0.0);
             for (; t < tasks.size() && tasks[t].chrom == c; ++t) {
                 for (size_t k = 0; k < chrom_diag.size(); ++k) chrom_diag[k] += partial[t].diag[k];
                 for (size_t d = 0; d < nc; ++d) trans_sum[c * nc + d] += partial[t].trans[d];
@@ -291,7 +297,7 @@ void load_resolution(Resolution& rd, const Options& opt, unsigned threads) {
         slice_count[s].assign(k1 - k0, 0);
         for (size_t c = 0; c < nc; ++c) {
             const char* v = rd.valid.data() + layout->first_bin[c];
-            const size_t len = static_cast<size_t>(rd.chrom_bins(c));
+            const size_t len = static_cast<size_t>(local_bins(c));
             for (size_t k = k0; k < k1 && k < len; ++k) {
                 int64_t count = 0;
                 for (size_t i = 0; i + k < len; ++i) count += v[i] & v[i + k];
@@ -312,11 +318,35 @@ void load_resolution(Resolution& rd, const Options& opt, unsigned threads) {
             valid_bins[c] += rd.valid[static_cast<size_t>(b)];
         }
     }
-    rd.trans_expected.assign(nc * nc, 0.0);
+    std::vector<double> local_trans(nc * nc, 0.0);
     for (size_t a = 0; a < nc; ++a) {
         for (size_t b = a + 1; b < nc; ++b) {
             const double pairs = static_cast<double>(valid_bins[a]) * static_cast<double>(valid_bins[b]);
-            rd.trans_expected[a * nc + b] = pairs > 0 ? trans_sum[a * nc + b] / pairs : 0.0;
+            local_trans[a * nc + b] = pairs > 0 ? trans_sum[a * nc + b] / pairs : 0.0;
+        }
+    }
+    // renumber the chromosomes as in the master list
+    const size_t mc = master.size();
+    rd.cfirst.assign(mc, 0);
+    rd.cbins.assign(mc, 0);
+    rd.clen.assign(mc, 0);
+    std::vector<int> local_of(mc, -1);
+    for (size_t m = 0; m < mc; ++m) {
+        for (size_t c = 0; c < nc; ++c) {
+            if (layout->names[c] == master[m]) {
+                local_of[m] = static_cast<int>(c);
+                rd.cfirst[m] = layout->first_bin[c];
+                rd.cbins[m] = local_bins(c);
+                rd.clen[m] = layout->lengths[c];
+            }
+        }
+    }
+    rd.trans_expected.assign(mc * mc, 0.0);
+    for (size_t a = 0; a < mc; ++a) {
+        for (size_t b = 0; b < mc; ++b) {
+            if (local_of[a] >= 0 && local_of[b] >= 0) {
+                rd.trans_expected[a * mc + b] = local_trans[static_cast<size_t>(local_of[a]) * nc + static_cast<size_t>(local_of[b])];
+            }
         }
     }
 }
@@ -486,8 +516,8 @@ Score score_at(const Config& cfg, const Resolution& rd, const Oriented& o) {
         s.status = "out_of_range";
         return s;
     }
-    const int64_t fa = rd.layout.first_bin[static_cast<size_t>(o.ca)];
-    const int64_t fb = rd.layout.first_bin[static_cast<size_t>(o.cb)];
+    const int64_t fa = rd.first(static_cast<size_t>(o.ca));
+    const int64_t fb = rd.first(static_cast<size_t>(o.cb));
     const int64_t ia = fa + o.pa / rd.res;
     const int64_t ib = fb + o.pb / rd.res;
     if (o.ca == o.cb && ib - ia < 2 * n) {
@@ -575,8 +605,8 @@ double corner_rank(const Decision& d, double rho) {
 }
 
 double corner_rho(const Resolution& rd, const Candidate& c, int n) {
-    const int64_t fa = rd.layout.first_bin[static_cast<size_t>(c.ca)];
-    const int64_t fb = rd.layout.first_bin[static_cast<size_t>(c.cb)];
+    const int64_t fa = rd.first(static_cast<size_t>(c.ca));
+    const int64_t fb = rd.first(static_cast<size_t>(c.cb));
     const int64_t r0 = fa + (c.sa == kL ? c.i - n : c.i);
     const int64_t c0 = fb + (c.sb == kL ? c.j - n : c.j);
     const Block block = build_block(rd, c.ca, c.cb, r0, r0 + n, c0, c0 + n, true);
@@ -585,8 +615,8 @@ double corner_rho(const Resolution& rd, const Candidate& c, int n) {
 
 std::vector<Candidate> discover_pair(const Config& cfg, const Resolution& rd, int ca, int cb) {
     const int n = rd.n;
-    const int64_t fa = rd.layout.first_bin[static_cast<size_t>(ca)];
-    const int64_t fb = rd.layout.first_bin[static_cast<size_t>(cb)];
+    const int64_t fa = rd.first(static_cast<size_t>(ca));
+    const int64_t fb = rd.first(static_cast<size_t>(cb));
     const int64_t na = rd.chrom_bins(static_cast<size_t>(ca));
     const int64_t nb = rd.chrom_bins(static_cast<size_t>(cb));
     std::vector<Candidate> out;
@@ -681,7 +711,7 @@ std::vector<Candidate> discover_pair(const Config& cfg, const Resolution& rd, in
 void refine(const Resolution& coarse, const Resolution& fine, Candidate& c) {
     // side L: the last base before the boundary; side R: the first base after it
     auto bp_of = [&](const Resolution& rd, int chrom, int64_t boundary, int side) {
-        const int64_t length = rd.layout.lengths[static_cast<size_t>(chrom)];
+        const int64_t length = rd.length(static_cast<size_t>(chrom));
         return side == kL ? std::min(length, boundary * rd.res) - 1 : std::min(length - 1, boundary * rd.res);
     };
     c.precision = coarse.res;
@@ -689,8 +719,8 @@ void refine(const Resolution& coarse, const Resolution& fine, Candidate& c) {
     c.pos_b = bp_of(coarse, c.cb, c.j, c.sb);
     if (fine.res >= coarse.res) return;
     const int n = fine.n;
-    const int64_t fa = fine.layout.first_bin[static_cast<size_t>(c.ca)];
-    const int64_t fb = fine.layout.first_bin[static_cast<size_t>(c.cb)];
+    const int64_t fa = fine.first(static_cast<size_t>(c.ca));
+    const int64_t fb = fine.first(static_cast<size_t>(c.cb));
     const int64_t na = fine.chrom_bins(static_cast<size_t>(c.ca));
     const int64_t nb = fine.chrom_bins(static_cast<size_t>(c.cb));
     // the fine boundaries within one coarse bin of the coarse boundary
@@ -831,14 +861,12 @@ Result run(const Options& options) {
     const auto chosen = select_resolutions(options);
     if (chosen.empty()) fail("no resolution selected");
     cfg.res.resize(chosen.size());
+    // the first (finest) resolution defines the numbering of the chromosomes
+    cfg.chroms = CoolFile(chosen[0].second).chrom_names();
     for (size_t k = 0; k < chosen.size(); ++k) {
         cfg.res[k].uri = chosen[k].second;
-        load_resolution(cfg.res[k], options, threads);
-        if (cfg.res[k].layout.names != cfg.res[0].layout.names) {
-            fail("the matrices do not share the chromosome names");
-        }
+        load_resolution(cfg.res[k], options, threads, cfg.chroms);
     }
-    cfg.chroms = cfg.res[0].layout.names;
     for (size_t k = 0; k < cfg.res.size(); ++k) {
         cfg.res[k].n = options.quadrant_bins > 0 ? static_cast<int>(options.quadrant_bins)
                                                  : (k + 1 == cfg.res.size() && cfg.res.size() > 1 ? 5
