@@ -545,6 +545,80 @@ void for_each_balanced_raw_pixel_chunk(const CoolFile& cool,
     });
 }
 
+std::vector<double> read_cool_block(const CoolFile& cool,
+                                     const std::optional<CoolCorrection>& correction,
+                                     std::int64_t row_first, std::int64_t row_last,
+                                     std::int64_t col_first, std::int64_t col_last) {
+    if (row_first < 0 || col_first < 0 || row_last < row_first || col_last < col_first ||
+        row_last > cool.nbins() || col_last > cool.nbins()) {
+        throw std::runtime_error("read_cool_block: the bin range lies outside the matrix");
+    }
+    const std::int64_t rows = row_last - row_first;
+    const std::int64_t cols = col_last - col_first;
+    std::vector<double> block(static_cast<std::size_t>(rows * cols), 0.0);
+    if (rows == 0 || cols == 0) {
+        return block;
+    }
+    const auto valid = [&](std::int64_t bin) {
+        if (!correction.has_value()) {
+            return true;
+        }
+        const double factor = correction->factors[static_cast<std::size_t>(bin)];
+        return std::isfinite(factor) && factor > 0.0;
+    };
+    const bool divide = correction.has_value() && correction->op == '/';
+    const auto at = [&](std::int64_t i, std::int64_t j) -> double& {
+        return block[static_cast<std::size_t>((i - row_first) * cols + (j - col_first))];
+    };
+    // Stored pixels (bin1 <= bin2): bin1 in the rows and bin2 in the columns,
+    // then bin1 in the columns and bin2 in the rows, the diagonal only once.
+    const auto add = [&](const PixelChunk& chunk, bool transposed) {
+        for (std::size_t k = 0; k < chunk.bin1.size(); ++k) {
+            const std::int64_t b1 = chunk.bin1[k];
+            const std::int64_t b2 = chunk.bin2[k];
+            if (transposed && b1 == b2) {
+                continue;
+            }
+            double value = chunk.count[k];
+            if (correction.has_value()) {
+                const double factor = correction->factors[static_cast<std::size_t>(b1)] *
+                                      correction->factors[static_cast<std::size_t>(b2)];
+                value = divide ? value / factor : value * factor;
+            }
+            if (std::isnan(value)) {
+                continue;
+            }
+            if (transposed) {
+                at(b2, b1) = value;
+            } else {
+                at(b1, b2) = value;
+            }
+        }
+    };
+    cool.for_each_pixel_chunk(row_first, row_last, col_first, col_last,
+                              [&](const PixelChunk& chunk) { add(chunk, false); });
+    cool.for_each_pixel_chunk(col_first, col_last, row_first, row_last,
+                              [&](const PixelChunk& chunk) { add(chunk, true); });
+    if (correction.has_value()) {
+        for (std::int64_t i = row_first; i < row_last; ++i) {
+            const bool row_valid = valid(i);
+            for (std::int64_t j = col_first; j < col_last; ++j) {
+                if (!row_valid || !valid(j)) {
+                    at(i, j) = std::numeric_limits<double>::quiet_NaN();
+                }
+            }
+        }
+    }
+    return block;
+}
+
+std::vector<double> read_cool_block(const CoolFile& cool, std::int64_t row_first,
+                                    std::int64_t row_last, std::int64_t col_first,
+                                    std::int64_t col_last, const CoolLoadOptions& options) {
+    return read_cool_block(cool, cool_correction(cool, options), row_first, row_last, col_first,
+                           col_last);
+}
+
 CoolLoadResult read_cool(const std::string& uri, const CoolLoadOptions& options) {
     const CoolFile cool(uri);
     CoolLoadResult result;

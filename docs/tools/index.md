@@ -67,6 +67,7 @@ Tools grouped by task, each with its command-line reference.
 | Tool | Description |
 |---|---|
 | [hicPlotMatrix](hicPlotMatrix.md) | Plots a Hi-C matrix as a heatmap. |
+| [hicPlotSV](hicPlotSV.md) | Figures and a PDF report of structural variants from hicMatrixSV and a balanced mcool. New in HiCExplorer 4.2. |
 | [hicPlotViewpoint](hicPlotViewpoint.md) | Plots the interactions around a reference point or region. |
 | [hicAggregateContacts](hicAggregateContacts.md) | Plots aggregated Hi-C sub-matrices for a list of positions. |
 | [hicPlotAverageRegions](hicPlotAverageRegions.md) | Visualizes the output of hicAverageRegions. |

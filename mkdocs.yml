@@ -86,6 +86,7 @@ nav:
           - hicHyperoptDetectLoopsHiCCUPS: tools/hicHyperoptDetectLoopsHiCCUPS.md
           - hicCompartmentalization: tools/hicCompartmentalization.md
           - hicPlotSVL: tools/hicPlotSVL.md
+          - hicPlotSV: tools/hicPlotSV.md
           - hicDifferentialAnalysis: tools/hicDifferentialAnalysis.md
       - TADs:
           - Overview: tools/tads.md

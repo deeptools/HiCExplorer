@@ -57,7 +57,8 @@ set(HICX_TOOLS
     chicPlotViewpoint
     hicCorrelate
     hicPrepareQCreport
-    hicPlotMatrix)
+    hicPlotMatrix
+    hicPlotSV)
 
 # hicQC is hicPrepareQCreport under the name bin/hicQC gives the same main();
 # only the program name in its usage and messages differs.

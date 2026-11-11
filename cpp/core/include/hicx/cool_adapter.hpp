@@ -228,6 +228,24 @@ void for_each_balanced_raw_pixel_chunk(const CoolFile& cool,
                                        std::int64_t col_first, std::int64_t col_last,
                                        const std::function<void(const RawBalancedChunk&)>& visit);
 
+// A dense rectangle of balanced values: rows [row_first, row_last) by columns
+// [col_first, col_last) of the whole symmetric matrix (global bin ids), row
+// major. The file stores the upper triangle only, so a rectangle that crosses
+// the diagonal is assembled from both orientations. An entry is NaN when the
+// correction of its row or column bin is NaN or not positive (a masked bin);
+// a valid pair without a stored pixel is 0. Without a weight column the
+// values are the stored counts and no bin is masked. The correction is the
+// one of cool_correction() and may be passed in, to read many rectangles of
+// one file without reading the weights each time.
+[[nodiscard]] std::vector<double> read_cool_block(const CoolFile& cool,
+                                                  const std::optional<CoolCorrection>& correction,
+                                                  std::int64_t row_first, std::int64_t row_last,
+                                                  std::int64_t col_first, std::int64_t col_last);
+[[nodiscard]] std::vector<double> read_cool_block(const CoolFile& cool, std::int64_t row_first,
+                                                  std::int64_t row_last, std::int64_t col_first,
+                                                  std::int64_t col_last,
+                                                  const CoolLoadOptions& options = CoolLoadOptions());
+
 // hicmatrix.lib.Cool.load.
 [[nodiscard]] CoolLoadResult read_cool(const std::string& uri,
                                        const CoolLoadOptions& options = CoolLoadOptions());
