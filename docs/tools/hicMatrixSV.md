@@ -9,7 +9,8 @@ usage: hicMatrixSV --matrix MATRIX [MATRIX ...] --outFileName OUTFILENAME
                    [--minSupport N] [--noDetect] [--minCisDistance BP]
                    [--quadrantBins N] [--minObsExp X] [--minRatio X] [--scoreFDR Q]
                    [--detectFDR Q] [--matchTolerance BINS] [--weightColumn NAME]
-                   [--outBedpe FILE] [--outRanked FILE] [--minSpread X] [--threads INT] [--help] [--version]
+                   [--outBedpe FILE] [--outRanked FILE] [--minSpread X]
+                   [--excludeJunctions BEDPE] [--excludeCornerBp BP] [--threads INT] [--help] [--version]
 ```
 
 `hicMatrixSV` scores junctions from read-level calling against the balanced contact matrix and detects structural
@@ -36,6 +37,8 @@ The output does not depend on `--threads`.
 | `--weightColumn NAME` | Bin column with the balancing weights (default: weight). |
 | `--outBedpe FILE` | Also write the events as BEDPE (strand + for side L, - for side R). |
 | `--outRanked FILE` | Also write the `matrix_only` rows sorted by `score` (same ids as the main file, which stays in coordinate order). |
+| `--excludeJunctions BEDPE` | Panel of normals or blacklist. An event whose two breakends are both within `--matchTolerance` coarse bins of an entry gets `artefact_blacklist` = `yes`, status `blacklisted` and is never `supported`. |
+| `--excludeCornerBp BP` | The pixels within about BP of the corner are left out of the quadrant statistics (default: 20000; 0 keeps them). |
 | `--minSpread X` | A detected candidate needs this fraction of the rows and of the columns of its predicted quadrant above obs/exp 1.5 (default: 0.5). |
 | `--threads INT, -p` | Number of threads (default: 4). |
 
@@ -69,8 +72,9 @@ values (`for_each_balanced_raw_pixel_chunk`). rho is the Spearman correlation of
 
 - `below_resolution`: a cis junction closer than 2n bins (the quadrants touch the diagonal);
 - `masked`: less than half of the pixels of the predicted quadrant are valid;
-- `supported`: oe_pred >= minObsExp, oe_pred >= minRatio x the larger adjacent oe, rho < 0, and q <= `--scoreFDR`
+- `supported`: oe_pred >= minObsExp, oe_pred >= minRatio x the larger adjacent oe, rho < 0, spread >= `--minSpread`, and q <= `--scoreFDR`
   (see Calibration);
+- `blacklisted`: the event matches an entry of `--excludeJunctions`;
 - `not_supported` otherwise.
 
 z is reported but not used for the status: it assumes Poisson counts, and real contact counts are overdispersed
@@ -79,6 +83,15 @@ junctions.
 
 The adjacent and not all other quadrants are the reference because a reciprocal translocation enriches both (L,R)
 and (R,L); the adjacent quadrants share one side with the prediction and stay at background.
+
+### Corner exclusion
+
+The read pairs that make a junction are contacts of the corner pixel itself, so a junction from chimeric or artefact
+reads enriches its own corner. The k x k pixels of every quadrant that are closest to the corner (k = the
+`--excludeCornerBp` span in bins, at least 1 and at most half of the quadrant side: 2 bins at 10 kb, 1 bin at
+100 kb) are therefore left out. O, E, the raw counts, the valid-pixel count, the spread and rho are computed on
+the remaining pixels; the quadrant is "at least half valid" relative to its n x n - k x k pixels. The discovery
+leaves out the same pixels.
 
 ### Calibration
 
@@ -147,7 +160,7 @@ A header line and `#` comment lines (version, matrices, resolutions, thresholds)
 `side1`, `chrom2`, `pos2`, `side2`, `type`, `size` (NA in trans), `support_dedup`, `partners1`, `partners2`, `layer`,
 `position_precision` (`bp` or the bin size), then per resolution `oe_pred_R`, `oe_adj_max_R`, `oe_opp_R`, `ratio_R`, `spread_R`, `z_R`, `p_R`, `q_R` (of s), `rho_R`, `status_R`, then `nearest_read_junction`,
 `nearby_junctions` (the number of other rows within two coarse bins at both breakends, to explain a neighbour that
-enriches an adjacent quadrant), `score` and the pass-through columns of the input. The rows are sorted by
+enriches an adjacent quadrant), `score`, `artefact_blacklist` and the pass-through columns of the input. The rows are sorted by
 the chromosome order of the matrix and the position. The type of a matrix-only event is `interchromosomal`,
 `deletion_like` (L-R with A < B), `duplication_like` (R-L) or `inversion_like` (L-L, R-R).
 

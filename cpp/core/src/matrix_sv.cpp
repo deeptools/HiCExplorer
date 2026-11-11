@@ -185,6 +185,7 @@ struct Resolution {
     std::vector<double> diag_expected;   // by offset in bins
     std::vector<double> trans_expected;  // chromosome a * nchrom + b
     int n = 5;
+    int k = 1;  // the k x k pixels closest to the corner of a quadrant are left out of its statistics
 
     // The chromosomes are numbered as in the matrix of the first (finest) resolution; a chromosome
     // that this file lacks has no bins.
@@ -514,14 +515,20 @@ Block build_block(const Resolution& rd, int ca, int cb, int64_t r0, int64_t r1, 
 // (boundary false) side L holds the bins i - n + 1 .. i, side R the bins i .. i + n - 1. For a
 // bin boundary i (boundary true; used by the discovery) side L holds the bins i - n .. i - 1
 // and side R the bins i .. i + n - 1, so the sides share no bin.
-std::array<Sums, 4> quadrants(const Block& b, int64_t i, int64_t j, int n, bool boundary) {
+// The k x k pixels of each quadrant that are closest to the corner are left out (the read pairs that make
+// a junction fall there, so they are not independent evidence of it).
+std::array<Sums, 4> quadrants(const Block& b, int64_t i, int64_t j, int n, bool boundary, int k) {
     std::array<Sums, 4> q;
     const int64_t shift = boundary ? 0 : 1;
     for (int sa = 0; sa < 2; ++sa) {
         const int64_t r0 = sa == kL ? i - n + shift : i;
+        const int64_t kr0 = sa == kL ? (boundary ? i - k : i - k + 1) : i;
         for (int sb = 0; sb < 2; ++sb) {
             const int64_t c0 = sb == kL ? j - n + shift : j;
-            q[static_cast<size_t>(sa * 2 + sb)] = b.rect(r0, r0 + n, c0, c0 + n);
+            const int64_t kc0 = sb == kL ? (boundary ? j - k : j - k + 1) : j;
+            Sums sum = b.rect(r0, r0 + n, c0, c0 + n);
+            if (k > 0) sum = sum - b.rect(kr0, kr0 + k, kc0, kc0 + k);
+            q[static_cast<size_t>(sa * 2 + sb)] = sum;
         }
     }
     return q;
@@ -530,11 +537,16 @@ std::array<Sums, 4> quadrants(const Block& b, int64_t i, int64_t j, int n, bool 
 // The spread of the enrichment in the n x n quadrant with its first row r0 and column c0: the smaller of the
 // fraction of its rows and the fraction of its columns whose obs/exp is above `level`. An isolated hot pixel
 // or a narrow stripe fills one row or one column only.
-double spread_of(const Block& b, int64_t r0, int64_t c0, int n, double level) {
+double spread_of(const Block& b, int64_t r0, int64_t c0, int n, double level, int k, int sa, int sb) {
+    // the corner block of the quadrant is left out: its rows and columns at the corner side
+    const int64_t kr0 = sa == kL ? r0 + n - k : r0;
+    const int64_t kc0 = sb == kL ? c0 + n - k : c0;
     int rows = 0, cols = 0;
-    for (int k = 0; k < n; ++k) {
-        const Sums row = b.rect(r0 + k, r0 + k + 1, c0, c0 + n);
-        const Sums col = b.rect(r0, r0 + n, c0 + k, c0 + k + 1);
+    for (int t = 0; t < n; ++t) {
+        Sums row = b.rect(r0 + t, r0 + t + 1, c0, c0 + n);
+        Sums col = b.rect(r0, r0 + n, c0 + t, c0 + t + 1);
+        if (k > 0 && r0 + t >= kr0 && r0 + t < kr0 + k) row = row - b.rect(r0 + t, r0 + t + 1, kc0, kc0 + k);
+        if (k > 0 && c0 + t >= kc0 && c0 + t < kc0 + k) col = col - b.rect(kr0, kr0 + k, c0 + t, c0 + t + 1);
         if (row.e > 0 && row.o / row.e > level) ++rows;
         if (col.e > 0 && col.o / col.e > level) ++cols;
     }
@@ -556,13 +568,13 @@ struct Decision {
     bool testable = false;  // strict: all four quadrants are at least half valid and have an expectation
 };
 
-Decision decide(const std::array<Sums, 4>& q, int sa, int sb, int n, bool strict) {
+Decision decide(const std::array<Sums, 4>& q, int sa, int sb, int n, int k, bool strict) {
     Decision d;
     const Sums& pred = q[static_cast<size_t>(sa * 2 + sb)];
     const Sums& adj1 = q[static_cast<size_t>((1 - sa) * 2 + sb)];
     const Sums& adj2 = q[static_cast<size_t>(sa * 2 + (1 - sb))];
     const Sums& opp = q[static_cast<size_t>((1 - sa) * 2 + (1 - sb))];
-    const double half = 0.5 * static_cast<double>(n) * static_cast<double>(n);
+    const double half = 0.5 * static_cast<double>(n * n - k * k);
     d.oe_pred = oe_of(pred);
     const double a1 = oe_of(adj1);
     const double a2 = oe_of(adj2);
@@ -736,15 +748,15 @@ Score score_core(const Resolution& rd, const Oriented& o, const RowCache* cache)
     const int64_t c0 = std::max(fb, ib - n + 1);
     const int64_t c1 = std::min(fb + bins_b, ib + n);
     const Block block = build_block(rd, o.ca, o.cb, r0, r1, c0, c1, true, false, cache);
-    const std::array<Sums, 4> q = quadrants(block, ia, ib, n, false);
-    const Decision d = decide(q, o.sa, o.sb, n, false);
+    const std::array<Sums, 4> q = quadrants(block, ia, ib, n, false, rd.k);
+    const Decision d = decide(q, o.sa, o.sb, n, rd.k, false);
     s.oe_pred = d.oe_pred;
     s.oe_adj = d.oe_adj;
     s.oe_opp = d.oe_opp;
     s.z = d.z;
     s.s = d.s;
     s.ratio = d.oe_adj > 0 ? d.oe_pred / d.oe_adj : (d.oe_pred > 0 ? std::numeric_limits<double>::infinity() : kNaN);
-    s.spread = spread_of(block, o.sa == kL ? ia - n + 1 : ia, o.sb == kL ? ib - n + 1 : ib, n, kSpreadLevel);
+    s.spread = spread_of(block, o.sa == kL ? ia - n + 1 : ia, o.sb == kL ? ib - n + 1 : ib, n, kSpreadLevel, rd.k, o.sa, o.sb);
     // Spearman rho of obs/exp against the derivative distance from the corner.
     std::vector<double> dist, ratio;
     const int64_t pr0 = o.sa == kL ? ia - n + 1 : ia;
@@ -752,7 +764,7 @@ Score score_core(const Resolution& rd, const Oriented& o, const RowCache* cache)
     for (int64_t gi = std::max(pr0, r0); gi < std::min(pr0 + n, r1); ++gi) {
         for (int64_t gj = std::max(pc0, c0); gj < std::min(pc0 + n, c1); ++gj) {
             const Sums& cell = block.cells[static_cast<size_t>((gi - r0) * block.nc + (gj - c0))];
-            if (cell.v > 0 && cell.e > 0) {
+            if (cell.v > 0 && cell.e > 0 && !(std::llabs(gi - ia) < rd.k && std::llabs(gj - ib) < rd.k)) {
                 dist.push_back(static_cast<double>(std::llabs(gi - ia) + std::llabs(gj - ib)));
                 ratio.push_back(cell.o / cell.e);
             }
@@ -923,17 +935,19 @@ struct Candidate {
 
 // Spearman rho of obs/exp against the distance from the corner, in the predicted quadrant of
 // the boundary corner (gi, gj) (global bins; the sides share no bin) of a block with cells.
-double rho_from_cells(const Block& block, int64_t gi, int64_t gj, int sa, int sb, int n) {
+double rho_from_cells(const Block& block, int64_t gi, int64_t gj, int sa, int sb, int n, int k) {
     std::vector<double> dist, ratio;
     const int64_t r0 = sa == kL ? gi - n : gi;
     const int64_t c0 = sb == kL ? gj - n : gj;
     for (int64_t r = r0; r < r0 + n; ++r) {
-        for (int64_t k = c0; k < c0 + n; ++k) {
-            const size_t at = static_cast<size_t>((r - block.row0) * block.nc + (k - block.col0));
+        for (int64_t kk = c0; kk < c0 + n; ++kk) {
+            const size_t at = static_cast<size_t>((r - block.row0) * block.nc + (kk - block.col0));
             const double cell_o = block.cells.empty() ? block.obs_cell[at] : block.cells[at].o;
             const double cell_e = block.cells.empty() ? block.exp_cell[at] : block.cells[at].e;
-            if (cell_e > 0) {
-                dist.push_back(static_cast<double>((sa == kL ? gi - 1 - r : r - gi) + (sb == kL ? gj - 1 - k : k - gj)));
+            const int64_t da = sa == kL ? gi - 1 - r : r - gi;
+            const int64_t db = sb == kL ? gj - 1 - kk : kk - gj;
+            if (cell_e > 0 && !(da < k && db < k)) {
+                dist.push_back(static_cast<double>(da + db));
                 ratio.push_back(cell_o / cell_e);
             }
         }
@@ -1024,7 +1038,8 @@ std::vector<Candidate> scan_pair(const Config& cfg, const Resolution& rd, int ca
     }
     const Block block = build_block(rd, ca, cb, fa, fa + na, fb, fb + nb, false, table != nullptr, &cache);
     const int64_t min_gap = ca == cb ? std::max<int64_t>(2 * n, (cfg.opt.min_cis_distance + rd.res - 1) / rd.res) : 0;
-    const double half = 0.5 * static_cast<double>(n) * static_cast<double>(n);
+    const int kc = rd.k;
+    const double half = 0.5 * static_cast<double>(n * n - kc * kc);
     const int trans_class = kPairClass + ca * static_cast<int>(rd.nchrom()) + cb;
     std::array<std::vector<uint64_t>*, kClasses> hist_of{};
     std::array<const NullFit*, kClasses> fit_of{};
@@ -1050,7 +1065,7 @@ std::vector<Candidate> scan_pair(const Config& cfg, const Resolution& rd, int ca
     std::vector<Candidate> found;
     for (int64_t i = n; i <= na - n; ++i) {
         for (int64_t j = std::max<int64_t>(n, ca == cb ? i + min_gap : 0); j <= nb - n; ++j) {
-            const std::array<Sums, 4> q = quadrants(block, fa + i, fb + j, n, true);
+            const std::array<Sums, 4> q = quadrants(block, fa + i, fb + j, n, true, kc);
             double lg[4], oe[4];
             bool ok = true;
             for (size_t k = 0; k < 4; ++k) {
@@ -1098,10 +1113,10 @@ std::vector<Candidate> scan_pair(const Config& cfg, const Resolution& rd, int ca
     // straddles two hot quadrants, does not. The rank is t x step x -rho.
     std::vector<Candidate> all;
     for (Candidate c : found) {
-        const double rho = rho_from_cells(block, fa + c.i, fb + c.j, c.sa, c.sb, n);
+        const double rho = rho_from_cells(block, fa + c.i, fb + c.j, c.sa, c.sb, n, kc);
         if (!(rho < 0)) continue;
         // the enrichment must be spread over the quadrant, not a hot pixel or a narrow stripe
-        c.spread = spread_of(block, fa + (c.sa == kL ? c.i - n : c.i), fb + (c.sb == kL ? c.j - n : c.j), n, kSpreadLevel);
+        c.spread = spread_of(block, fa + (c.sa == kL ? c.i - n : c.i), fb + (c.sb == kL ? c.j - n : c.j), n, kSpreadLevel, kc, c.sa, c.sb);
         if (c.spread < cfg.opt.min_spread) continue;
         // ranking among the candidates of one hot region (not a test): the evidence, the step to the adjacent
         // quadrants and the decay from the corner
@@ -1216,10 +1231,10 @@ void refine(const Resolution& coarse, const Resolution& fine, Candidate& c, cons
     for (int64_t i = ia0; i <= ia1; ++i) {
         for (int64_t j = ib0; j <= ib1; ++j) {
             if (c.ca == c.cb && j - i < 2 * n) continue;
-            const std::array<Sums, 4> q = quadrants(block, fa + i, fb + j, n, true);
-            const Decision d = decide(q, c.sa, c.sb, n, false);
+            const std::array<Sums, 4> q = quadrants(block, fa + i, fb + j, n, true, fine.k);
+            const Decision d = decide(q, c.sa, c.sb, n, fine.k, false);
             if (!(d.lr > 0)) continue;
-            const double rho = rho_from_cells(block, fa + i, fb + j, c.sa, c.sb, n);
+            const double rho = rho_from_cells(block, fa + i, fb + j, c.sa, c.sb, n, fine.k);
             const double rank = rho < 0 ? d.lr * -rho : 0.0;
             if (rank > best) {
                 best = rank;
@@ -1260,6 +1275,7 @@ struct Row {
     std::vector<Score> scores;
     std::string nearest = "NA";
     int nearby = 0;
+    bool blacklisted = false;
     double score = kNaN;  // -log10 p of s at the finest resolution where the row is supported
     std::vector<std::string> extra;
     Oriented o;
@@ -1366,6 +1382,11 @@ Result run(const Options& options) {
         cfg.res[k].n = options.quadrant_bins > 0 ? static_cast<int>(options.quadrant_bins)
                                                  : (k + 1 == cfg.res.size() && cfg.res.size() > 1 ? 5
                                                     : (cfg.res.size() == 1 ? 5 : 10));
+    }
+    for (Resolution& rd : cfg.res) {
+        // k x k pixels at the corner: about --excludeCornerBp, at least one bin, at most half of a quadrant side
+        rd.k = options.exclude_corner_bp <= 0 ? 0
+               : static_cast<int>(std::clamp<int64_t>((options.exclude_corner_bp + rd.res - 1) / rd.res, 1, rd.n / 2));
     }
     const Resolution& coarse = cfg.res.back();
     const Resolution& fine = cfg.res.front();
@@ -1478,6 +1499,40 @@ Result run(const Options& options) {
         rows.push_back(std::move(r));
     }
 
+    // The panel of normals: a row whose two breakends are both within --matchTolerance coarse bins of an
+    // entry is an artefact and is never supported.
+    if (!options.exclude_junctions.empty()) {
+        struct Entry {
+            int c1, c2;
+            int64_t lo1, hi1, lo2, hi2;
+        };
+        std::vector<Entry> entries;
+        std::ifstream in(options.exclude_junctions);
+        if (!in) fail("cannot read " + options.exclude_junctions);
+        std::string line;
+        while (std::getline(in, line)) {
+            if (!line.empty() && line.back() == '\r') line.pop_back();
+            if (readbed::is_comment_line(line)) continue;
+            const std::vector<std::string> f = readbed::split_line(line, false);
+            if (f.size() < 6) fail(options.exclude_junctions + ": a BEDPE line needs at least 6 columns");
+            const int c1 = chrom_index(cfg, f[0]), c2 = chrom_index(cfg, f[3]);
+            if (c1 < 0 || c2 < 0) continue;
+            entries.push_back({c1, c2, parse_int(f[1], "start1"), parse_int(f[2], "end1"), parse_int(f[4], "start2"), parse_int(f[5], "end2")});
+        }
+        const int64_t slack = options.match_tolerance * coarse.res;
+        const auto within = [&](int64_t pos, int64_t lo, int64_t hi) { return pos >= lo - slack && pos <= hi + slack; };
+        for (Row& r : rows) {
+            for (const Entry& e : entries) {
+                const bool same = e.c1 == r.c1 && e.c2 == r.c2 && within(r.pos1, e.lo1, e.hi1) && within(r.pos2, e.lo2, e.hi2);
+                const bool swapped = e.c1 == r.c2 && e.c2 == r.c1 && within(r.pos2, e.lo1, e.hi1) && within(r.pos1, e.lo2, e.hi2);
+                if (same || swapped) {
+                    r.blacklisted = true;
+                    break;
+                }
+            }
+        }
+    }
+
     // Score everything at every resolution, with the empirical null of that resolution.
     for (size_t k = 0; k < cfg.res.size(); ++k) {
         const Resolution& rd = cfg.res[k];
@@ -1546,15 +1601,20 @@ Result run(const Options& options) {
         for (size_t m = 0; m < row_items; ++m) {
             Score& sc = rows[m].scores[k];
             if (sc.status != "pending") continue;
-            const bool strong = sc.oe_pred >= options.min_obs_exp && sc.oe_pred >= options.min_ratio * sc.oe_adj && sc.rho < 0;
+            if (rows[m].blacklisted) {
+                sc.status = "blacklisted";
+                continue;
+            }
+            const bool strong = sc.oe_pred >= options.min_obs_exp && sc.oe_pred >= options.min_ratio * sc.oe_adj && sc.rho < 0 &&
+                                sc.spread >= options.min_spread;
             sc.status = strong && std::isfinite(sc.q) && sc.q <= options.score_fdr ? "supported" : "not_supported";
         }
     }
     // A matrix-only candidate stays only when the junction scoring supports it at the finest
-    // resolution and its predicted quadrant there is spread (--minSpread).
+    // resolution (which includes the spread of its predicted quadrant, --minSpread).
     rows.erase(std::remove_if(rows.begin(), rows.end(),
                               [&](const Row& r) {
-                                  return r.layer == "matrix_only" && (r.scores.front().status != "supported" || !(r.scores.front().spread >= options.min_spread));
+                                  return r.layer == "matrix_only" && r.scores.front().status != "supported";
                               }),
                rows.end());
     for (Row& r : rows) {
@@ -1623,9 +1683,10 @@ Result run(const Options& options) {
     out += "\n";
     char thr[320];
     std::snprintf(thr, sizeof thr,
-                  "# thresholds: minObsExp=%g minRatio=%g scoreFDR=%g detectFDR=%g minSupport=%lld "
+                  "# thresholds: minObsExp=%g minRatio=%g minSpread=%g scoreFDR=%g detectFDR=%g excludeCornerBp=%lld minSupport=%lld "
                   "minCisDistance=%lld matchTolerance=%lld detect=%s\n",
-                  options.min_obs_exp, options.min_ratio, options.score_fdr, options.detect_fdr,
+                  options.min_obs_exp, options.min_ratio, options.min_spread, options.score_fdr, options.detect_fdr,
+                  static_cast<long long>(options.exclude_corner_bp),
                   static_cast<long long>(options.min_support), static_cast<long long>(options.min_cis_distance),
                   static_cast<long long>(options.match_tolerance), options.detect ? "yes" : "no");
     out += thr;
@@ -1639,6 +1700,7 @@ Result run(const Options& options) {
     header.push_back("nearest_read_junction");
     header.push_back("nearby_junctions");
     header.push_back("score");
+    header.push_back("artefact_blacklist");
     const std::set<std::string> taken(header.begin(), header.end());
     for (const std::string& name : table.extra_names) {
         header.push_back(taken.count(name) ? "input_" + name : name);
@@ -1664,7 +1726,7 @@ Result run(const Options& options) {
             line += "\t" + num(s.oe_pred, "%.4g") + "\t" + num(s.oe_adj, "%.4g") + "\t" + num(s.oe_opp, "%.4g") + "\t" + num(s.ratio, "%.4g") + "\t" + num(s.spread, "%.2f") + "\t" +
                     num(s.z, "%.3f") + "\t" + num(s.p, "%.3g") + "\t" + num(s.q, "%.3g") + "\t" + num(s.rho, "%.3f") + "\t" + s.status;
         }
-        line += "\t" + r.nearest + "\t" + std::to_string(r.nearby) + "\t" + num(r.score, "%.2f");
+        line += "\t" + r.nearest + "\t" + std::to_string(r.nearby) + "\t" + num(r.score, "%.2f") + "\t" + (r.blacklisted ? "yes" : "no");
         for (size_t k = 0; k < table.extra_names.size(); ++k) {
             line += "\t" + (k < r.extra.size() ? r.extra[k] : std::string("NA"));
         }

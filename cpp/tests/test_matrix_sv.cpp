@@ -5,6 +5,7 @@
 #include <doctest/doctest.h>
 
 #include <cstdio>
+#include <cstdlib>
 #include <fstream>
 #include <map>
 #include <set>
@@ -310,8 +311,11 @@ TEST_CASE("hicMatrixSV reports q values and counts neighbouring junctions") {
     CHECK(rows.at("second").at("nearby_junctions") == "1");
     CHECK(rows.at("alone").at("nearby_junctions") == "0");
     for (const char* name : {"first", "alone"}) {
-        CHECK(std::stod(rows.at(name).at("q_50000")) <= 0.05);
-        CHECK(std::stod(rows.at(name).at("p_50000")) <= std::stod(rows.at(name).at("q_50000")));
+        // strtod: the p-value of a strong cis event is a denormal that std::stod rejects
+        const double q = std::strtod(rows.at(name).at("q_50000").c_str(), nullptr);
+        const double p = std::strtod(rows.at(name).at("p_50000").c_str(), nullptr);
+        CHECK(q <= 0.05);
+        CHECK(p <= q);
         CHECK(rows.at(name).at("status_50000") == "supported");
     }
 }
@@ -346,4 +350,49 @@ TEST_CASE("hicMatrixSV ranks the matrix_only rows by score in a separate output"
     for (const auto& row : main.rows) a.insert(row.at("id"));
     for (const auto& row : ranked.rows) b.insert(row.at("id"));
     CHECK(a == b);
+}
+
+TEST_CASE("hicMatrixSV leaves the corner pixels out of the evidence of a junction") {
+    make_fixtures();
+    // a junction exactly on the isolated hot pixel (chrA bin 100, chrC bin 400): only its own corner is hot
+    hicx::matrixsv::Options o = base_options(kDir + "/sv_artefacts");
+    o.detect = false;
+    o.junctions = write_text("sv_hot.tsv", std::string(kJunctionHeader) +
+        junction_line("chrA", 100 * svfixture::kFine + 25000, 'L', "chrC", 400 * svfixture::kFine + 25000, 'R', "hot_pixel", 9));
+    Table t = parse(hicx::matrixsv::run(o).tsv);
+    REQUIRE(t.rows.size() == 1);
+    CHECK(t.rows[0].at("status_50000") != "supported");
+    // with the corner kept (--excludeCornerBp 0) the hot pixel dominates the quadrant
+    o.exclude_corner_bp = 0;
+    t = parse(hicx::matrixsv::run(o).tsv);
+    CHECK(std::stod(t.rows[0].at("oe_pred_50000")) > 5.0);
+}
+
+TEST_CASE("hicMatrixSV flags events of the panel of normals and never supports them") {
+    make_fixtures();
+    const auto ev = svfixture::events();
+    hicx::matrixsv::Options o = base_options(kDir + "/sv_events");
+    // a BEDPE with the recip1 breakends (a 1 bp interval each) and an unrelated entry
+    const std::int64_t pa = svfixture::pos_of(ev[0].a), pb = svfixture::pos_of(ev[0].b);
+    o.exclude_junctions = write_text("sv_blacklist.bedpe",
+        "chrA\t" + std::to_string(pa) + "\t" + std::to_string(pa + 1) + "\tchrB\t" + std::to_string(pb) + "\t" + std::to_string(pb + 1) +
+        "\tnormal1\t1\t.\t.\nchrA\t1000000\t1000001\tchrC\t1000000\t1000001\tother\t1\t.\t.\n");
+    o.junctions = write_text("sv_junctions.tsv", junction_text());
+    const Table t = parse(hicx::matrixsv::run(o).tsv);
+    std::size_t flagged = 0, matrix_only = 0;
+    for (const auto& row : t.rows) {
+        if (row.at("artefact_blacklist") == "yes") {
+            ++flagged;
+            CHECK(row.at("status_50000") == "blacklisted");
+            CHECK(row.at("layer") == "read_only");
+        }
+        if (row.at("layer") == "matrix_only") ++matrix_only;
+    }
+    // recip1, its weak duplicate and recip2, whose breakends lie 1 bp away (inside the match tolerance)
+    CHECK(flagged == 3);
+    CHECK(matrix_only == 0);
+    // without the junction table the detected recip1 candidate is dropped
+    o.junctions.clear();
+    const Table d = parse(hicx::matrixsv::run(o).tsv);
+    CHECK(d.rows.size() == 4);  // both reciprocal candidates are dropped
 }
