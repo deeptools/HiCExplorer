@@ -37,6 +37,8 @@ set(HICX_TOOLS
     hicCreateThresholdFile
     hicFindRestSite
     hicFindJunctions
+    hicFindSmallVariants
+    hicPrepareVariantBam
     hicMoleculeWalks
     hicMergeLoops
     hicNormalize

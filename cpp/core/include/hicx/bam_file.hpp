@@ -166,6 +166,9 @@ class BamReader {
     // Opaque handle to the header, for BamWriter's template argument.
     [[nodiscard]] const void* header() const noexcept { return header_; }
 
+    // Threads of the BGZF decompression (htslib thread pool); 0 or 1 is none.
+    void set_threads(unsigned int threads);
+
   private:
     void* file_ = nullptr;
     void* header_ = nullptr;
@@ -178,9 +181,19 @@ class BamReader {
 
 // pysam.Samfile(name, 'wb', template=other): a BGZF compressed BAM whose
 // header is a verbatim copy of the template's.
+struct BamWriterOptions {
+    int compression = -1;            // 0..9, -1: the htslib default
+    unsigned int threads = 0;        // BGZF compression threads, 0 or 1: none
+    std::string sort_order;          // when not empty: @HD SO:<value> (the header is created when missing)
+    std::string program_name;        // when not empty: an @PG line is added
+    std::string program_version;
+    std::string command_line;
+};
+
 class BamWriter {
   public:
     BamWriter(const std::string& path, const BamReader& template_reader);
+    BamWriter(const std::string& path, const BamReader& template_reader, const BamWriterOptions& options);
     ~BamWriter();
     BamWriter(const BamWriter&) = delete;
     BamWriter& operator=(const BamWriter&) = delete;

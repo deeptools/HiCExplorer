@@ -56,6 +56,12 @@ struct Enzyme {
 // Ligation test (a) at the split point `cut` of a read.
 [[nodiscard]] bool has_ligation_motif(const Enzyme& enzyme, std::string_view seq, std::int64_t cut);
 
+// True when `text` is exactly a rotation of a restriction site fill-in of the
+// 4 bp ends GATC (MboI, DpnII, Arima) or GANTC (the HinfI part of Arima):
+// GATC, ATCG, TCGA, CGAT, GA.T or A.TC ('.' = any base). A 4 bp insertion that
+// matches is probably the duplicated end of a ligation, not a variant.
+[[nodiscard]] bool is_fill_in_rotation(std::string_view text);
+
 }  // namespace hicx::sv
 
 #endif  // HICX_SV_ENZYME_HPP

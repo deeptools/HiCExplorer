@@ -31,6 +31,12 @@ class ReferenceFasta {
     void fetch_upper(const std::string& name, std::int64_t start, std::int64_t end,
                      std::string& out) const;
 
+    // The same text as fetch_upper (start clamped to 0, end to the length) as a
+    // view into the cached block of block_containing: no copy, no per-call file
+    // access for reads in coordinate order. Valid until the next call on this
+    // handle. Throws for an unknown name.
+    [[nodiscard]] std::string_view view_upper(const std::string& name, std::int64_t start, std::int64_t end);
+
     // A cached block of the uppercase chromosome that contains [start, end)
     // (end clipped to the length): 4 Mb from a 1 Mb boundary, or exactly the
     // range when it is wider than 3 Mb. For the many overlapping windows of
