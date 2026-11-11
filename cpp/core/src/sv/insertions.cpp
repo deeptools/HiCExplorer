@@ -730,7 +730,8 @@ InsertionResult find_insertions(const InsertionOptions& options) {
             ++short_consensus_clusters;
             continue;
         }
-        if (site_test && site_test->enabled() && site_test->near(chroms.name(cc.chrom), cc.pos)) {
+        if (site_test && site_test->enabled() && reference_for_flanks->has(chroms.name(cc.chrom)) &&
+            site_test->near(chroms.name(cc.chrom), cc.pos)) {
             ++site_clusters;  // a clip at a restriction site is a Hi-C ligation (or a fragment end), not an insertion
             continue;
         }
