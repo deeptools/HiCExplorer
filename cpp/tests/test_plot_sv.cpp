@@ -184,14 +184,16 @@ void write_tables(const std::string& dir) {
     std::ofstream small(dir + "/small.tsv");
     small << "chrom\tpos\ttype\tlength\tsupport\taf\tnote\n";
     small << "chr2\t1000261\tITD\t21\t81\t0.51\tn\n";
+    small << "chr2\t2000100\tDUP\t15\t20\t0.30\tn\n";
+    small << "chr2\t2500100\tINS\t5\t3\t0.10\tn\n";
 }
 
-int run_tool(const std::string& dir, const std::string& out, int threads) {
+int run_tool(const std::string& dir, const std::string& out, int threads, const std::string& extra = "") {
     const std::string python = std::getenv("HICX_PLOT_PYTHON") ? std::getenv("HICX_PLOT_PYTHON") : "python3";
     const std::string command = "HICX_PLOT_PYTHON='" + python + "' '" HICX_PLOT_SV_EXE "' --matrix " + dir +
                                 "/syn.mcool --svs " + dir + "/svs.tsv --smallVariants " + dir +
                                 "/small.tsv --excludeRegions " + dir + "/exclude.bed --outFolder " + out + " --sampleName synthetic --threads " +
-                                std::to_string(threads) + " --dpi 80 > " + out + ".log 2>&1";
+                                std::to_string(threads) + " --dpi 80 " + extra + " > " + out + ".log 2>&1";
     return std::system(command.c_str());
 }
 
@@ -258,7 +260,7 @@ TEST_CASE("hicPlotSV draws the events of a synthetic matrix in the order of the 
     }
     // The ITD gets a page; its file name comes from the generated id.
     const auto rows = read_tsv(out1 + "/events.tsv");
-    REQUIRE(rows.size() == 10);  // header, six pages, three events without a page
+    REQUIRE(rows.size() == 12);  // header, seven pages, four events without a page
     const std::vector<std::string> expected = {"m_only", "t_long_name_ins_11_9", "del3M", "del300k"};
     for (std::size_t k = 0; k < expected.size(); ++k) {
         CHECK(rows[k + 1][0] == std::to_string(6 + k));
@@ -267,14 +269,17 @@ TEST_CASE("hicPlotSV draws the events of a synthetic matrix in the order of the 
     CHECK(rows[5][0] == "10");
     CHECK(rows[5][9] == "ITD");
     CHECK(rows[6][0] == "11");
-    CHECK(rows[6][1] == "del500bp");
+    CHECK(rows[6][9] == "DUP");
+    CHECK(rows[7][0] == "12");
+    CHECK(rows[7][1] == "del500bp");
     std::map<std::string, std::vector<std::string>> by_id;
-    for (std::size_t k = 7; k < rows.size(); ++k) by_id[rows[k][1]] = rows[k];
+    for (std::size_t k = 8; k < rows.size(); ++k) by_id[rows[k][1]] = rows[k];
     CHECK(by_id.at("elsewhere")[0] == "NA");
     CHECK(by_id.at("elsewhere")[14] == "chromosome_not_in_matrix");
     CHECK(by_id.at("excl")[14] == "excluded_region");
     CHECK(by_id.at("excl")[16] == "excluded_region");
     CHECK(by_id.at("excl")[15] == "no");
+    CHECK(by_id.at("small_chr2_2500100")[14] == "below_filter");
     CHECK(by_id.at("manypartners")[14] == "below_filter");
     CHECK(by_id.at("manypartners")[16] == "low_confidence");
     CHECK(rows[1][15] == "yes");
@@ -291,7 +296,16 @@ TEST_CASE("hicPlotSV draws the events of a synthetic matrix in the order of the 
     for (std::sregex_iterator it(report.begin(), report.end(), page_pattern), end; it != end; ++it) {
         ++pages;
     }
-    CHECK(pages == 11);
+    CHECK(pages == 12);
+
+    // A quota of one small variant page: the ITD keeps its page, the DUP loses it.
+    const std::string out_q = dir + "/out_q";
+    fs::remove_all(out_q);
+    REQUIRE(run_tool(dir, out_q, 2, "--maxSmallEvents 1") == 0);
+    std::map<std::string, std::vector<std::string>> quota;
+    for (const auto& row : read_tsv(out_q + "/events.tsv")) quota[row[1]] = row;
+    CHECK(quota.at("small_chr2_1000261")[0] == "10");
+    CHECK(quota.at("small_chr2_2000100")[14] == "above_maxSmallEvents");
 
     // The output does not depend on the number of threads.
     CHECK(slurp(out1 + "/events.tsv") == slurp(out4 + "/events.tsv"));
