@@ -1,0 +1,1349 @@
+// hicPlotSV: figures and a PDF report for structural variants (HiCExplorer
+// 4.2 candidate, no Python counterpart).
+//
+// Input: the table of hicMatrixSV (--svs), an mcool (--matrix) and optionally
+// the small variant table of call_small_indels.py (--smallVariants). The C++
+// side does all the work that is not drawing: it reads the tables by header
+// name, selects and orders the events, chooses the resolution of every panel,
+// reads the 80 x 80 crops of balanced values through the matrix layer
+// (hicx::read_cool_block), takes the logarithm, finds the colour limits, builds
+// the genome wide 1 Mb matrix and the geometry of the circos plot and of the
+// karyogram, formats the evidence text and writes events.tsv. The drawing
+// module plot/hicexplorer_plot/hicPlotSV.py only lays this out with matplotlib
+// (cpp/PLAN.md tier 7).
+//
+// Pages of report.pdf: 1 title, 2 circos, 3 genome matrix, 4 karyogram,
+// 5 summary, then one page per selected event (events.tsv gives the number).
+//
+// Reading the matrix is serialised by the HDF5 library, so --threads is
+// accepted and validated but changes nothing; the output does not depend on it.
+
+#include <algorithm>
+#include <array>
+#include <cmath>
+#include <cstdint>
+#include <cstdio>
+#include <cstdlib>
+#include <filesystem>
+#include <fstream>
+#include <limits>
+#include <map>
+#include <memory>
+#include <optional>
+#include <regex>
+#include <set>
+#include <sstream>
+#include <stdexcept>
+#include <string>
+#include <vector>
+
+#include "hicx/argparse.hpp"
+#include "hicx/cool_adapter.hpp"
+#include "hicx/hdf5_util.hpp"
+#include "hicx/plot_bridge.hpp"
+#include "hicx/plot_tiles.hpp"
+#include "hicx/resource_usage.hpp"
+#include "hicx/version.hpp"
+
+namespace {
+
+namespace fs = std::filesystem;
+namespace plot = hicx::plot;
+
+constexpr double kNaN = std::numeric_limits<double>::quiet_NaN();
+constexpr int kWindow = 80;                       // bins per side of a panel
+constexpr std::int64_t kFocusResolution = 25000;  // panel A of a distant event
+constexpr std::int64_t kContextResolution = 100000;
+constexpr std::int64_t kMinDiagonalResolution = 5000;
+constexpr std::int64_t kDiagonalLimit = 2000000;  // cis events below: diagonal window
+constexpr std::int64_t kSmallLimit = 1000;        // below: small variant
+constexpr std::int64_t kCircosChordLimit = 1000000;
+constexpr int kFirstEventPage = 6;
+
+const std::array<const char*, 3> kLayers = {"matrix_only", "both", "read_only"};
+const std::array<const char*, 6> kTypeClasses = {"interchromosomal", "deletion", "duplication",
+                                                 "inversion", "insertion", "other"};
+const std::array<const char*, 6> kSizeClasses = {"interchromosomal", "< 1 kb", "1 kb - 100 kb",
+                                                 "100 kb - 1 Mb", "1 Mb - 10 Mb", ">= 10 Mb"};
+
+struct Arguments {
+    std::string matrix;
+    std::string svs;
+    std::optional<std::string> small_variants;
+    std::optional<std::string> genome_matrix;
+    std::string out_folder;
+    std::string sample_name;
+    std::int64_t max_events = 200;
+    double min_support = 1;
+    std::int64_t dpi = 200;
+    std::int64_t threads = 4;
+    std::optional<std::string> plot_data;
+};
+
+Arguments parse_arguments(int argc, char** argv) {
+    namespace cli = hicx::cli;
+    cli::Parser parser("hicPlotSV",
+                       "Figures and a PDF report of structural variants: one page per event with "
+                       "the contact matrix around its breakpoints, genome wide circos, matrix, "
+                       "karyogram and summary pages.");
+    parser.set_version_string(hicx::kVersion);
+    cli::ArgumentGroup& required = parser.group("Required arguments");
+    required.add({"--matrix", "-m"})
+        .required()
+        .input({"mcool", "cool"})
+        .help("Balanced mcool (or cool) file. Pixels are read as balanced values.");
+    required.add({"--svs"})
+        .required()
+        .input({"tsv"})
+        .help("Table of hicMatrixSV. Columns are read by name; missing resolution columns and "
+              "extra columns are tolerated.");
+    required.add({"--outFolder", "-o"}).required().output({}, "folder").help(
+        "Folder for events/<id>.pdf, genome_circos.pdf, genome_matrix.pdf, karyogram.pdf, "
+        "summary.pdf, report.pdf and events.tsv.");
+
+    cli::ArgumentGroup& optional = parser.group("Optional arguments");
+    optional.add({"--smallVariants"})
+        .input({"tsv"})
+        .help("Table of small variants (call_small_indels.py) with the columns chrom, pos (or "
+              "start0), type, length, support and af. Drawn as events of the layer read_only.");
+    optional.add({"--genomeMatrix"})
+        .input({"mcool", "cool"})
+        .help("Cool file for the genome wide matrix page, for example a 1 Mb cool. Default: the "
+              "coarsest resolution of --matrix, aggregated to 1 Mb.");
+    optional.add({"--sampleName"}).default_value("").help("Name of the sample, for the title page.");
+    optional.add({"--maxEvents"}).type("int").default_value(200).help(
+        "Largest number of event pages. Events are taken in the order of the report.");
+    optional.add({"--minSupport"}).type("float").default_value(1.0).help(
+        "Events with read support (unique molecules) below this value get no page. Events "
+        "without read support (layer matrix_only) are not affected.");
+    optional.add({"--dpi"}).type("int").default_value(200).help(
+        "Resolution of the raster parts of the figures.");
+    optional.add({"--threads", "-t"}).type("int").default_value(4).help(
+        "Number of threads. Accepted for compatibility; the output does not depend on it.");
+    optional.add({"--help", "-h"}).action(cli::Action::Help).help("show this help message and exit");
+    optional.add({"--version"}).version(std::string("%(prog)s ") + hicx::kVersion);
+    optional.add({"--plotData"})
+        .metavar("FILE")
+        .output({"json"})
+        .cpp_only("The data of all figures as JSON, without drawing them.")
+        .help("Write the data the figures are drawn from as JSON to this file and do not draw.");
+
+    const cli::Namespace ns = parser.parse(argc, argv);
+    Arguments a;
+    a.matrix = ns.str("matrix");
+    a.svs = ns.str("svs");
+    a.small_variants = ns.opt_str("smallVariants");
+    a.genome_matrix = ns.opt_str("genomeMatrix");
+    a.out_folder = ns.str("outFolder");
+    a.sample_name = ns.str("sampleName");
+    a.max_events = ns.integer("maxEvents");
+    a.min_support = ns.real("minSupport");
+    a.dpi = ns.integer("dpi");
+    a.threads = ns.integer("threads");
+    a.plot_data = ns.opt_str("plotData");
+    return a;
+}
+
+// ---------------------------------------------------------------------------
+// Small helpers.
+
+std::string fmt_int(std::int64_t value) {
+    std::string digits = std::to_string(value < 0 ? -value : value);
+    std::string out;
+    for (std::size_t i = 0; i < digits.size(); ++i) {
+        if (i > 0 && (digits.size() - i) % 3 == 0) {
+            out += ',';
+        }
+        out += digits[i];
+    }
+    return (value < 0 ? "-" : "") + out;
+}
+
+std::string fmt_double(double value, const char* format) {
+    char buffer[64];
+    std::snprintf(buffer, sizeof buffer, format, value);
+    return buffer;
+}
+
+std::optional<double> to_number(const std::string& text) {
+    if (text.empty() || text == "NA" || text == "nan" || text == "NaN" || text == ".") {
+        return std::nullopt;
+    }
+    char* end = nullptr;
+    const double value = std::strtod(text.c_str(), &end);
+    if (end == text.c_str() || *end != '\0' || !std::isfinite(value)) {
+        return std::nullopt;
+    }
+    return value;
+}
+
+// A table cell for display: numbers with three significant digits, text as is.
+std::string display_cell(const std::string& raw) {
+    if (const auto number = to_number(raw)) {
+        return fmt_double(*number, "%.3g");
+    }
+    return raw.empty() ? "NA" : raw;
+}
+
+std::string resolution_label(std::int64_t r) {
+    if (r % 1000000 == 0) {
+        return std::to_string(r / 1000000) + " Mb";
+    }
+    if (r % 1000 == 0) {
+        return std::to_string(r / 1000) + " kb";
+    }
+    return std::to_string(r) + " bp";
+}
+
+std::string sanitize(const std::string& text) {
+    std::string out;
+    for (const char c : text) {
+        out += (std::isalnum(static_cast<unsigned char>(c)) || c == '.' || c == '_' || c == '-') ? c : '_';
+    }
+    return out.empty() ? std::string("event") : out;
+}
+
+std::vector<std::string> split_tab(const std::string& line) {
+    std::vector<std::string> fields;
+    std::string field;
+    std::stringstream stream(line);
+    while (std::getline(stream, field, '\t')) {
+        if (!field.empty() && field.back() == '\r') {
+            field.pop_back();
+        }
+        fields.push_back(field);
+    }
+    if (!line.empty() && line.back() == '\t') {
+        fields.emplace_back();
+    }
+    return fields;
+}
+
+struct Table {
+    std::map<std::string, std::size_t> column;
+    std::vector<std::vector<std::string>> rows;
+
+    [[nodiscard]] bool has(const std::string& name) const { return column.count(name) > 0; }
+    [[nodiscard]] std::string get(const std::vector<std::string>& row, const std::string& name) const {
+        const auto it = column.find(name);
+        if (it == column.end() || it->second >= row.size()) {
+            return "";
+        }
+        return row[it->second];
+    }
+};
+
+Table read_table(const std::string& path, const std::string& first_header_column_hint) {
+    std::ifstream in(path);
+    if (!in) {
+        throw std::runtime_error("cannot open " + path);
+    }
+    Table table;
+    std::string line;
+    bool have_header = false;
+    while (std::getline(in, line)) {
+        if (!line.empty() && line.back() == '\r') {
+            line.pop_back();
+        }
+        if (line.empty() || line[0] == '#') {
+            continue;
+        }
+        const std::vector<std::string> fields = split_tab(line);
+        if (!have_header) {
+            for (std::size_t i = 0; i < fields.size(); ++i) {
+                table.column.emplace(fields[i], i);
+            }
+            if (!table.has(first_header_column_hint)) {
+                throw std::runtime_error(path + ": the header line has no column '" +
+                                         first_header_column_hint + "'");
+            }
+            have_header = true;
+            continue;
+        }
+        table.rows.push_back(fields);
+    }
+    if (!have_header) {
+        throw std::runtime_error(path + ": no header line");
+    }
+    return table;
+}
+
+// ---------------------------------------------------------------------------
+// Events.
+
+struct Stat {
+    std::int64_t resolution = 0;
+    std::string oe_pred, oe_adj, oe_opp, z, rho, status;
+};
+
+struct Event {
+    std::string id, chrom1, chrom2;
+    std::int64_t pos1 = 0, pos2 = 0;
+    char side1 = '?', side2 = '?';
+    std::string type_raw;
+    int type_class = 5;
+    std::optional<std::int64_t> size;  // bp; cis events: |pos2 - pos1| when the table has none
+    double support = kNaN;
+    std::string partners1, partners2;
+    std::string layer = "read_only";
+    std::string precision;
+    std::string nearest;
+    std::vector<Stat> stats;
+    bool small_table = false;  // from the small variant table
+    double length = kNaN;      // small variants
+    double af = kNaN;
+    bool itd = false;
+    std::string source = "sv";
+    // set by the selection
+    std::string status = "page";
+    int page = 0;
+    std::string file;
+};
+
+bool is_trans(const Event& e) { return e.chrom1 != e.chrom2; }
+bool is_small(const Event& e) {
+    return !is_trans(e) && (e.small_table || (e.size && *e.size < kSmallLimit));
+}
+
+int classify_type(const std::string& raw, bool trans) {
+    if (trans) {
+        return 0;
+    }
+    std::string t;
+    for (const char c : raw) {
+        t += static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+    }
+    const auto has = [&](const char* s) { return t.find(s) != std::string::npos; };
+    if (has("inter") || has("trans")) {
+        return 0;
+    }
+    if (has("del")) {
+        return 1;
+    }
+    if (has("dup") || has("itd")) {
+        return 2;
+    }
+    if (has("inv")) {
+        return 3;
+    }
+    if (has("ins")) {
+        return 4;
+    }
+    return 5;
+}
+
+int size_class(const Event& e) {
+    if (is_trans(e)) {
+        return 0;
+    }
+    const std::int64_t s = e.size.value_or(std::llabs(e.pos2 - e.pos1));
+    if (s < 1000) return 1;
+    if (s < 100000) return 2;
+    if (s < 1000000) return 3;
+    if (s < 10000000) return 4;
+    return 5;
+}
+
+int layer_rank(const std::string& layer) {
+    if (layer == "matrix_only") return 0;
+    if (layer == "both") return 1;
+    return 2;
+}
+
+std::string layer_name(const Event& e) { return kLayers[static_cast<std::size_t>(layer_rank(e.layer))]; }
+
+std::string coordinate(const std::string& chrom, std::int64_t pos) { return chrom + ":" + fmt_int(pos); }
+
+std::string event_title_coordinates(const Event& e) {
+    if (e.small_table) {
+        return coordinate(e.chrom1, e.pos1) + " (" + fmt_int(static_cast<std::int64_t>(e.length)) + " bp)";
+    }
+    return coordinate(e.chrom1, e.pos1) + " " + e.side1 + " - " + coordinate(e.chrom2, e.pos2) + " " +
+           e.side2;
+}
+
+std::vector<Event> read_sv_events(const std::string& path) {
+    const Table table = read_table(path, "chrom1");
+    for (const char* name : {"pos1", "chrom2", "pos2"}) {
+        if (!table.has(name)) {
+            throw std::runtime_error(path + ": the header line has no column '" + name + "'");
+        }
+    }
+    // The resolution columns present, by name.
+    std::map<std::int64_t, Stat> stats_shape;
+    const std::regex pattern("^(oe_pred|oe_adj_max|oe_opp|z|rho|status)_([0-9]+)$");
+    for (const auto& [name, index] : table.column) {
+        std::smatch match;
+        if (std::regex_match(name, match, pattern)) {
+            stats_shape[std::stoll(match[2].str())].resolution = std::stoll(match[2].str());
+        }
+    }
+    std::vector<Event> events;
+    for (const auto& row : table.rows) {
+        Event e;
+        e.chrom1 = table.get(row, "chrom1");
+        e.chrom2 = table.get(row, "chrom2");
+        const auto p1 = to_number(table.get(row, "pos1"));
+        const auto p2 = to_number(table.get(row, "pos2"));
+        if (e.chrom1.empty() || e.chrom2.empty() || !p1 || !p2) {
+            continue;
+        }
+        e.pos1 = static_cast<std::int64_t>(*p1);
+        e.pos2 = static_cast<std::int64_t>(*p2);
+        const std::string s1 = table.get(row, "side1"), s2 = table.get(row, "side2");
+        e.side1 = s1.empty() ? '?' : s1[0];
+        e.side2 = s2.empty() ? '?' : s2[0];
+        e.type_raw = table.get(row, "type");
+        e.id = table.get(row, "id");
+        if (const auto size = to_number(table.get(row, "size"))) {
+            e.size = static_cast<std::int64_t>(*size);
+        }
+        if (const auto support = to_number(table.get(row, "support_dedup"))) {
+            e.support = *support;
+        }
+        e.partners1 = table.get(row, "partners1");
+        e.partners2 = table.get(row, "partners2");
+        const std::string layer = table.get(row, "layer");
+        e.layer = (layer == "both" || layer == "matrix_only") ? layer : "read_only";
+        e.precision = table.get(row, "position_precision");
+        e.nearest = table.get(row, "nearest_read_junction");
+        for (const auto& [res, shape] : stats_shape) {
+            Stat s;
+            s.resolution = res;
+            const std::string r = "_" + std::to_string(res);
+            s.oe_pred = table.get(row, "oe_pred" + r);
+            s.oe_adj = table.get(row, "oe_adj_max" + r);
+            s.oe_opp = table.get(row, "oe_opp" + r);
+            s.z = table.get(row, "z" + r);
+            s.rho = table.get(row, "rho" + r);
+            s.status = table.get(row, "status" + r);
+            e.stats.push_back(s);
+        }
+        events.push_back(std::move(e));
+    }
+    return events;
+}
+
+std::vector<Event> read_small_events(const std::string& path) {
+    const Table table = read_table(path, "chrom");
+    const std::string pos_column = table.has("pos") ? "pos" : "start0";
+    for (const char* name : {"type", "length"}) {
+        if (!table.has(name)) {
+            throw std::runtime_error(path + ": the header line has no column '" + name + "'");
+        }
+    }
+    if (!table.has(pos_column)) {
+        throw std::runtime_error(path + ": the header line has no column 'pos' (or 'start0')");
+    }
+    std::vector<Event> events;
+    for (const auto& row : table.rows) {
+        Event e;
+        e.chrom1 = e.chrom2 = table.get(row, "chrom");
+        const auto pos = to_number(table.get(row, pos_column));
+        const auto length = to_number(table.get(row, "length"));
+        if (e.chrom1.empty() || !pos || !length) {
+            continue;
+        }
+        e.small_table = true;
+        e.source = "small";
+        e.pos1 = static_cast<std::int64_t>(*pos);
+        e.length = *length;
+        e.pos2 = e.pos1 + static_cast<std::int64_t>(*length);
+        e.size = static_cast<std::int64_t>(*length);
+        e.side1 = 'L';
+        e.side2 = 'R';
+        e.type_raw = table.get(row, "type");
+        std::string upper;
+        for (const char c : e.type_raw) {
+            upper += static_cast<char>(std::toupper(static_cast<unsigned char>(c)));
+        }
+        e.itd = upper.find("ITD") != std::string::npos || upper.find("DUP") != std::string::npos;
+        if (const auto support = to_number(table.get(row, "support"))) {
+            e.support = *support;
+        }
+        if (const auto af = to_number(table.get(row, "af"))) {
+            e.af = *af;
+        }
+        e.layer = "read_only";
+        e.precision = "bp";
+        events.push_back(std::move(e));
+    }
+    return events;
+}
+
+// ---------------------------------------------------------------------------
+// The matrix.
+
+struct Level {
+    std::int64_t resolution = 0;
+    std::string uri;
+    std::unique_ptr<hicx::CoolFile> cool;
+    std::optional<hicx::CoolCorrection> correction;
+    std::map<std::string, std::pair<std::int64_t, std::int64_t>> extents;
+};
+
+class Matrix {
+  public:
+    explicit Matrix(const std::string& path) {
+        bool multi = false;
+        std::vector<std::int64_t> found;
+        if (path.find("::") == std::string::npos) {
+            try {
+                const hicx::h5::File file(path);
+                if (file.exists("/resolutions")) {
+                    multi = true;
+                    for (const std::string& name : file.children("/resolutions")) {
+                        found.push_back(std::stoll(name));
+                    }
+                }
+            } catch (const std::exception&) {
+                multi = false;
+            }
+        }
+        if (multi) {
+            std::sort(found.begin(), found.end());
+            for (const std::int64_t r : found) {
+                add_level(r, path + "::/resolutions/" + std::to_string(r));
+            }
+        } else {
+            hicx::CoolFile probe(path);
+            const hicx::json::Value* bin = probe.info_value("bin-size");
+            const std::int64_t r = bin != nullptr ? static_cast<std::int64_t>(bin->as_double()) : 0;
+            if (r <= 0) {
+                throw std::runtime_error(path + ": variable bin sizes are not supported");
+            }
+            add_level(r, path);
+        }
+        if (levels_.empty()) {
+            throw std::runtime_error(path + ": no resolutions");
+        }
+        const hicx::CoolFile& first = *levels_.begin()->second.cool;
+        names_ = first.chrom_names();
+        lengths_ = first.chrom_lengths();
+    }
+
+    [[nodiscard]] std::vector<std::int64_t> resolutions() const {
+        std::vector<std::int64_t> out;
+        for (const auto& [r, level] : levels_) out.push_back(r);
+        return out;
+    }
+    [[nodiscard]] const std::vector<std::string>& chroms() const { return names_; }
+    [[nodiscard]] const std::vector<std::int64_t>& lengths() const { return lengths_; }
+
+    [[nodiscard]] std::optional<std::string> resolve(const std::string& name) const {
+        const auto has = [&](const std::string& n) {
+            return std::find(names_.begin(), names_.end(), n) != names_.end();
+        };
+        if (has(name)) return name;
+        if (name.rfind("chr", 0) == 0 && has(name.substr(3))) return name.substr(3);
+        if (has("chr" + name)) return "chr" + name;
+        return std::nullopt;
+    }
+
+    [[nodiscard]] std::int64_t nearest(std::int64_t target) const {
+        std::int64_t best = 0;
+        double best_distance = 1e300;
+        for (const auto& [r, level] : levels_) {
+            const double d = std::fabs(std::log(static_cast<double>(r) / static_cast<double>(target)));
+            if (d < best_distance - 1e-12) {
+                best = r;
+                best_distance = d;
+            }
+        }
+        return best;
+    }
+
+    // The smallest resolution of at least 5 kb whose window of 80 bins is at
+    // least 1.25 times `span`; the largest one when none is.
+    [[nodiscard]] std::int64_t diagonal_resolution(std::int64_t span) const {
+        std::vector<std::int64_t> candidates;
+        for (const auto& [r, level] : levels_) {
+            if (r >= kMinDiagonalResolution) candidates.push_back(r);
+        }
+        if (candidates.empty()) candidates = resolutions();
+        for (const std::int64_t r : candidates) {
+            if (static_cast<double>(kWindow) * static_cast<double>(r) >= 1.25 * static_cast<double>(span)) {
+                return r;
+            }
+        }
+        return candidates.back();
+    }
+
+    Level& level(std::int64_t r) { return levels_.at(r); }
+
+    // The bin range [first, last) of a chromosome at a resolution.
+    std::pair<std::int64_t, std::int64_t> extent(std::int64_t r, const std::string& chrom) {
+        Level& l = levels_.at(r);
+        auto it = l.extents.find(chrom);
+        if (it == l.extents.end()) {
+            it = l.extents.emplace(chrom, l.cool->extent(chrom)).first;
+        }
+        return it->second;
+    }
+
+    // An 80 x 80 crop of balanced values: rows = chrom_rows from bin
+    // `row_start` (relative to the chromosome, may be negative), columns
+    // likewise. Outside the chromosomes the values are NaN.
+    std::vector<double> crop(std::int64_t r, const std::string& chrom_rows, std::int64_t row_start,
+                             const std::string& chrom_cols, std::int64_t col_start) {
+        Level& l = levels_.at(r);
+        const auto [rg, rl] = extent(r, chrom_rows);
+        const auto [cg, cl] = extent(r, chrom_cols);
+        std::vector<double> out(static_cast<std::size_t>(kWindow * kWindow), kNaN);
+        const std::int64_t r0 = std::max<std::int64_t>(row_start, 0);
+        const std::int64_t r1 = std::min<std::int64_t>(row_start + kWindow, rl - rg);
+        const std::int64_t c0 = std::max<std::int64_t>(col_start, 0);
+        const std::int64_t c1 = std::min<std::int64_t>(col_start + kWindow, cl - cg);
+        if (r0 >= r1 || c0 >= c1) {
+            return out;
+        }
+        const std::vector<double> block =
+            hicx::read_cool_block(*l.cool, l.correction, rg + r0, rg + r1, cg + c0, cg + c1);
+        const std::int64_t width = c1 - c0;
+        for (std::int64_t i = r0; i < r1; ++i) {
+            for (std::int64_t j = c0; j < c1; ++j) {
+                out[static_cast<std::size_t>((i - row_start) * kWindow + (j - col_start))] =
+                    block[static_cast<std::size_t>((i - r0) * width + (j - c0))];
+            }
+        }
+        return out;
+    }
+
+  private:
+    void add_level(std::int64_t r, const std::string& uri) {
+        Level l;
+        l.resolution = r;
+        l.uri = uri;
+        l.cool = std::make_unique<hicx::CoolFile>(uri);
+        l.correction = hicx::cool_correction(*l.cool, hicx::CoolLoadOptions());
+        levels_.emplace(r, std::move(l));
+    }
+
+    std::map<std::int64_t, Level> levels_;
+    std::vector<std::string> names_;
+    std::vector<std::int64_t> lengths_;
+};
+
+// ---------------------------------------------------------------------------
+// Preparing, ordering and selecting the events.
+
+struct Canonical {
+    std::string name;
+    std::int64_t length = 0;
+};
+
+bool canonical_name(const std::string& name) {
+    static const std::regex pattern("^(chr)?([0-9]+|X|Y)$");
+    return std::regex_match(name, pattern);
+}
+
+int natural_rank(const std::string& name) {
+    std::string t = name.rfind("chr", 0) == 0 ? name.substr(3) : name;
+    if (t == "X") return 100;
+    if (t == "Y") return 101;
+    return std::atoi(t.c_str());
+}
+
+std::vector<Canonical> canonical_chromosomes(const Matrix& m) {
+    std::vector<Canonical> out;
+    for (std::size_t i = 0; i < m.chroms().size(); ++i) {
+        if (canonical_name(m.chroms()[i])) {
+            out.push_back({m.chroms()[i], m.lengths()[i]});
+        }
+    }
+    std::sort(out.begin(), out.end(), [](const Canonical& a, const Canonical& b) {
+        return natural_rank(a.name) < natural_rank(b.name);
+    });
+    return out;
+}
+
+// Prepares one event: chromosome names of the matrix, cis events with
+// pos1 <= pos2, the type class. False when a chromosome is not in the matrix.
+bool prepare(Event& e, const Matrix& matrix) {
+    const auto c1 = matrix.resolve(e.chrom1);
+    const auto c2 = matrix.resolve(e.chrom2);
+    if (!c1 || !c2) {
+        return false;
+    }
+    e.chrom1 = *c1;
+    e.chrom2 = *c2;
+    if (!is_trans(e) && e.pos1 > e.pos2) {
+        std::swap(e.pos1, e.pos2);
+        std::swap(e.side1, e.side2);
+    }
+    if (!e.size && !is_trans(e)) {
+        e.size = e.pos2 - e.pos1;
+    }
+    if (is_trans(e)) {
+        e.size.reset();
+    }
+    e.type_class = classify_type(e.type_raw, is_trans(e));
+    return true;
+}
+
+// The order of the report: layer (matrix_only, both, read_only); inside it
+// interchromosomal events, cis events by size descending, small variants with
+// ITDs first. Ties by support and coordinates, so the order is total.
+struct OrderKey {
+    int layer, group;
+    double a, b;
+    int itd;
+};
+
+bool before(const Event& x, const Event& y) {
+    const auto group = [](const Event& e) { return is_trans(e) ? 0 : (is_small(e) ? 2 : 1); };
+    if (layer_rank(x.layer) != layer_rank(y.layer)) return layer_rank(x.layer) < layer_rank(y.layer);
+    if (group(x) != group(y)) return group(x) < group(y);
+    const auto sup = [](const Event& e) { return std::isnan(e.support) ? -1.0 : e.support; };
+    if (group(x) == 1 && x.size.value_or(0) != y.size.value_or(0)) return x.size.value_or(0) > y.size.value_or(0);
+    if (group(x) == 2) {
+        if (x.itd != y.itd) return x.itd;
+        if (x.size.value_or(0) != y.size.value_or(0)) return x.size.value_or(0) > y.size.value_or(0);
+    }
+    if (sup(x) != sup(y)) return sup(x) > sup(y);
+    if (x.chrom1 != y.chrom1) return x.chrom1 < y.chrom1;
+    if (x.pos1 != y.pos1) return x.pos1 < y.pos1;
+    if (x.chrom2 != y.chrom2) return x.chrom2 < y.chrom2;
+    if (x.pos2 != y.pos2) return x.pos2 < y.pos2;
+    return x.id < y.id;
+}
+
+double percentile(std::vector<double> values, double p) {
+    if (values.empty()) {
+        return kNaN;
+    }
+    std::sort(values.begin(), values.end());
+    return values[static_cast<std::size_t>(std::floor(p * static_cast<double>(values.size() - 1)))];
+}
+
+// log10 of a set of arrays with one zero replacement and one pair of colour
+// limits for all of them (the zero cells take the smallest positive value).
+struct LogScale {
+    double vmin = 0, vmax = 1;
+};
+LogScale log_transform(std::vector<std::vector<double>*> arrays, double low, double high) {
+    plot::MaskStats stats;
+    for (const auto* a : arrays) {
+        for (const double v : *a) {
+            if (!std::isnan(v)) stats.add(v);
+        }
+    }
+    plot::MaskParams params;
+    params.replace_zero = true;
+    params.zero_value = stats.has_finite_nonzero ? stats.finite_nonzero_min : 1.0;
+    std::vector<double> finite;
+    for (auto* a : arrays) {
+        for (double& v : *a) {
+            if (std::isnan(v)) continue;
+            v = std::log10(params.apply(v));
+            if (std::isfinite(v)) finite.push_back(v);
+        }
+    }
+    LogScale scale;
+    if (!finite.empty()) {
+        scale.vmin = percentile(finite, low);
+        scale.vmax = percentile(finite, high);
+        if (!(scale.vmax > scale.vmin)) scale.vmax = scale.vmin + 1e-6;
+    }
+    return scale;
+}
+
+// ---------------------------------------------------------------------------
+// The per event panels.
+
+std::string panel_json(Matrix& matrix, const Event& e, std::int64_t r, bool diagonal, int slot_index,
+                       std::vector<double>& out_values) {
+    const std::int64_t centre1 = diagonal ? (e.pos1 + e.pos2) / 2 : e.pos1;
+    const std::int64_t centre2 = diagonal ? (e.pos1 + e.pos2) / 2 : e.pos2;
+    const std::int64_t row_start = centre1 / r - kWindow / 2;
+    const std::int64_t col_start = centre2 / r - kWindow / 2;
+    out_values = matrix.crop(r, e.chrom1, row_start, e.chrom2, col_start);
+    const double mb = 1e-6 * static_cast<double>(r);
+    plot::JsonObject panel;
+    panel.add("slot", plot::json_int(slot_index));
+    panel.add("resolution", plot::json_string(resolution_label(r)));
+    panel.add("extent", plot::json_numbers({static_cast<double>(col_start) * mb,
+                                            static_cast<double>(col_start + kWindow) * mb,
+                                            static_cast<double>(row_start) * mb,
+                                            static_cast<double>(row_start + kWindow) * mb}));
+    const double cx = (static_cast<double>(e.pos2 / r) + 0.5) * mb;
+    const double cy = (static_cast<double>(e.pos1 / r) + 0.5) * mb;
+    panel.add("circle", plot::json_numbers({cx, cy, 3.0 * mb}));
+    if (!is_small(e) && (e.side1 == 'L' || e.side1 == 'R') && (e.side2 == 'L' || e.side2 == 'R')) {
+        const std::int64_t n = r <= kFocusResolution ? 10 : 5;
+        const auto range = [&](std::int64_t pos, char side) {
+            const std::int64_t b = pos / r;
+            return side == 'L' ? std::make_pair(b - n + 1, b + 1) : std::make_pair(b, b + n);
+        };
+        const auto rows = range(e.pos1, e.side1);
+        const auto cols = range(e.pos2, e.side2);
+        panel.add("rect", plot::json_numbers({static_cast<double>(cols.first) * mb,
+                                              static_cast<double>(rows.first) * mb,
+                                              static_cast<double>(cols.second - cols.first) * mb,
+                                              static_cast<double>(rows.second - rows.first) * mb}));
+    } else {
+        panel.add("rect", "null");
+    }
+    panel.add("xlabel", plot::json_string(e.chrom2 + " (Mb)"));
+    panel.add("ylabel", plot::json_string(e.chrom1 + " (Mb)"));
+    panel.add("diagonal", plot::json_bool(diagonal));
+    return panel.str();
+}
+
+std::string type_kind(const Event& e) {
+    switch (e.type_class) {
+        case 1: return "deletion";
+        case 2: return "duplication";
+        case 3: return "inversion";
+        case 4: return "insertion";
+        default: return "other";
+    }
+}
+
+std::string schematic_json(const Event& e) {
+    const std::int64_t seg_start = e.pos1;
+    const std::int64_t seg_len = e.small_table ? static_cast<std::int64_t>(e.length)
+                                               : std::max<std::int64_t>(1, e.pos2 - e.pos1);
+    const std::int64_t flank = std::max<std::int64_t>(30, seg_len);
+    const auto block = [](std::int64_t len, const char* kind) {
+        plot::JsonObject b;
+        b.add("length", plot::json_int(len));
+        b.add("kind", plot::json_string(kind));
+        return b.str();
+    };
+    std::vector<std::string> ref = {block(flank, "flank"), block(seg_len, "segment"), block(flank, "flank")};
+    std::vector<std::string> alt;
+    const std::string kind = type_kind(e);
+    if (kind == "deletion") {
+        alt = {block(flank, "flank"), block(flank, "flank")};
+    } else if (kind == "duplication") {
+        alt = {block(flank, "flank"), block(seg_len, "segment"), block(seg_len, "copy"), block(flank, "flank")};
+    } else if (kind == "inversion") {
+        alt = {block(flank, "flank"), block(seg_len, "inverted"), block(flank, "flank")};
+    } else if (kind == "insertion") {
+        alt = {block(flank, "flank"), block(seg_len, "inserted"), block(flank, "flank")};
+    } else {
+        alt = {block(flank, "flank"), block(seg_len, "segment"), block(flank, "flank")};
+    }
+    plot::JsonObject s;
+    s.add("kind", plot::json_string(kind));
+    s.add("reference", plot::json_list(ref));
+    s.add("sample", plot::json_list(alt));
+    s.add("start_label", plot::json_string(coordinate(e.chrom1, seg_start - flank)));
+    s.add("segment_start_label", plot::json_string(fmt_int(seg_start)));
+    s.add("segment_end_label", plot::json_string(fmt_int(seg_start + seg_len)));
+    s.add("end_label", plot::json_string(fmt_int(seg_start + seg_len + flank)));
+    s.add("segment_length_label", plot::json_string(fmt_int(seg_len) + " bp"));
+    s.add("note", plot::json_string("The event is below the bin size of the matrix; the matrix panels show its "
+                                    "location only."));
+    return s.str();
+}
+
+std::string evidence_json(const Event& e, std::int64_t focus_res) {
+    std::vector<std::string> rows;
+    const auto row = [&](const std::string& label, const std::string& value) {
+        rows.push_back(plot::json_list({plot::json_string(label), plot::json_string(value)}));
+    };
+    row("Event", e.id);
+    row("Type", e.type_raw.empty() ? "NA" : e.type_raw);
+    row("Breakpoint 1", coordinate(e.chrom1, e.pos1) + (e.side1 == '?' ? "" : std::string(" (side ") + e.side1 + ")"));
+    row("Breakpoint 2", e.small_table ? coordinate(e.chrom2, e.pos2) + " (end of the event)"
+                                      : coordinate(e.chrom2, e.pos2) +
+                                            (e.side2 == '?' ? "" : std::string(" (side ") + e.side2 + ")"));
+    row("Size", e.size ? fmt_int(*e.size) + " bp" : "interchromosomal");
+    row("Layer", layer_name(e));
+    if (!std::isnan(e.support)) {
+        std::string value = fmt_int(static_cast<std::int64_t>(e.support)) + " molecules";
+        if (!e.partners1.empty() && !e.partners2.empty() && e.partners1 != "NA") {
+            value += "; partners " + e.partners1 + " / " + e.partners2;
+        }
+        row("Read support", value);
+    } else {
+        row("Read support", "none (matrix only)");
+    }
+    if (e.small_table) {
+        row("Length", fmt_int(static_cast<std::int64_t>(e.length)) + " bp");
+        row("Molecules", std::isnan(e.support) ? "NA" : fmt_int(static_cast<std::int64_t>(e.support)));
+        row("Allele fraction", std::isnan(e.af) ? "NA" : fmt_double(e.af, "%.2f"));
+    }
+    row("Position precision", e.precision.empty() ? "NA" : e.precision);
+    if (!e.nearest.empty() && e.nearest != "NA") {
+        row("Nearest read junction", e.nearest);
+    }
+    (void)focus_res;
+    return plot::json_list(rows);
+}
+
+std::string stats_json(const Event& e) {
+    plot::JsonObject t;
+    t.add("header", plot::json_strings({"Resolution", "o/e predicted", "o/e adjacent max", "o/e opposite", "z",
+                                        "rho", "status"}));
+    std::vector<std::string> rows;
+    for (const Stat& s : e.stats) {
+        rows.push_back(plot::json_strings({resolution_label(s.resolution), display_cell(s.oe_pred),
+                                           display_cell(s.oe_adj), display_cell(s.oe_opp), display_cell(s.z),
+                                           display_cell(s.rho), s.status.empty() ? "NA" : s.status}));
+    }
+    t.add("rows", plot::json_list(rows));
+    return t.str();
+}
+
+// ---------------------------------------------------------------------------
+// Genome wide data.
+
+struct GenomeMatrix {
+    std::string json;
+    std::string temp_file;
+    std::vector<std::int64_t> sb_offset;  // first super bin of every canonical chromosome
+    std::int64_t sb_bp = 0;
+};
+
+GenomeMatrix build_genome_matrix(const Arguments& args, Matrix& matrix,
+                                 const std::vector<Canonical>& canon,
+                                 const std::vector<Event>& kept) {
+    std::unique_ptr<hicx::CoolFile> own;
+    const hicx::CoolFile* cool = nullptr;
+    std::int64_t res = 0;
+    if (args.genome_matrix) {
+        own = std::make_unique<hicx::CoolFile>(*args.genome_matrix);
+        const hicx::json::Value* bin = own->info_value("bin-size");
+        res = bin != nullptr ? static_cast<std::int64_t>(bin->as_double()) : 0;
+        if (res <= 0) throw std::runtime_error("--genomeMatrix needs a fixed bin size");
+        cool = own.get();
+    } else {
+        for (const std::int64_t r : matrix.resolutions()) {
+            if (r <= 1000000) res = r;
+        }
+        if (res == 0) res = matrix.resolutions().front();
+        cool = matrix.level(res).cool.get();
+    }
+    const std::int64_t k = std::max<std::int64_t>(1, std::llround(1e6 / static_cast<double>(res)));
+    GenomeMatrix g;
+    g.sb_bp = res * k;
+    const std::int64_t nbins = cool->nbins();
+    std::vector<std::int32_t> super(static_cast<std::size_t>(nbins), -1);
+    std::int64_t n = 0;
+    std::vector<std::int64_t> nominal;
+    for (const Canonical& c : canon) {
+        const auto [first, last] = cool->extent(c.name);
+        g.sb_offset.push_back(n);
+        const std::int64_t count = (last - first + k - 1) / k;
+        for (std::int64_t i = first; i < last; ++i) {
+            super[static_cast<std::size_t>(i)] = static_cast<std::int32_t>(n + (i - first) / k);
+        }
+        for (std::int64_t s = 0; s < count; ++s) {
+            nominal.push_back(std::min<std::int64_t>(k, last - first - s * k));
+        }
+        n += count;
+    }
+    const auto correction = hicx::cool_correction(*cool, hicx::CoolLoadOptions());
+    const auto valid = [&](std::int64_t bin) {
+        if (!correction) return true;
+        const double f = correction->factors[static_cast<std::size_t>(bin)];
+        return std::isfinite(f) && f > 0.0;
+    };
+    std::vector<std::int64_t> valid_bins(static_cast<std::size_t>(n), 0);
+    for (std::int64_t i = 0; i < nbins; ++i) {
+        if (super[static_cast<std::size_t>(i)] >= 0 && valid(i)) {
+            ++valid_bins[static_cast<std::size_t>(super[static_cast<std::size_t>(i)])];
+        }
+    }
+    std::vector<double> sum(static_cast<std::size_t>(n * n), 0.0);
+    const bool divide = correction && correction->op == '/';
+    cool->for_each_pixel_chunk(0, nbins, 0, nbins, [&](const hicx::PixelChunk& chunk) {
+        for (std::size_t q = 0; q < chunk.bin1.size(); ++q) {
+            const std::int64_t b1 = chunk.bin1[q], b2 = chunk.bin2[q];
+            const std::int32_t i = super[static_cast<std::size_t>(b1)], j = super[static_cast<std::size_t>(b2)];
+            if (i < 0 || j < 0) continue;
+            double v = chunk.count[q];
+            if (correction) {
+                if (!valid(b1) || !valid(b2)) continue;
+                const double f = correction->factors[static_cast<std::size_t>(b1)] *
+                                 correction->factors[static_cast<std::size_t>(b2)];
+                v = divide ? v / f : v * f;
+            }
+            if (std::isnan(v)) continue;
+            sum[static_cast<std::size_t>(i * n + j)] += v;
+            if (b1 != b2) sum[static_cast<std::size_t>(j * n + i)] += v;
+        }
+    });
+    std::vector<double> value(static_cast<std::size_t>(n * n), kNaN);
+    for (std::int64_t i = 0; i < n; ++i) {
+        for (std::int64_t j = 0; j < n; ++j) {
+            const double vi = static_cast<double>(valid_bins[static_cast<std::size_t>(i)]);
+            const double vj = static_cast<double>(valid_bins[static_cast<std::size_t>(j)]);
+            if (2 * vi < static_cast<double>(nominal[static_cast<std::size_t>(i)]) ||
+                2 * vj < static_cast<double>(nominal[static_cast<std::size_t>(j)]) || vi * vj == 0) {
+                continue;
+            }
+            value[static_cast<std::size_t>(i * n + j)] =
+                sum[static_cast<std::size_t>(i * n + j)] / (vi * vj) * static_cast<double>(k);
+        }
+    }
+    sum.clear();
+    sum.shrink_to_fit();
+    std::vector<double>* ptr = &value;
+    const LogScale scale = log_transform({ptr}, 0.01, 0.995);
+    std::vector<float> narrow(value.size());
+    for (std::size_t q = 0; q < value.size(); ++q) narrow[q] = static_cast<float>(value[q]);
+    g.temp_file = plot::temporary_file();
+    plot::write_npy_raw(g.temp_file, "<f4", {n, n}, narrow.data(), narrow.size() * sizeof(float));
+
+    // x/y edges in super bins, chromosome ticks, event marks.
+    std::vector<double> edges;
+    for (std::int64_t i = 0; i <= n; ++i) edges.push_back(static_cast<double>(i));
+    plot::JsonObject tile;
+    tile.add("file", plot::json_string(g.temp_file));
+    tile.add("r0", plot::json_int(0));
+    tile.add("r1", plot::json_int(n));
+    tile.add("c0", plot::json_int(0));
+    tile.add("c1", plot::json_int(n));
+    plot::JsonObject spec;
+    spec.add("x_edges", plot::json_numbers(edges));
+    spec.add("y_edges", plot::json_numbers(edges));
+    spec.add("tiles", plot::json_list({tile.str()}));
+    spec.add("vmin", plot::json_number(scale.vmin));
+    spec.add("vmax", plot::json_number(scale.vmax));
+    std::vector<std::string> chrom_json;
+    for (std::size_t c = 0; c < canon.size(); ++c) {
+        const std::int64_t end = c + 1 < canon.size() ? g.sb_offset[c + 1] : n;
+        plot::JsonObject o;
+        o.add("name", plot::json_string(canon[c].name));
+        o.add("start", plot::json_int(g.sb_offset[c]));
+        o.add("end", plot::json_int(end));
+        chrom_json.push_back(o.str());
+    }
+    std::vector<std::string> marks;
+    const auto index_of = [&](const std::string& name) -> int {
+        for (std::size_t c = 0; c < canon.size(); ++c) if (canon[c].name == name) return static_cast<int>(c);
+        return -1;
+    };
+    for (const Event& e : kept) {
+        if (!(is_trans(e) || e.size.value_or(0) >= kCircosChordLimit)) continue;
+        const int c1 = index_of(e.chrom1), c2 = index_of(e.chrom2);
+        if (c1 < 0 || c2 < 0) continue;
+        const double x = static_cast<double>(g.sb_offset[static_cast<std::size_t>(c2)]) +
+                         static_cast<double>(e.pos2) / static_cast<double>(g.sb_bp);
+        const double y = static_cast<double>(g.sb_offset[static_cast<std::size_t>(c1)]) +
+                         static_cast<double>(e.pos1) / static_cast<double>(g.sb_bp);
+        plot::JsonObject m;
+        m.add("x", plot::json_number(x));
+        m.add("y", plot::json_number(y));
+        m.add("layer", plot::json_string(layer_name(e)));
+        marks.push_back(m.str());
+    }
+    plot::JsonObject out;
+    out.add("tile_spec", spec.str());
+    out.add("resolution", plot::json_string(resolution_label(g.sb_bp)));
+    out.add("size", plot::json_int(n));
+    out.add("chromosomes", plot::json_list(chrom_json));
+    out.add("marks", plot::json_list(marks));
+    out.add("mark_radius", plot::json_number(static_cast<double>(n) / 70.0));
+    g.json = out.str();
+    return g;
+}
+
+std::string circos_json(const std::vector<Canonical>& canon, const std::vector<Event>& kept) {
+    const double gap = 1.5;
+    double total = 0;
+    for (const Canonical& c : canon) total += static_cast<double>(c.length);
+    const double span = 360.0 - gap * static_cast<double>(canon.size());
+    std::map<std::string, double> start_angle;  // clockwise degrees from the top
+    std::vector<std::string> arcs, ticks, labels;
+    double angle = 0;
+    for (const Canonical& c : canon) {
+        start_angle[c.name] = angle;
+        const double width = span * static_cast<double>(c.length) / total;
+        plot::JsonObject arc;
+        arc.add("name", plot::json_string(c.name));
+        arc.add("theta1", plot::json_number(90.0 - (angle + width)));
+        arc.add("theta2", plot::json_number(90.0 - angle));
+        arcs.push_back(arc.str());
+        plot::JsonObject label;
+        label.add("name", plot::json_string(c.name));
+        label.add("angle", plot::json_number(90.0 - (angle + width / 2)));
+        labels.push_back(label.str());
+        for (std::int64_t mb = 0; mb * 1000000 <= c.length; mb += 25) {
+            plot::JsonObject t;
+            t.add("angle", plot::json_number(90.0 - (angle + span * static_cast<double>(mb) * 1e6 / total)));
+            t.add("label", plot::json_string(mb % 50 == 0 && mb > 0 ? std::to_string(mb) : ""));
+            ticks.push_back(t.str());
+        }
+        angle += width + gap;
+    }
+    const auto theta = [&](const std::string& chrom, std::int64_t pos) {
+        return (90.0 - (start_angle.at(chrom) + span * static_cast<double>(pos) / total)) * M_PI / 180.0;
+    };
+    const double radius = 0.9;
+    std::vector<std::string> chords, inner, dots;
+    for (const Event& e : kept) {
+        if (!start_angle.count(e.chrom1) || !start_angle.count(e.chrom2)) continue;
+        if (is_trans(e) || e.size.value_or(0) >= kCircosChordLimit) {
+            const double a0 = theta(e.chrom1, e.pos1), a1 = theta(e.chrom2, e.pos2);
+            const double x0 = radius * std::cos(a0), y0 = radius * std::sin(a0);
+            const double x1 = radius * std::cos(a1), y1 = radius * std::sin(a1);
+            plot::JsonObject c;
+            c.add("points", plot::json_numbers({x0, y0, 0.12 * (x0 + x1), 0.12 * (y0 + y1), x1, y1}));
+            c.add("layer", plot::json_string(layer_name(e)));
+            c.add("width", plot::json_number(std::isnan(e.support) ? 1.2
+                                                                   : std::min(3.5, 0.7 + 0.5 * std::log2(1.0 + e.support))));
+            chords.push_back(c.str());
+        } else if (!e.small_table) {
+            plot::JsonObject t;
+            t.add("angle", plot::json_number(theta(e.chrom1, (e.pos1 + e.pos2) / 2) * 180.0 / M_PI));
+            t.add("type", plot::json_string(kTypeClasses[static_cast<std::size_t>(e.type_class)]));
+            inner.push_back(t.str());
+        }
+        if (e.small_table) {
+            plot::JsonObject d;
+            d.add("angle", plot::json_number(theta(e.chrom1, e.pos1) * 180.0 / M_PI));
+            d.add("label", plot::json_string(e.type_raw + " " + fmt_int(static_cast<std::int64_t>(e.length)) + " bp"));
+            dots.push_back(d.str());
+        }
+    }
+    plot::JsonObject o;
+    o.add("arcs", plot::json_list(arcs));
+    o.add("ticks", plot::json_list(ticks));
+    o.add("labels", plot::json_list(labels));
+    o.add("chords", plot::json_list(chords));
+    o.add("inner", plot::json_list(inner));
+    o.add("dots", plot::json_list(dots));
+    return o.str();
+}
+
+std::string karyogram_json(const std::vector<Canonical>& canon, const std::vector<Event>& kept) {
+    std::vector<std::string> chroms, ticks, dots;
+    std::set<std::string> names;
+    for (const Canonical& c : canon) {
+        names.insert(c.name);
+        plot::JsonObject o;
+        o.add("name", plot::json_string(c.name));
+        o.add("length", plot::json_number(static_cast<double>(c.length) / 1e6));
+        chroms.push_back(o.str());
+    }
+    const auto tick = [&](const std::string& chrom, std::int64_t pos, const Event& e) {
+        plot::JsonObject t;
+        t.add("chrom", plot::json_string(chrom));
+        t.add("position", plot::json_number(static_cast<double>(pos) / 1e6));
+        t.add("type", plot::json_string(kTypeClasses[static_cast<std::size_t>(e.type_class)]));
+        t.add("size_class", plot::json_int(size_class(e)));
+        return t.str();
+    };
+    for (const Event& e : kept) {
+        if (e.small_table) {
+            if (!names.count(e.chrom1)) continue;
+            plot::JsonObject d;
+            d.add("chrom", plot::json_string(e.chrom1));
+            d.add("position", plot::json_number(static_cast<double>(e.pos1) / 1e6));
+            d.add("label", plot::json_string(e.type_raw + " " + fmt_int(static_cast<std::int64_t>(e.length)) + " bp"));
+            dots.push_back(d.str());
+            continue;
+        }
+        if (names.count(e.chrom1)) ticks.push_back(tick(e.chrom1, e.pos1, e));
+        if (names.count(e.chrom2)) ticks.push_back(tick(e.chrom2, e.pos2, e));
+    }
+    plot::JsonObject o;
+    o.add("chromosomes", plot::json_list(chroms));
+    o.add("ticks", plot::json_list(ticks));
+    o.add("dots", plot::json_list(dots));
+    o.add("size_classes", plot::json_strings(std::vector<std::string>(kSizeClasses.begin(), kSizeClasses.end())));
+    o.add("types", plot::json_strings(std::vector<std::string>(kTypeClasses.begin(), kTypeClasses.end())));
+    return o.str();
+}
+
+}  // namespace
+
+int main(int argc, char** argv) {
+    const Arguments args = parse_arguments(argc, argv);
+    if (args.threads < 1) {
+        std::fprintf(stderr, "hicPlotSV: --threads must be at least 1\n");
+        return 1;
+    }
+    if (const int refused = plot::preflight("hicPlotSV", !args.plot_data.has_value()); refused != 0) {
+        return refused;
+    }
+    try {
+        Matrix matrix(args.matrix);
+        std::vector<Event> all = read_sv_events(args.svs);
+        if (args.small_variants) {
+            std::vector<Event> small = read_small_events(*args.small_variants);
+            all.insert(all.end(), small.begin(), small.end());
+        }
+        std::vector<Event> kept, skipped;
+        for (Event& e : all) {
+            if (!prepare(e, matrix)) {
+                e.status = "chromosome_not_in_matrix";
+                skipped.push_back(e);
+            } else if (e.layer != "matrix_only" && !std::isnan(e.support) && e.support < args.min_support) {
+                e.status = "below_minSupport";
+                skipped.push_back(e);
+            } else {
+                kept.push_back(e);
+            }
+        }
+        std::stable_sort(kept.begin(), kept.end(), before);
+        // Identifiers and file names, unique.
+        std::set<std::string> used_ids, used_files;
+        int generated = 0;
+        for (Event& e : kept) {
+            if (e.id.empty() || e.id == "NA") {
+                e.id = (e.small_table ? "small_" : "sv_") + sanitize(e.chrom1) + "_" + std::to_string(e.pos1) +
+                       (e.small_table ? "" : "_" + sanitize(e.chrom2) + "_" + std::to_string(e.pos2));
+                ++generated;
+            }
+            std::string unique = e.id;
+            for (int n = 2; used_ids.count(unique); ++n) unique = e.id + "_" + std::to_string(n);
+            used_ids.insert(unique);
+            e.id = unique;
+            e.file = sanitize(e.id);
+            std::string file = e.file;
+            for (int n = 2; used_files.count(file); ++n) file = e.file + "_" + std::to_string(n);
+            used_files.insert(file);
+            e.file = file + ".pdf";
+        }
+        std::vector<std::size_t> selected;
+        for (std::size_t i = 0; i < kept.size() && static_cast<std::int64_t>(i) < args.max_events; ++i) {
+            selected.push_back(i);
+            kept[i].page = kFirstEventPage + static_cast<int>(i);
+        }
+        for (std::size_t i = selected.size(); i < kept.size(); ++i) kept[i].status = "above_maxEvents";
+
+        fs::create_directories(fs::path(args.out_folder) / "events");
+
+        // Panels.
+        const std::vector<Canonical> canon = canonical_chromosomes(matrix);
+        std::vector<std::vector<float>> crop_data;  // per event 2 * 6400
+        std::vector<std::string> event_json;
+        for (const std::size_t index : selected) {
+            const Event& e = kept[index];
+            const bool diagonal = !is_trans(e) && (e.small_table || std::llabs(e.pos2 - e.pos1) < kDiagonalLimit);
+            const std::int64_t span = std::max<std::int64_t>(e.pos2 - e.pos1, e.small_table ? static_cast<std::int64_t>(e.length) : 0);
+            const std::int64_t res_a = diagonal ? matrix.diagonal_resolution(span) : matrix.nearest(kFocusResolution);
+            const std::int64_t res_b = matrix.nearest(kContextResolution);
+            const int slot = static_cast<int>(crop_data.size());
+            std::vector<double> a, b;
+            const std::string panel_a = panel_json(matrix, e, res_a, diagonal, slot * 2, a);
+            const std::string panel_b = panel_json(matrix, e, res_b, diagonal, slot * 2 + 1, b);
+            const LogScale scale = log_transform({&a, &b}, 0.02, 0.995);
+            std::vector<float> both;
+            for (const double v : a) both.push_back(static_cast<float>(v));
+            for (const double v : b) both.push_back(static_cast<float>(v));
+            crop_data.push_back(std::move(both));
+
+            plot::JsonObject ev;
+            ev.add("id", plot::json_string(e.id));
+            ev.add("file", plot::json_string(e.file));
+            ev.add("page", plot::json_int(e.page));
+            ev.add("title", plot::json_string(e.id + "   " + (e.type_raw.empty() ? "event" : e.type_raw) + "   " +
+                                              event_title_coordinates(e)));
+            ev.add("layer", plot::json_string(layer_name(e)));
+            ev.add("panel_a", panel_a);
+            ev.add("panel_b", panel_b);
+            ev.add("vmin", plot::json_number(scale.vmin));
+            ev.add("vmax", plot::json_number(scale.vmax));
+            ev.add("evidence", evidence_json(e, res_a));
+            ev.add("stats", e.stats.empty() ? "null" : stats_json(e));
+            ev.add("schematic", is_small(e) ? schematic_json(e) : "null");
+            event_json.push_back(ev.str());
+        }
+        std::string crops_file;
+        std::vector<std::string> temporary;
+        if (!crop_data.empty()) {
+            std::vector<float> flat;
+            for (const auto& c : crop_data) flat.insert(flat.end(), c.begin(), c.end());
+            crops_file = plot::temporary_file();
+            plot::write_npy_raw(crops_file, "<f4",
+                                {static_cast<std::int64_t>(crop_data.size() * 2), kWindow, kWindow}, flat.data(),
+                                flat.size() * sizeof(float));
+            temporary.push_back(crops_file);
+        }
+
+        // Counts.
+        std::vector<std::vector<std::vector<std::int64_t>>> counts(
+            3, std::vector<std::vector<std::int64_t>>(6, std::vector<std::int64_t>(6, 0)));
+        for (const Event& e : kept) {
+            ++counts[static_cast<std::size_t>(layer_rank(e.layer))][static_cast<std::size_t>(e.type_class)]
+                    [static_cast<std::size_t>(size_class(e))];
+        }
+        std::vector<std::string> count_rows;
+        // Columns of the table: both, read_only, matrix_only (kLayers order is
+        // matrix_only, both, read_only).
+        std::array<std::int64_t, 3> totals = {0, 0, 0};
+        for (std::size_t t = 0; t < 6; ++t) {
+            for (std::size_t s = 0; s < 6; ++s) {
+                const std::array<std::int64_t, 3> cell = {counts[1][t][s], counts[2][t][s], counts[0][t][s]};
+                const std::int64_t sum = cell[0] + cell[1] + cell[2];
+                if (sum == 0) continue;
+                count_rows.push_back(plot::json_strings({kTypeClasses[t], kSizeClasses[s], std::to_string(cell[0]),
+                                                         std::to_string(cell[1]), std::to_string(cell[2]),
+                                                         std::to_string(sum)}));
+                for (std::size_t l = 0; l < 3; ++l) totals[l] += cell[l];
+            }
+        }
+        count_rows.push_back(plot::json_strings({"all", "all", std::to_string(totals[0]), std::to_string(totals[1]),
+                                                 std::to_string(totals[2]),
+                                                 std::to_string(totals[0] + totals[1] + totals[2])}));
+        std::vector<std::string> counts_nested;
+        for (std::size_t l = 0; l < 3; ++l) {
+            std::vector<std::string> per_type;
+            for (std::size_t t = 0; t < 6; ++t) per_type.push_back(plot::json_ints(counts[l][t]));
+            counts_nested.push_back(plot::json_list(per_type));
+        }
+
+        GenomeMatrix genome = build_genome_matrix(args, matrix, canon, kept);
+        temporary.push_back(genome.temp_file);
+
+        // events.tsv
+        {
+            std::ofstream out(fs::path(args.out_folder) / "events.tsv");
+            out << "page\tid\tfile\tchrom1\tpos1\tside1\tchrom2\tpos2\tside2\ttype\tsize\tlayer\tsupport\tsource\tstatus\n";
+            const auto write = [&](const Event& e) {
+                out << (e.page > 0 ? std::to_string(e.page) : "NA") << '\t' << (e.id.empty() ? "NA" : e.id) << '\t'
+                    << (e.page > 0 ? "events/" + e.file : "NA") << '\t' << e.chrom1 << '\t' << e.pos1 << '\t' << e.side1
+                    << '\t' << e.chrom2 << '\t' << e.pos2 << '\t' << e.side2 << '\t'
+                    << (e.type_raw.empty() ? "NA" : e.type_raw) << '\t'
+                    << (e.size ? std::to_string(*e.size) : "NA") << '\t' << layer_name(e) << '\t'
+                    << (std::isnan(e.support) ? "NA" : std::to_string(static_cast<std::int64_t>(e.support))) << '\t'
+                    << e.source << '\t' << e.status << '\n';
+            };
+            for (const Event& e : kept) write(e);
+            for (const Event& e : skipped) write(e);
+            if (!out) throw std::runtime_error("cannot write events.tsv");
+        }
+
+        plot::JsonObject data;
+        data.add("outFolder", plot::json_string(args.out_folder));
+        data.add("sampleName", plot::json_string(args.sample_name));
+        data.add("matrix", plot::json_string(args.matrix));
+        data.add("version", plot::json_string(hicx::kVersion));
+        data.add("dpi", plot::json_int(args.dpi));
+        data.add("crops", crops_file.empty() ? "null" : plot::json_string(crops_file));
+        data.add("title_page", [&] {
+            plot::JsonObject t;
+            t.add("header", plot::json_strings({"Type", "Size class", "both", "read_only", "matrix_only", "all"}));
+            t.add("rows", plot::json_list(count_rows));
+            t.add("events", plot::json_int(static_cast<std::int64_t>(kept.size())));
+            t.add("event_pages", plot::json_int(static_cast<std::int64_t>(selected.size())));
+            t.add("skipped", plot::json_int(static_cast<std::int64_t>(skipped.size())));
+            return t.str();
+        }());
+        data.add("circos", circos_json(canon, kept));
+        data.add("genome_matrix", genome.json);
+        data.add("karyogram", karyogram_json(canon, kept));
+        data.add("summary", [&] {
+            plot::JsonObject s;
+            s.add("layers", plot::json_strings({"matrix_only", "both", "read_only"}));
+            s.add("types", plot::json_strings(std::vector<std::string>(kTypeClasses.begin(), kTypeClasses.end())));
+            s.add("size_classes", plot::json_strings(std::vector<std::string>(kSizeClasses.begin(), kSizeClasses.end())));
+            s.add("counts", plot::json_list(counts_nested));
+            return s.str();
+        }());
+        data.add("events", plot::json_list(event_json));
+        data.add("temporary_files", plot::json_strings(temporary));
+        hicx::report_resource_usage("hicPlotSV");
+        return plot::draw("hicPlotSV", data.str(), args.plot_data);
+    } catch (const std::exception& error) {
+        std::fprintf(stderr, "hicPlotSV: %s\n", error.what());
+        return 1;
+    }
+}

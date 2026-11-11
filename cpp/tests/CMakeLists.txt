@@ -305,3 +305,14 @@ target_link_libraries(hicx_roundtrip PRIVATE hicx::core hicx_compile_options)
 # which compares its behaviour with Python's argparse.
 add_executable(hicx_argparse_driver argparse_driver.cpp)
 target_link_libraries(hicx_argparse_driver PRIVATE hicx::core hicx_compile_options)
+
+# hicPlotSV (no Python counterpart, HiCExplorer 4.2): the rectangle read of the
+# matrix layer and an end to end run on a synthetic mcool with weights. The
+# drawing step needs a Python with matplotlib 3.8 (HICX_PLOT_PYTHON).
+add_executable(test_plot_sv test_plot_sv.cpp)
+target_link_libraries(test_plot_sv PRIVATE hicx::core doctest_header hicx_compile_options)
+target_compile_definitions(test_plot_sv PRIVATE
+    HICX_TEST_OUTPUT_DIR="${CMAKE_CURRENT_BINARY_DIR}"
+    HICX_PLOT_SV_EXE="$<TARGET_FILE:hicPlotSV>")
+add_dependencies(test_plot_sv hicPlotSV hicx_plot_package)
+add_test(NAME hicPlotSV_synthetic COMMAND test_plot_sv)
