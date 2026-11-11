@@ -182,7 +182,7 @@ class LongReadSource final : public Source {
 
 // csv.DictReader semantics for the plain tables: comma separated, double quotes
 // around a field, "" inside a quoted field.
-void split_csv(const std::string& line, std::vector<std::string>& fields) {
+void split_quoted(const std::string& line, std::vector<std::string>& fields) {
     fields.clear();
     std::string field;
     bool quoted = false;
@@ -211,7 +211,30 @@ void split_csv(const std::string& line, std::vector<std::string>& fields) {
     fields.push_back(std::move(field));
 }
 
-std::int64_t to_integer(const std::string& text, const char* column) {
+// The fields of a line as views. A line without quotes (all lines of the
+// published tables) is cut in place; `storage` holds the unquoted fields of the
+// other lines and must outlive the views.
+void split_csv(const std::string& line, std::vector<std::string_view>& fields, std::vector<std::string>& storage) {
+    fields.clear();
+    if (line.find('"') == std::string::npos) {
+        std::size_t begin = 0;
+        while (true) {
+            const std::size_t end = line.find(',', begin);
+            if (end == std::string::npos) {
+                fields.emplace_back(line.data() + begin, line.size() - begin);
+                return;
+            }
+            fields.emplace_back(line.data() + begin, end - begin);
+            begin = end + 1;
+        }
+    }
+    split_quoted(line, storage);
+    for (const std::string& f : storage) {
+        fields.emplace_back(f);
+    }
+}
+
+std::int64_t to_integer(std::string_view text, const char* column) {
     std::int64_t value = 0;
     std::size_t begin = 0;
     std::size_t end = text.size();
@@ -226,7 +249,7 @@ std::int64_t to_integer(const std::string& text, const char* column) {
     }
     const auto result = std::from_chars(text.data() + begin, text.data() + end, value);
     if (result.ec != std::errc() || result.ptr != text.data() + end) {
-        fail(std::string("Pore-C table: '") + text + "' in column " + column + " is not an integer");
+        fail(std::string("Pore-C table: '") + std::string(text) + "' in column " + column + " is not an integer");
     }
     return value;
 }
@@ -257,11 +280,6 @@ class TableSource final : public Source {
     }
 
   private:
-    struct Row {
-        std::string name;
-        Fragment fragment;
-    };
-
     void open_next() {
         reader_ = std::make_unique<text::LineReader>(files_[file_index_++]);
         std::string header;
@@ -273,7 +291,7 @@ class TableSource final : public Source {
             header.pop_back();
         }
         std::vector<std::string> columns;
-        split_csv(header, columns);
+        split_quoted(header, columns);
         const auto find = [&](const char* column, bool required) {
             for (std::size_t i = 0; i < columns.size(); ++i) {
                 if (columns[i] == column) {
@@ -298,29 +316,33 @@ class TableSource final : public Source {
         column_count_ = columns.size();
     }
 
-    std::int32_t chrom_id(const std::string& name) {
-        auto found = ids_.find(name);
+    std::int32_t chrom_id(std::string_view name) {
+        if (name == last_chrom_) {
+            return last_chrom_id_;
+        }
+        const std::string key(name);
+        auto found = ids_.find(key);
         if (found == ids_.end()) {
-            found = ids_.emplace(name, static_cast<std::int32_t>(names_->size())).first;
+            found = ids_.emplace(key, static_cast<std::int32_t>(names_->size())).first;
             auto copy = std::make_shared<NameList>(*names_);
-            copy->push_back(name);
+            copy->push_back(key);
             names_ = copy;
         }
+        last_chrom_ = key;
+        last_chrom_id_ = found->second;
         return found->second;
     }
 
-    Row parse(const std::vector<std::string>& f) {
+    // Parses the fields into a fragment; returns the read name (a view into the fields).
+    std::string_view parse(const std::vector<std::string_view>& f, Fragment& g) {
         if (f.size() < column_count_) {
             fail("Pore-C table: a row has fewer fields than the header");
         }
-        Row row;
-        row.name = f[static_cast<std::size_t>(column_name_)];
-        Fragment& g = row.fragment;
         g.read_start = static_cast<std::int32_t>(to_integer(f[static_cast<std::size_t>(column_read_start_)], "read_start"));
         g.read_end = static_cast<std::int32_t>(to_integer(f[static_cast<std::size_t>(column_read_end_)], "read_end"));
-        const std::string& strand = f[static_cast<std::size_t>(column_strand_)];
+        const std::string_view strand = f[static_cast<std::size_t>(column_strand_)];
         if (strand != "+" && strand != "-") {
-            fail("Pore-C table: strand '" + strand + "' is neither + nor -");
+            fail("Pore-C table: strand '" + std::string(strand) + "' is neither + nor -");
         }
         g.plus = strand == "+";
         g.chrom = chrom_id(f[static_cast<std::size_t>(column_chrom_)]);
@@ -332,18 +354,19 @@ class TableSource final : public Source {
             g.left_dist = static_cast<std::int32_t>(to_integer(f[static_cast<std::size_t>(column_left_)], "LvdF_pdist"));
             g.right_dist = static_cast<std::int32_t>(to_integer(f[static_cast<std::size_t>(column_right_)], "RvdF_pdist"));
         }
-        return row;
+        return f[static_cast<std::size_t>(column_name_)];
     }
 
     // The next molecule: consecutive rows with one read name inside a file.
     bool next(std::string& name, std::vector<Fragment>& fragments) {
         fragments.clear();
         if (has_look_) {
-            name = look_.name;
-            fragments.push_back(look_.fragment);
+            name = look_name_;
+            fragments.push_back(look_);
             has_look_ = false;
         }
-        std::vector<std::string> fields;
+        std::vector<std::string_view> fields;
+        std::vector<std::string> storage;
         while (true) {
             if (!reader_) {
                 if (file_index_ >= files_.size()) {
@@ -365,15 +388,19 @@ class TableSource final : public Source {
             if (line_.empty()) {
                 continue;
             }
-            split_csv(line_, fields);
-            Row row = parse(fields);
-            if (!fragments.empty() && row.name != name) {
-                look_ = std::move(row);
+            split_csv(line_, fields, storage);
+            Fragment fragment;
+            const std::string_view row_name = parse(fields, fragment);
+            if (!fragments.empty() && row_name != name) {
+                look_name_ = std::string(row_name);
+                look_ = fragment;
                 has_look_ = true;
                 return true;
             }
-            name = row.name;
-            fragments.push_back(row.fragment);
+            if (fragments.empty()) {
+                name.assign(row_name);
+            }
+            fragments.push_back(fragment);
         }
     }
 
@@ -385,8 +412,11 @@ class TableSource final : public Source {
     std::string line_;
     NameListPtr names_;
     std::unordered_map<std::string, std::int32_t> ids_;
-    Row look_;
+    std::string look_name_;
+    Fragment look_;
     bool has_look_ = false;
+    std::string last_chrom_;
+    std::int32_t last_chrom_id_ = -1;
     int column_name_ = -1, column_read_start_ = -1, column_read_end_ = -1, column_strand_ = -1;
     int column_chrom_ = -1, column_start_ = -1, column_end_ = -1, column_mapq_ = -1;
     int column_left_ = -1, column_right_ = -1;
@@ -412,7 +442,7 @@ struct BatchOutput {
     std::array<std::int64_t, 256> edges{};
     std::int64_t trivial = 0;
     std::array<std::int64_t, 11> loci{};
-    std::string walks;
+    std::string walks;     // text, then one gzip member (compressed by the worker)
     std::vector<JunctionObservation> observations;
     std::vector<ObsInfo> info;
     std::vector<KeptWalk> kept;
@@ -679,8 +709,10 @@ MoleculeWalkResult run_molecule_walks(const MoleculeWalkOptions& o) {
         ctx.read_motif = false;
     }
 
-    text::TextWriter walks(o.out_prefix + ".walks.tsv.gz", true);
-    walks.write(std::string("molecule\tn_loci\twalk\n"));
+    // The walks file is a sequence of gzip members: the header and one member per
+    // batch, compressed by the worker that made the batch.
+    text::TextWriter walks(o.out_prefix + ".walks.tsv.gz", false);
+    walks.write(text::gzip_member("molecule\tn_loci\twalk\n"));
 
     MoleculeWalkResult result;
     std::array<std::int64_t, 256> edge_totals{};
@@ -710,7 +742,12 @@ MoleculeWalkResult run_molecule_walks(const MoleculeWalkOptions& o) {
         auto next = std::async(std::launch::async, read_round);
         std::vector<BatchOutput> outputs(current.size());
         try {
-            parallel_for(current.size(), o.threads, [&](std::size_t i) { process_batch(ctx, current[i], outputs[i]); });
+            parallel_for(current.size(), o.threads, [&](std::size_t i) {
+                process_batch(ctx, current[i], outputs[i]);
+                if (!outputs[i].walks.empty()) {
+                    outputs[i].walks = text::gzip_member(outputs[i].walks);
+                }
+            });
         } catch (...) {
             next.wait();
             throw;

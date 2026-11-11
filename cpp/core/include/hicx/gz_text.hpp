@@ -16,6 +16,11 @@
 
 namespace hicx::text {
 
+// One complete gzip member (RFC 1952) holding `data`. Members can be
+// concatenated into a valid gzip file, which is how a writer with several
+// threads compresses independent blocks (gzip.open and zcat read all members).
+[[nodiscard]] std::string gzip_member(const std::string& data, int level = 9);
+
 class LineReader {
   public:
     // Throws std::runtime_error when the file cannot be opened.

@@ -14,6 +14,26 @@ namespace {
 
 }  // namespace
 
+std::string gzip_member(const std::string& data, int level) {
+    z_stream stream{};
+    if (deflateInit2(&stream, level, Z_DEFLATED, 15 + 16, 8, Z_DEFAULT_STRATEGY) != Z_OK) {
+        fail("cannot initialise gzip compression");
+    }
+    std::string out(deflateBound(&stream, static_cast<uLong>(data.size())) + 32, '\0');
+    stream.next_in = reinterpret_cast<Bytef*>(const_cast<char*>(data.data()));
+    stream.avail_in = static_cast<uInt>(data.size());
+    stream.next_out = reinterpret_cast<Bytef*>(out.data());
+    stream.avail_out = static_cast<uInt>(out.size());
+    const int status = deflate(&stream, Z_FINISH);
+    const std::size_t produced = out.size() - stream.avail_out;
+    deflateEnd(&stream);
+    if (status != Z_STREAM_END) {
+        fail("gzip compression failed");
+    }
+    out.resize(produced);
+    return out;
+}
+
 LineReader::LineReader(const std::string& path) : path_(path) {
     // zlib's gz layer reads an uncompressed stream verbatim, so one code path
     // covers both.

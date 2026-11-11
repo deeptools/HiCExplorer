@@ -61,7 +61,7 @@ With `--outFilePrefix PREFIX` the tool writes four files.
 
 `PREFIX.junction_pairs.tsv` has the columns `id1`, `id2`, `molecules`, `median_segments_between` and `median_bp_between`.
 
-The summary of the counts is printed on standard output. The four files do not depend on `--threads` or `--batchSize`.
+The summary of the counts is printed on standard output. The content of the four files does not depend on `--threads` or `--batchSize`. The walks file is written as one gzip member per batch of molecules, compressed by the thread that made the batch, so its bytes depend on `--batchSize` but not on `--threads`.
 
 ## Required arguments
 
@@ -85,7 +85,7 @@ The summary of the counts is printed on standard output. The four files do not d
 | `--minSupport MINSUPPORT` | Minimum number of distinct molecules of a called junction. (Default: 2). |
 | `--resolution RESOLUTION` | Bin size of the junction contacts. (Default: 10000). |
 | `--maxMolecules MAXMOLECULES` | Stop after this many molecules; 0 reads all. (Default: 0). |
-| `--batchSize BATCHSIZE` | Molecules per task. The output does not depend on it. (Default: 2000). |
+| `--batchSize BATCHSIZE` | Molecules per task and per gzip member of the walks file. The content of the output does not depend on it. (Default: 2000). |
 | `--threads THREADS, -t THREADS` | Number of threads. (Default: 4). |
 
 ## Examples

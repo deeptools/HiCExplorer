@@ -11,7 +11,8 @@
 #  1. --help-json succeeds and looks like a tool spec.
 #  2. Every library equals the prototype's four outputs (the walks file after
 #     decompression), at --threads 1 and 4 and for a batch size of 7 molecules.
-#  3. The compressed walks file is byte-identical for every thread count.
+#  3. The compressed walks file is byte-identical for every thread count (the
+#     gzip members follow the batches, so it depends on --batchSize only).
 #  4. Mate files out of order, a Pore-C table without pdist columns and without
 #     --reference, two input kinds at once and an unknown enzyme fail.
 #
@@ -54,8 +55,8 @@ run_case() {
         done
         if [ -z "$first" ]; then
             first=$pre
-        else
-            expect "$name threads=$threads batch=$batch: compressed walks identical to the first run" \
+        elif [ "$batch" = 2000 ]; then
+            expect "$name threads=$threads batch=$batch: compressed walks identical to the 1 thread run" \
                 cmp -s "$pre.walks.tsv.gz" "$first.walks.tsv.gz"
         fi
     done

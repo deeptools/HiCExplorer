@@ -96,7 +96,8 @@ const char* const kHelp =
     "  --maxMolecules MAXMOLECULES\n"
     "                        Stop after this many molecules; 0 reads all. (Default: 0).\n"
     "  --batchSize BATCHSIZE\n"
-    "                        Molecules per task. The output does not depend on it.\n"
+    "                        Molecules per task and per gzip member of the walks file.\n"
+    "                        The content of the output does not depend on it.\n"
     "                        (Default: 2000).\n"
     "  --threads THREADS, -t THREADS\n"
     "                        Number of threads to use. (Default: 4).\n"
@@ -155,7 +156,7 @@ int main(int argc, char** argv) {
     optional.add({"--batchSize"})
         .type("int")
         .default_value(2000)
-        .help("Molecules per task; the output does not depend on it.");
+        .help("Molecules per task and per gzip member of the walks file.");
     optional.add({"--threads", "-t"}).type("int").default_value(4).help("Number of threads to use.");
     optional.add({"--help", "-h"}).action(cli::Action::Help).help("show this help message and exit");
     optional.add({"--version"}).version(std::string("%(prog)s ") + hicx::kVersion);
