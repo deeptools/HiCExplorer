@@ -110,6 +110,17 @@
             "reason": "No Python counterpart: new in 4.2, the read level junction caller of the Hi-C discarded reads work (caller/call_junctions.py there is the oracle; the equivalence script lives in that repository, tests/equiv_cpp_junctions.py) and the ctest hicFindJunctions_cli. tool_specs.py checks the structure of its spec only."
         }
     ],
+    "hicMoleculeWalks": [
+        {
+            "where": "",
+            "dest": "",
+            "fields": [
+                "tool"
+            ],
+            "kind": "cpp_only_tool",
+            "reason": "No Python counterpart: new in 4.2, the molecule walks of the Hi-C discarded reads work (caller/molecule_walks.py there is the oracle; the equivalence script lives in that repository, tests/equiv_cpp_walks.py) and the ctest hicMoleculeWalks_cli. tool_specs.py checks the structure of its spec only."
+        }
+    ],
     "hicArrowhead": [
         {
             "where": "",

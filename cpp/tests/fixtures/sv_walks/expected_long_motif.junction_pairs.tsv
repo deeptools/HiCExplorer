@@ -1,0 +1,11 @@
+id1	id2	molecules	median_segments_between	median_bp_between
+J5	J6	1	1	24
+J6	J7	1	1	85
+J10	J7	1	2	451
+J13	J16	1	1	94
+J14	J16	1	1	283
+J17	J18	1	2	251
+J19	J3	1	1	267
+J25	J9	1	2	517
+J15	J26	1	1	99
+J24	J27	1	1	174

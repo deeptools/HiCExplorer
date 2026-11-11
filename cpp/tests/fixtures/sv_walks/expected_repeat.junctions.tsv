@@ -1,0 +1,16 @@
+#edge==98 molecules=50 loci_per_molecule=2:18,3:16,4:16
+chrom1	pos1	side1	chrom2	pos2	side2	type	support_dedup	support_reads	gap	partners1	partners2	id	multiway
+chr1	5537	L	chr10	20020	L	interchromosomal	9	9	0	1	4	J8	7
+chr10	3396	L	chr2	8011	L	interchromosomal	8	8	0	2	6	J14	8
+chr10	19615	R	chrX	9015	R	interchromosomal	6	6	0	1	2	J10	6
+chr10	2977	R	chrM	15210	L	interchromosomal	6	6	0	7	1	J12	6
+chr1	40983	R	chr2	29644	R	interchromosomal	5	5	0	4	1	J2	0
+chr1	49989	R	chr2	7506	R	interchromosomal	5	5	0	4	1	J4	5
+chr10	19713	R	chrX	8983	R	interchromosomal	5	5	0	1	1	J11	5
+chr1	5377	L	chr10	20008	L	interchromosomal	4	4	0	1	4	J7	2
+chr10	19474	R	chrX	9024	R	interchromosomal	4	4	0	1	2	J9	4
+chr10	2985	R	chrM	15349	L	interchromosomal	4	4	0	7	1	J13	4
+chr1	40979	R	chr2	29780	R	interchromosomal	3	3	0	4	1	J1	0
+chr1	40988	R	chr2	29522	R	interchromosomal	3	3	0	4	1	J3	0
+chr1	49995	R	chr2	7838	R	interchromosomal	3	3	0	4	1	J5	3
+chr1	49996	R	chr2	7780	R	interchromosomal	3	3	0	4	1	J6	3

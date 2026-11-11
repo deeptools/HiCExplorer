@@ -1,0 +1,5 @@
+id	side	chrom	bin_start	segments
+J1	B	chr2	0	3
+J1	B	chr3	0	3
+J2	A	chr1	0	3
+J2	A	chr2	0	3

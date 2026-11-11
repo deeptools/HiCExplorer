@@ -37,6 +37,7 @@ set(HICX_TOOLS
     hicCreateThresholdFile
     hicFindRestSite
     hicFindJunctions
+    hicMoleculeWalks
     hicMergeLoops
     hicNormalize
     hicQuickQC

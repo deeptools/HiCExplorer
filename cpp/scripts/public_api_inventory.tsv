@@ -248,6 +248,9 @@ hicexplorer.hicMergeTADbins	def	parse_arguments(args=None)	4	C++-backed (runs/re
 hicexplorer.hicMergeTADbins	def	merge_tad_bins(hic, boundary_id_list, filename)	9	C++-backed (hicexplorer._hicx)	
 hicexplorer.hicMergeTADbins	def	get_boundary_bin_id(hic, bed_fh)	7	C++-backed (hicexplorer._hicx)	
 hicexplorer.hicMergeTADbins	def	main(args=None)	4	C++-backed (runs/reads the executable)	
+hicexplorer.hicMoleculeWalks	module		13		cpp/tools/hicMoleculeWalks.cpp
+hicexplorer.hicMoleculeWalks	def	parse_arguments(args=None)	4	C++-backed (runs/reads the executable)	
+hicexplorer.hicMoleculeWalks	def	main(args=None)	4	C++-backed (runs/reads the executable)	
 hicexplorer.hicNormalize	module		28		cpp/tools/hicNormalize.cpp
 hicexplorer.hicNormalize	def	parse_arguments(args=None)	4	C++-backed (runs/reads the executable)	
 hicexplorer.hicNormalize	def	main(args=None)	4	C++-backed (runs/reads the executable)	
