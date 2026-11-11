@@ -358,6 +358,7 @@ struct Block {
     int64_t row0 = 0, col0 = 0, nr = 0, nc = 0;
     std::vector<Sums> prefix;  // (nr + 1) * (nc + 1)
     std::vector<Sums> cells;   // optional, nr * nc
+    std::vector<float> obs_cell, exp_cell;  // optional compact cells (O, E), nr * nc
 
     [[nodiscard]] const Sums& at(int64_t r, int64_t c) const {
         return prefix[static_cast<size_t>(r * (nc + 1) + c)];
@@ -384,7 +385,7 @@ double expected_at(const Resolution& rd, int ca, int cb, int64_t i, int64_t j) {
 // Rows [r0, r1) of chromosome ca, columns [c0, c1) of chromosome cb (global bins), ca <= cb.
 // For a chromosome with itself only the upper triangle carries pixels.
 Block build_block(const Resolution& rd, int ca, int cb, int64_t r0, int64_t r1, int64_t c0, int64_t c1,
-                  bool keep_cells) {
+                  bool keep_cells, bool keep_oe = false) {
     Block b;
     b.row0 = r0;
     b.col0 = c0;
@@ -401,6 +402,10 @@ Block build_block(const Resolution& rd, int ca, int cb, int64_t r0, int64_t r1, 
             }
         });
     if (keep_cells) b.cells.assign(static_cast<size_t>(b.nr * b.nc), Sums{});
+    if (keep_oe) {
+        b.obs_cell.assign(static_cast<size_t>(b.nr * b.nc), 0.0F);
+        b.exp_cell.assign(static_cast<size_t>(b.nr * b.nc), 0.0F);
+    }
     for (int64_t r = 0; r < b.nr; ++r) {
         const int64_t gi = r0 + r;
         for (int64_t c = 0; c < b.nc; ++c) {
@@ -414,6 +419,10 @@ Block build_block(const Resolution& rd, int ca, int cb, int64_t r0, int64_t r1, 
                 s.v = 1.0;
             }
             if (keep_cells) b.cells[static_cast<size_t>(r * b.nc + c)] = s;
+            if (keep_oe) {
+                b.obs_cell[static_cast<size_t>(r * b.nc + c)] = static_cast<float>(s.o);
+                b.exp_cell[static_cast<size_t>(r * b.nc + c)] = static_cast<float>(s.e);
+            }
             s = s + b.prefix[static_cast<size_t>(r * (b.nc + 1) + c + 1)] +
                 b.prefix[static_cast<size_t>((r + 1) * (b.nc + 1) + c)] -
                 b.prefix[static_cast<size_t>(r * (b.nc + 1) + c)];
@@ -585,10 +594,12 @@ double rho_from_cells(const Block& block, int64_t gi, int64_t gj, int sa, int sb
     const int64_t c0 = sb == kL ? gj - n : gj;
     for (int64_t r = r0; r < r0 + n; ++r) {
         for (int64_t k = c0; k < c0 + n; ++k) {
-            const Sums& cell = block.cells[static_cast<size_t>((r - block.row0) * block.nc + (k - block.col0))];
-            if (cell.v > 0 && cell.e > 0) {
+            const size_t at = static_cast<size_t>((r - block.row0) * block.nc + (k - block.col0));
+            const double cell_o = block.cells.empty() ? block.obs_cell[at] : block.cells[at].o;
+            const double cell_e = block.cells.empty() ? block.exp_cell[at] : block.cells[at].e;
+            if (cell_e > 0) {
                 dist.push_back(static_cast<double>((sa == kL ? gi - 1 - r : r - gi) + (sb == kL ? gj - 1 - k : k - gj)));
-                ratio.push_back(cell.o / cell.e);
+                ratio.push_back(cell_o / cell_e);
             }
         }
     }
@@ -604,15 +615,6 @@ double corner_rank(const Decision& d, double rho) {
     return d.z * (1.0 - excess) * -rho;
 }
 
-double corner_rho(const Resolution& rd, const Candidate& c, int n) {
-    const int64_t fa = rd.first(static_cast<size_t>(c.ca));
-    const int64_t fb = rd.first(static_cast<size_t>(c.cb));
-    const int64_t r0 = fa + (c.sa == kL ? c.i - n : c.i);
-    const int64_t c0 = fb + (c.sb == kL ? c.j - n : c.j);
-    const Block block = build_block(rd, c.ca, c.cb, r0, r0 + n, c0, c0 + n, true);
-    return rho_from_cells(block, fa + c.i, fb + c.j, c.sa, c.sb, n);
-}
-
 std::vector<Candidate> discover_pair(const Config& cfg, const Resolution& rd, int ca, int cb) {
     const int n = rd.n;
     const int64_t fa = rd.first(static_cast<size_t>(ca));
@@ -625,7 +627,7 @@ std::vector<Candidate> discover_pair(const Config& cfg, const Resolution& rd, in
         fail("matrix-only detection at " + std::to_string(rd.res) +
              " bp would need a dense block of more than 8e7 pixels; use a coarser resolution or --noDetect");
     }
-    const Block block = build_block(rd, ca, cb, fa, fa + na, fb, fb + nb, false);
+    const Block block = build_block(rd, ca, cb, fa, fa + na, fb, fb + nb, false, true);
     const int64_t min_gap = ca == cb ? std::max<int64_t>(2 * n, (cfg.opt.min_cis_distance + rd.res - 1) / rd.res) : 0;
     std::array<std::vector<Candidate>, 4> found;
     for (int64_t i = n; i <= na - n; ++i) {
@@ -672,7 +674,7 @@ std::vector<Candidate> discover_pair(const Config& cfg, const Resolution& rd, in
         for (Candidate c : list) {
             // A junction decays away from its corner (rho < 0); a flank of a hot region, or a square
             // that straddles two hot quadrants, does not. The rank is weighted with -rho.
-            const double rho = corner_rho(rd, c, n);
+            const double rho = rho_from_cells(block, fa + c.i, fb + c.j, c.sa, c.sb, n);
             if (!(rho < 0)) continue;
             c.rank = corner_rank(c.decision, rho);
             all.push_back(c);
