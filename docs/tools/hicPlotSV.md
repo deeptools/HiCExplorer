@@ -6,7 +6,9 @@ Figures and a PDF report of structural variants. New in HiCExplorer 4.2 (candida
 usage: hicPlotSV --matrix MATRIX --svs SVS --outFolder OUTFOLDER
                  [--smallVariants SMALLVARIANTS] [--genomeMatrix GENOMEMATRIX]
                  [--sampleName SAMPLENAME] [--maxEvents MAXEVENTS]
-                 [--minSupport MINSUPPORT] [--dpi DPI] [--threads THREADS]
+                 [--minSupport MINSUPPORT] [--genomeMinSupport N]
+                 [--genomeMaxPartners N] [--excludeRegions BED]
+                 [--dpi DPI] [--threads THREADS]
                  [--help] [--version]
 
 Draws the structural variants of a sample: one page per event with the contact matrix
@@ -39,9 +41,18 @@ Optional arguments:
                         Largest number of event pages, taken in the order of the
                         report (default: 200).
   --minSupport MINSUPPORT
-                        Events with read support (unique molecules) below this value
-                        get no page. Events without read support (layer matrix_only)
-                        are not affected (default: 1).
+                        Event pages for every event with at least this read support
+                        (unique molecules), layers both and matrix_only always. Default:
+                        the pages follow the genome page filter.
+  --genomeMinSupport N  Genome wide pages (and, by default, event pages) show read_only
+                        events with at least this read support (default: 10). Layers
+                        both and matrix_only are always included.
+  --genomeMaxPartners N
+                        Genome wide pages show read_only events with at most this
+                        number of partners at either breakend (default: 3).
+  --excludeRegions BED  Regions to hide; events with a breakend inside are hidden from
+                        the genome wide pages, get no event page and are flagged in
+                        events.tsv.
   --dpi DPI             Resolution of the raster parts of the figures (default: 200).
   --threads THREADS, -t THREADS
                         Accepted for compatibility; the output does not depend on it
@@ -78,6 +89,10 @@ Order of the event pages: layer `matrix_only`, `both`, `read_only`; within a lay
 
 Size classes: interchromosomal, below 1 kb, 1 kb to 100 kb, 100 kb to 1 Mb, 1 Mb to 10 Mb, 10 Mb and larger.
 
+## Filter of the genome pages and event pages
+
+The genome wide pages show the layers `both` and `matrix_only` and the `read_only` events with support of at least `--genomeMinSupport` (default 10) and at most `--genomeMaxPartners` partners at either breakend (default 3), without events that have a breakend inside a region of `--excludeRegions`. Event pages follow the same filter unless `--minSupport` is given; at most `--maxEvents` (default 200) pages are written, `matrix_only` and `both` first, then by read support. The caption of every genome page gives the numbers shown and hidden; `events.tsv` has the columns `genome_page` and `flag` (`excluded_region`, `low_confidence`). The pass-through columns `nearby_junctions`, `chain_id`, `haplotype1` and `haplotype2` are shown in the derivative panel when present.
+
 ## Event page
 
 All matrix panels are 80 x 80 bins of log10 balanced contacts with one colour scale per event (2nd to 99.5th percentile of the two panels); bins that are masked or outside the chromosome are grey. Axes are in Mb.
@@ -86,6 +101,8 @@ All matrix panels are 80 x 80 bins of log10 balanced contacts with one colour sc
 - Panel B: the same centres at the resolution nearest to 100 kb.
 - The circle (radius 3 bins) is at the pixel of the breakpoint; the dashed rectangle is the predicted quadrant of 10 bins (resolution up to 25 kb) or 5 bins, drawn for events of at least 1 kb.
 - Panel C: coordinates, type, size, layer, read support, position precision and, for small variants, length, molecules and allele fraction; below the panels the matrix evidence per resolution.
+- Panel D (events of 1 kb and more): summed balanced contacts at the resolution of panel A of the window of 10 (or 5) bins on the kept side of one breakend and on its other side, with every bin of the partner window, against the partner coordinate; once for each breakend. A true junction gives contacts only on the kept side.
+- Panel E (events of 1 kb and more): the joined sequence with the direction of each segment, the coordinates, the read support and the pass-through columns.
 - Panel D (events below 1 kb): the event on the reference, to scale.
 
 ## Notes
