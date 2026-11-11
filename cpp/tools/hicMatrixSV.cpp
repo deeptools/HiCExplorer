@@ -25,7 +25,7 @@ const char* const kUsage =
     "                   [--outBedpe FILE] [--outRanked FILE]\n"
     "                   [--excludeJunctions BEDPE] [--excludeCornerBp BP]\n"
     "                   [--minEndDistance BP] [--secondaryWindow BP]\n"
-    "                   [--minSpread X] [--threads INT] [--help] [--version]\n";
+    "                   [--minSpread X] [--proposalZ Z] [--bandMaxDistance BP] [--bandProposalZ Z] [--threads INT] [--help] [--version]\n";
 
 const char* const kHelp =
     "\n"
@@ -108,6 +108,13 @@ const char* const kHelp =
     "                        the same chromosome pair, in the predicted quadrant of that\n"
     "                        event, is secondary to it (layer matrix_secondary, column\n"
     "                        secondary_of). 0 switches it off. (Default: 10000000).\n"
+    "  --bandMaxDistance BP  Cis candidates between --minCisDistance and BP are also searched at the\n"
+    "                        finest resolution (default 0: off).\n"
+    "  --bandProposalZ Z     With --bandMaxDistance: null z above which a corner of the finest\n"
+    "                        resolution is a candidate although the calibration rejects it\n"
+    "                        (default 0: only calibrated corners).\n"
+    "  --proposalZ Z         Coarse corners with a null z above Z are proposed to the finest\n"
+    "                        resolution, which decides (default 3, 0 off).\n"
     "  --minSpread X         A detected candidate needs this fraction of the rows and\n"
     "                        of the columns of its predicted quadrant above obs/exp\n"
     "                        1.5. (Default: 0.5).\n"
@@ -155,6 +162,9 @@ int main(int argc, char** argv) {
     optional.add({"--excludeCornerBp"}).type("int").default_value(std::int64_t{20000}).help("Pixels this close to the corner are left out of the quadrants.");
     optional.add({"--minEndDistance"}).type("int").default_value(std::int64_t{2000000}).help("Matrix-only candidates with both breakends this close to a chromosome end are subtelomeric.");
     optional.add({"--secondaryWindow"}).type("int").default_value(std::int64_t{10000000}).help("Derivative block of an event for the secondary corners; 0 switches it off.");
+    optional.add({"--bandMaxDistance"}).type("int").default_value(std::int64_t{0}).help("Cis scan at the finest resolution up to this distance; 0 switches it off.");
+    optional.add({"--bandProposalZ"}).type("float").default_value(0.0).help("Like --proposalZ for the band scan.");
+    optional.add({"--proposalZ"}).type("float").default_value(3.0).help("Coarse corners above this null z are proposed to the finest resolution, which decides (0: off).");
     optional.add({"--minSpread"}).type("float").default_value(0.5).help("Smallest fraction of rows and columns of the predicted quadrant above obs/exp 1.5.");
     optional.add({"--threads", "-p"}).type("int").metavar("INT").default_value(std::int64_t{4}).help("Number of threads.");
     optional.add({"--help", "-h"}).action(cli::Action::Help).help("Show this help message and exit.");
@@ -173,6 +183,9 @@ int main(int argc, char** argv) {
     o.min_obs_exp = ns.real("minObsExp");
     o.min_ratio = ns.real("minRatio");
     o.min_spread = ns.real("minSpread");
+    o.band_max_distance = ns.integer("bandMaxDistance");
+    o.band_proposal_z = ns.real("bandProposalZ");
+    o.proposal_z = ns.real("proposalZ");
     o.min_end_distance = ns.integer("minEndDistance");
     o.secondary_window = ns.integer("secondaryWindow");
     o.exclude_corner_bp = ns.integer("excludeCornerBp");

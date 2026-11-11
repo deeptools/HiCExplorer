@@ -929,6 +929,9 @@ struct Candidate {
     double s = 0, t = 0, p = 1, q = 1;
     double oe = 0, ratio = 0, spread = 0;
     double rank = 0;
+    bool band = false;      // found by the cis band scan at the finest resolution
+    bool confident = true;  // accepted by the calibration; else a proposal for the finest resolution
+    double fine_rank = 0;   // the step x decay of the refined corner
     // refined breakends (bp), precision (bp)
     int64_t pos_a = 0, pos_b = 0, precision = 0;
 };
@@ -1021,23 +1024,28 @@ DiscTable make_table(const Hist& h, double fdr) {
     return t;
 }
 
-// All corners of one chromosome pair. Pass 1 (table == nullptr) adds the statistic of every testable
-// corner and orientation to `hist`; pass 2 returns the corners that the calibration accepts.
-std::vector<Candidate> scan_pair(const Config& cfg, const Resolution& rd, int ca, int cb, const RowCache& cache,
-                                 Hist* hist, const DiscTable* table) {
+// The corners of the rectangle [i_lo, i_hi] x [j_lo, j_hi] (bins within the chromosomes; ca == cb: j - i >=
+// min_gap) of one chromosome pair. Pass 1 (table == nullptr) adds the statistic of every testable corner and
+// orientation to `hist`; pass 2 adds to `found` the corners that the calibration accepts (or, for cis, proposes).
+// `block` holds the rows and columns of the rectangle and n bins around it.
+struct CornerScan {
+    const Config& cfg;
+    const Resolution& rd;
+    int ca, cb;
+    int64_t min_gap;
+    Hist* hist;
+    const DiscTable* table;
+    double proposal_z;  // 0: only the corners that the calibration accepts
+};
+
+void scan_corners(const CornerScan& sc, const Block& block, int64_t i_lo, int64_t i_hi, int64_t j_lo, int64_t j_hi,
+                  std::vector<Candidate>& found) {
+    const Config& cfg = sc.cfg;
+    const Resolution& rd = sc.rd;
+    const int ca = sc.ca, cb = sc.cb;
     const int n = rd.n;
     const int64_t fa = rd.first(static_cast<size_t>(ca));
     const int64_t fb = rd.first(static_cast<size_t>(cb));
-    const int64_t na = rd.chrom_bins(static_cast<size_t>(ca));
-    const int64_t nb = rd.chrom_bins(static_cast<size_t>(cb));
-    std::vector<Candidate> out;
-    if (na < 2 * n || nb < 2 * n) return out;
-    if (static_cast<double>(na) * static_cast<double>(nb) > 8.0e7) {
-        fail("matrix-only detection at " + std::to_string(rd.res) +
-             " bp would need a dense block of more than 8e7 pixels; use a coarser resolution or --noDetect");
-    }
-    const Block block = build_block(rd, ca, cb, fa, fa + na, fb, fb + nb, false, table != nullptr, &cache);
-    const int64_t min_gap = ca == cb ? std::max<int64_t>(2 * n, (cfg.opt.min_cis_distance + rd.res - 1) / rd.res) : 0;
     const int kc = rd.k;
     const double half = 0.5 * static_cast<double>(n * n - kc * kc);
     const int trans_class = kPairClass + ca * static_cast<int>(rd.nchrom()) + cb;
@@ -1049,22 +1057,21 @@ std::vector<Candidate> scan_pair(const Config& cfg, const Resolution& rd, int ca
     for (int cls = 0; cls < kClasses; ++cls) {
         const int id = (cls == 0) ? trans_class : cls;
         if ((cls == 0) != (ca != cb)) continue;
-        if (table == nullptr) {
-            std::vector<uint64_t>& v = (*hist)[id];
+        if (sc.table == nullptr) {
+            std::vector<uint64_t>& v = (*sc.hist)[id];
             if (v.empty()) v.assign(kHistBins, 0);
             hist_of[static_cast<size_t>(cls)] = &v;
         } else {
-            first_of[static_cast<size_t>(cls)] = table->first_bin_of(id);
-            const auto fi = table->fit.find(id);
-            if (fi != table->fit.end()) {
+            first_of[static_cast<size_t>(cls)] = sc.table->first_bin_of(id);
+            const auto fi = sc.table->fit.find(id);
+            if (fi != sc.table->fit.end()) {
                 fit_of[static_cast<size_t>(cls)] = &fi->second;
-                q_of[static_cast<size_t>(cls)] = &table->q.at(id);
+                q_of[static_cast<size_t>(cls)] = &sc.table->q.at(id);
             }
         }
     }
-    std::vector<Candidate> found;
-    for (int64_t i = n; i <= na - n; ++i) {
-        for (int64_t j = std::max<int64_t>(n, ca == cb ? i + min_gap : 0); j <= nb - n; ++j) {
+    for (int64_t i = i_lo; i <= i_hi; ++i) {
+        for (int64_t j = std::max<int64_t>(j_lo, ca == cb ? i + sc.min_gap : 0); j <= j_hi; ++j) {
             const std::array<Sums, 4> q = quadrants(block, fa + i, fb + j, n, true, kc);
             double lg[4], oe[4];
             bool ok = true;
@@ -1081,12 +1088,19 @@ std::vector<Candidate> scan_pair(const Config& cfg, const Resolution& rd, int ca
             for (int sa = 0; sa < 2; ++sa) {
                 for (int sb = 0; sb < 2; ++sb) {
                     const double s = lg[sa * 2 + sb];
-                    if (table == nullptr) {
+                    if (sc.table == nullptr) {
                         ++(*hist_of[static_cast<size_t>(cls)])[static_cast<size_t>(hist_bin(s))];
                         continue;
                     }
                     const int bin = hist_bin(s);
-                    if (fit_of[static_cast<size_t>(cls)] == nullptr || bin < first_of[static_cast<size_t>(cls)] || oe[sa * 2 + sb] < cfg.opt.min_obs_exp) continue;
+                    if (fit_of[static_cast<size_t>(cls)] == nullptr || oe[sa * 2 + sb] < cfg.opt.min_obs_exp) continue;
+                    // A corner that the genome-wide calibration accepts is a candidate. A cis corner with a lower
+                    // statistic (--proposalZ) is only proposed: the coarse bins smear a corner and the calibration
+                    // of a distance band is dominated by the structure of the compartments, so the decision on a
+                    // proposal is taken at the finest resolution, with the null of that resolution.
+                    const NullFit& f = *fit_of[static_cast<size_t>(cls)];
+                    const bool confident = bin >= first_of[static_cast<size_t>(cls)];
+                    if (!confident && !(ca == cb && sc.proposal_z > 0 && (s - f.centre) / f.scale >= sc.proposal_z)) continue;
                     const double adj = std::max(oe[(1 - sa) * 2 + sb], oe[sa * 2 + (1 - sb)]);
                     if (oe[sa * 2 + sb] < cfg.opt.min_ratio * adj) continue;
                     Candidate c;
@@ -1097,40 +1111,42 @@ std::vector<Candidate> scan_pair(const Config& cfg, const Resolution& rd, int ca
                     c.sa = sa;
                     c.sb = sb;
                     c.s = s;
-                    const NullFit& f = *fit_of[static_cast<size_t>(cls)];
+                    c.confident = confident;
                     c.t = (s - f.centre) / f.scale;
                     c.p = stats::normal_sf(c.t);
                     c.q = (*q_of[static_cast<size_t>(cls)])[static_cast<size_t>(bin)];
                     c.oe = oe[sa * 2 + sb];
                     c.ratio = adj > 0 ? oe[sa * 2 + sb] / adj : std::numeric_limits<double>::infinity();
+                    // A junction decays away from its corner (rho < 0); a flank of a hot region, or a square that
+                    // straddles two hot quadrants, does not.
+                    const double rho = rho_from_cells(block, fa + i, fb + j, sa, sb, n, kc);
+                    if (!(rho < 0)) continue;
+                    // the enrichment must be spread over the quadrant, not a hot pixel or a narrow stripe
+                    c.spread = spread_of(block, fa + (sa == kL ? i - n : i), fb + (sb == kL ? j - n : j), n, kSpreadLevel, kc, sa, sb);
+                    if (c.confident && c.spread < cfg.opt.min_spread) continue;
+                    // ranking among the candidates of one hot region (not a test): the evidence, the step to the
+                    // adjacent quadrants and the decay from the corner
+                    const double step = c.oe > 1.0 ? 1.0 - std::clamp((c.oe / std::max(c.ratio, 1e-9) - 1.0) / (c.oe - 1.0), 0.0, 1.0) : 0.0;
+                    c.rank = c.t * step * -rho;
+                    c.fine_rank = std::log(std::max(oe[sa * 2 + sb], kFloorOe)) - std::log(std::max(adj, kFloorOe));
+                    c.fine_rank = c.fine_rank > 0 ? c.fine_rank * -rho : 0.0;
                     found.push_back(c);
                 }
             }
         }
     }
-    if (table == nullptr) return out;
-    // A junction decays away from its corner (rho < 0); a flank of a hot region, or a square that
-    // straddles two hot quadrants, does not. The rank is t x step x -rho.
-    std::vector<Candidate> all;
-    for (Candidate c : found) {
-        const double rho = rho_from_cells(block, fa + c.i, fb + c.j, c.sa, c.sb, n, kc);
-        if (!(rho < 0)) continue;
-        // the enrichment must be spread over the quadrant, not a hot pixel or a narrow stripe
-        c.spread = spread_of(block, fa + (c.sa == kL ? c.i - n : c.i), fb + (c.sb == kL ? c.j - n : c.j), n, kSpreadLevel, kc, c.sa, c.sb);
-        if (c.spread < cfg.opt.min_spread) continue;
-        // ranking among the candidates of one hot region (not a test): the evidence, the step to the adjacent
-        // quadrants and the decay from the corner
-        const double step = c.oe > 1.0 ? 1.0 - std::clamp((c.oe / std::max(c.ratio, 1e-9) - 1.0) / (c.oe - 1.0), 0.0, 1.0) : 0.0;
-        c.rank = c.t * step * -rho;
-        all.push_back(c);
-    }
-    // Non-maximum suppression. The four corners of one square of n x n bins give the same predicted
-    // quadrant for four different orientations, and on a gradient a square shifted towards the hot
-    // corner does so too. So the candidates of all orientations are ranked; a candidate is dropped
-    // when a better one has the same orientation within +-n bins, or when the predicted quadrants
-    // overlap in two or more rows (columns) and lie within n bins of each other in the columns (rows):
-    // a flank of the same hot region. The two quadrants of a reciprocal translocation share one row
-    // and one column only and are both kept.
+}
+
+// Non-maximum suppression. The four corners of one square of n x n bins give the same predicted
+// quadrant for four different orientations, and on a gradient a square shifted towards the hot
+// corner does so too. So the candidates of all orientations are ranked; a candidate is dropped
+// when a better one has the same orientation within +-n bins (in cis +-n/2), or, in trans, when the predicted
+// quadrants overlap in two or more rows (columns) and lie within n bins of each other in the columns (rows):
+// a flank of the same hot region. The two quadrants of a reciprocal translocation share one row
+// and one column only and are both kept. In cis the corners of one hot region are merged after the
+// refinement, and events that share a breakend stay apart.
+std::vector<Candidate> suppress(std::vector<Candidate> all, int ca, int cb, int n) {
+    std::vector<Candidate> out;
     std::stable_sort(all.begin(), all.end(), [](const Candidate& x, const Candidate& y) {
         if (x.rank != y.rank) return x.rank > y.rank;
         return std::tie(x.i, x.j, x.sa, x.sb) < std::tie(y.i, y.j, y.sa, y.sb);
@@ -1139,13 +1155,14 @@ std::vector<Candidate> scan_pair(const Config& cfg, const Resolution& rd, int ca
     const auto overlap = [](std::pair<int64_t, int64_t> a, std::pair<int64_t, int64_t> b) {
         return std::min(a.second, b.second) - std::max(a.first, b.first) + 1;
     };
+    const int64_t radius = ca == cb ? std::max<int64_t>(1, n / 2) : n;
     for (const Candidate& c : all) {
         bool dropped = false;
         for (const Candidate& k : out) {
-            const bool same = k.sa == c.sa && k.sb == c.sb && std::llabs(k.i - c.i) <= n && std::llabs(k.j - c.j) <= n;
+            const bool same = k.sa == c.sa && k.sb == c.sb && std::llabs(k.i - c.i) <= radius && std::llabs(k.j - c.j) <= radius;
             const int64_t rows = overlap(span(k.i, k.sa), span(c.i, c.sa));
             const int64_t cols = overlap(span(k.j, k.sb), span(c.j, c.sb));
-            const bool flank = (rows >= 2 && cols >= -n) || (cols >= 2 && rows >= -n);
+            const bool flank = ca != cb && ((rows >= 2 && cols >= -n) || (cols >= 2 && rows >= -n));
             if (same || flank) {
                 dropped = true;
                 break;
@@ -1154,6 +1171,29 @@ std::vector<Candidate> scan_pair(const Config& cfg, const Resolution& rd, int ca
         if (!dropped) out.push_back(c);
     }
     return out;
+}
+
+// All corners of one chromosome pair as one dense block.
+std::vector<Candidate> scan_pair(const Config& cfg, const Resolution& rd, int ca, int cb, const RowCache& cache,
+                                 Hist* hist, const DiscTable* table) {
+    const int n = rd.n;
+    const int64_t fa = rd.first(static_cast<size_t>(ca));
+    const int64_t fb = rd.first(static_cast<size_t>(cb));
+    const int64_t na = rd.chrom_bins(static_cast<size_t>(ca));
+    const int64_t nb = rd.chrom_bins(static_cast<size_t>(cb));
+    std::vector<Candidate> out;
+    if (na < 2 * n || nb < 2 * n) return out;
+    if (static_cast<double>(na) * static_cast<double>(nb) > 8.0e7) {
+        fail("matrix-only detection at " + std::to_string(rd.res) +
+             " bp would need a dense block of more than 8e7 pixels; use a coarser resolution or --noDetect");
+    }
+    const Block block = build_block(rd, ca, cb, fa, fa + na, fb, fb + nb, false, table != nullptr, &cache);
+    const int64_t min_gap = ca == cb ? std::max<int64_t>(2 * n, (cfg.opt.min_cis_distance + rd.res - 1) / rd.res) : 0;
+    const CornerScan sc{cfg, rd, ca, cb, min_gap, hist, table, cfg.opt.proposal_z};
+    std::vector<Candidate> found;
+    scan_corners(sc, block, n, na - n, n, nb - n, found);
+    if (table == nullptr) return out;
+    return suppress(std::move(found), ca, cb, n);
 }
 
 // Two passes over the genome at the coarse resolution: the statistic of every corner calibrates the
@@ -1199,20 +1239,87 @@ std::vector<Candidate> discover(const Config& cfg, const Resolution& rd, unsigne
     return out;
 }
 
+// side L: the last base before the boundary; side R: the first base after it
+int64_t breakend_bp(const Resolution& rd, int chrom, int64_t boundary, int side) {
+    const int64_t length = rd.length(static_cast<size_t>(chrom));
+    return side == kL ? std::min(length, boundary * rd.res) - 1 : std::min(length - 1, boundary * rd.res);
+}
+
+// The cis band at the finest resolution: corners at a distance from --minCisDistance to --bandMaxDistance, in
+// windows of rows, so that no dense block of a whole chromosome is needed. The coarse bins smear a corner, so an
+// event with a weak signal at the coarse resolution is found here. Calibration, filters and suppression are those
+// of the coarse scan.
+std::vector<Candidate> discover_band(const Config& cfg, const Resolution& rd, unsigned threads) {
+    constexpr int64_t kWindow = 256;
+    const int n = rd.n;
+    const int64_t min_gap = std::max<int64_t>(2 * n, (cfg.opt.min_cis_distance + rd.res - 1) / rd.res);
+    const int64_t max_gap = (cfg.opt.band_max_distance + rd.res - 1) / rd.res;
+    struct Task {
+        int chrom;
+        int64_t i0, i1;
+    };
+    std::vector<Task> tasks;
+    for (size_t a = 0; a < rd.nchrom(); ++a) {
+        const int64_t na = rd.chrom_bins(a);
+        if (na < 2 * n + min_gap) continue;
+        for (int64_t i0 = n; i0 <= na - n; i0 += kWindow) tasks.push_back({static_cast<int>(a), i0, std::min(i0 + kWindow - 1, na - n)});
+    }
+    const auto run_task = [&](const Task& t, Hist* hist, const DiscTable* table, std::vector<Candidate>& found) {
+        const int64_t na = rd.chrom_bins(static_cast<size_t>(t.chrom));
+        const int64_t fa = rd.first(static_cast<size_t>(t.chrom));
+        const int64_t j_lo = std::max<int64_t>(n, t.i0 + min_gap);
+        const int64_t j_hi = std::min<int64_t>(na - n, t.i1 + max_gap);
+        if (j_hi < j_lo) return;
+        const Block block = build_block(rd, t.chrom, t.chrom, fa + t.i0 - n, fa + t.i1 + n, fa + j_lo - n, fa + j_hi + n, false, table != nullptr, nullptr);
+        const CornerScan sc{cfg, rd, t.chrom, t.chrom, min_gap, hist, table, cfg.opt.band_proposal_z};
+        scan_corners(sc, block, t.i0, t.i1, j_lo, j_hi, found);
+    };
+    std::vector<Hist> hists(tasks.size());
+    parallel_for(tasks.size(), threads, [&](size_t k) {
+        std::vector<Candidate> unused;
+        run_task(tasks[k], &hists[k], nullptr, unused);
+    });
+    Hist total;
+    for (const Hist& h : hists) {
+        for (const auto& [cls, v] : h) {
+            std::vector<uint64_t>& target = total[cls];
+            if (target.empty()) target.assign(kHistBins, 0);
+            for (size_t b = 0; b < v.size(); ++b) target[b] += v[b];
+        }
+    }
+    const DiscTable table = make_table(total, cfg.opt.detect_fdr);
+    std::vector<std::vector<Candidate>> found(tasks.size());
+    parallel_for(tasks.size(), threads, [&](size_t k) { run_task(tasks[k], nullptr, &table, found[k]); });
+    std::vector<Candidate> out;
+    for (size_t a = 0; a < rd.nchrom(); ++a) {
+        std::vector<Candidate> chrom;
+        for (size_t k = 0; k < tasks.size(); ++k) {
+            if (tasks[k].chrom == static_cast<int>(a)) chrom.insert(chrom.end(), found[k].begin(), found[k].end());
+        }
+        for (Candidate c : suppress(std::move(chrom), static_cast<int>(a), static_cast<int>(a), n)) {
+            c.band = true;
+            c.precision = rd.res;
+            c.pos_a = breakend_bp(rd, c.ca, c.i, c.sa);
+            c.pos_b = breakend_bp(rd, c.cb, c.j, c.sb);
+            out.push_back(c);
+        }
+    }
+    return out;
+}
+
 // Refinement at the finest resolution: among the corners within one coarse bin of the coarse corner
 // the one with the largest log(oe_pred / oe_adj) x -rho. Sets the breakends and the precision.
 // The fine boundaries within one coarse bin of the coarse boundary.
-std::pair<int64_t, int64_t> refine_window(const Resolution& coarse, const Resolution& fine, int64_t boundary, int64_t chrom_bins) {
+// The coarse corner of a hot region can sit a few coarse bins from the sharpest corner of the region: one bin in
+// trans, where the hot blocks of amplicons make a wider search pick corners inside the block, two in cis.
+std::pair<int64_t, int64_t> refine_window(const Resolution& coarse, const Resolution& fine, int64_t boundary, int64_t chrom_bins,
+                                          int64_t bins) {
     const int64_t n = fine.n;
-    return {std::max<int64_t>(n, (boundary - 1) * coarse.res / fine.res), std::min(chrom_bins - n, (boundary + 1) * coarse.res / fine.res)};
+    return {std::max<int64_t>(n, (boundary - bins) * coarse.res / fine.res), std::min(chrom_bins - n, (boundary + bins) * coarse.res / fine.res)};
 }
 
 void refine(const Resolution& coarse, const Resolution& fine, Candidate& c, const RowCache* cache) {
-    // side L: the last base before the boundary; side R: the first base after it
-    auto bp_of = [&](const Resolution& rd, int chrom, int64_t boundary, int side) {
-        const int64_t length = rd.length(static_cast<size_t>(chrom));
-        return side == kL ? std::min(length, boundary * rd.res) - 1 : std::min(length - 1, boundary * rd.res);
-    };
+    const auto bp_of = breakend_bp;
     c.precision = coarse.res;
     c.pos_a = bp_of(coarse, c.ca, c.i, c.sa);
     c.pos_b = bp_of(coarse, c.cb, c.j, c.sb);
@@ -1222,8 +1329,8 @@ void refine(const Resolution& coarse, const Resolution& fine, Candidate& c, cons
     const int64_t fb = fine.first(static_cast<size_t>(c.cb));
     const int64_t na = fine.chrom_bins(static_cast<size_t>(c.ca));
     const int64_t nb = fine.chrom_bins(static_cast<size_t>(c.cb));
-    const auto [ia0, ia1] = refine_window(coarse, fine, c.i, na);
-    const auto [ib0, ib1] = refine_window(coarse, fine, c.j, nb);
+    const auto [ia0, ia1] = refine_window(coarse, fine, c.i, na, c.ca == c.cb ? coarse.n : 1);
+    const auto [ib0, ib1] = refine_window(coarse, fine, c.j, nb, c.ca == c.cb ? coarse.n : 1);
     if (ia1 < ia0 || ib1 < ib0) return;
     const Block block = build_block(fine, c.ca, c.cb, fa + ia0 - n, fa + ia1 + n, fb + ib0 - n, fb + ib1 + n, true, false, cache);
     double best = 0.0;
@@ -1245,16 +1352,53 @@ void refine(const Resolution& coarse, const Resolution& fine, Candidate& c, cons
     }
     if (bi >= 0) {
         c.precision = fine.res;
+        c.fine_rank = best;
         c.pos_a = bp_of(fine, c.ca, bi, c.sa);
         c.pos_b = bp_of(fine, c.cb, bj, c.sb);
     }
+}
+
+// Several proposals of one hot region can refine to the same corner, and the band scan can find what the coarse
+// scan found: the best refined one stays. In cis a corner of another orientation whose predicted quadrant
+// overlaps that of a better refined corner in two or more finest bins is a flank of the same hot region: the sharpest
+// corner decides the orientation, not the coarse bins. `quadrant_bp` is the side of a coarse quadrant.
+void merge_candidates(std::vector<Candidate>& candidates, int64_t radius_bp, int64_t quadrant_bp, int64_t min_overlap_bp) {
+    const auto span = [&](int64_t at, int side) { return std::make_pair(side == kL ? at - quadrant_bp + 1 : at, side == kL ? at : at + quadrant_bp - 1); };
+    const auto overlap = [](std::pair<int64_t, int64_t> a, std::pair<int64_t, int64_t> b) {
+        return std::min(a.second, b.second) - std::max(a.first, b.first) + 1;
+    };
+    std::stable_sort(candidates.begin(), candidates.end(), [](const Candidate& x, const Candidate& y) {
+        if (x.fine_rank != y.fine_rank) return x.fine_rank > y.fine_rank;
+        return std::tie(x.ca, x.cb, x.pos_a, x.pos_b, x.sa, x.sb) < std::tie(y.ca, y.cb, y.pos_a, y.pos_b, y.sa, y.sb);
+    });
+    std::vector<Candidate> kept;
+    for (const Candidate& c : candidates) {
+        bool dup = false;
+        for (const Candidate& k : kept) {
+            if (k.ca == c.ca && k.cb == c.cb && k.sa == c.sa && k.sb == c.sb && std::llabs(k.pos_a - c.pos_a) <= radius_bp &&
+                std::llabs(k.pos_b - c.pos_b) <= radius_bp) {
+                dup = true;
+                break;
+            }
+            if (c.ca == c.cb && k.ca == c.ca && k.cb == c.cb && (k.sa != c.sa || k.sb != c.sb)) {
+                const int64_t rows = overlap(span(k.pos_a, k.sa), span(c.pos_a, c.sa));
+                const int64_t cols = overlap(span(k.pos_b, k.sb), span(c.pos_b, c.sb));
+                if ((rows >= min_overlap_bp && cols >= -quadrant_bp) || (cols >= min_overlap_bp && rows >= -quadrant_bp)) {
+                    dup = true;
+                    break;
+                }
+            }
+        }
+        if (!dup) kept.push_back(c);
+    }
+    candidates = std::move(kept);
 }
 
 void refine_all(const Resolution& coarse, const Resolution& fine, std::vector<Candidate>& candidates, unsigned threads) {
     std::vector<RowRequest> requests;
     for (Candidate& c : candidates) refine(coarse, coarse, c, nullptr);  // the coarse positions
     for (const Candidate& c : candidates) {
-        const auto w = refine_window(coarse, fine, c.i, fine.chrom_bins(static_cast<size_t>(c.ca)));
+        const auto w = refine_window(coarse, fine, c.i, fine.chrom_bins(static_cast<size_t>(c.ca)), c.ca == c.cb ? coarse.n : 1);
         requests.push_back({c.ca, w.first - fine.n, w.second + fine.n});
     }
     batch_rows(fine, requests, threads, [&](size_t k, const RowCache& cache) { refine(coarse, fine, candidates[k], &cache); });
@@ -1264,6 +1408,7 @@ void refine_all(const Resolution& coarse, const Resolution& fine, std::vector<Ca
 // Output rows
 
 struct Row {
+    bool proposal = false;  // a matrix-only row from a proposal: it must also hold at the coarse resolution
     int c1 = 0, c2 = 0;
     std::string name1, name2;
     int64_t pos1 = 0, pos2 = 0;
@@ -1454,6 +1599,12 @@ Result run(const Options& options) {
             for (Candidate& c : candidates) refine(coarse, fine, c, nullptr);
         }
         log("refined");
+        if (options.band_max_distance > 0 && fine.res < coarse.res) {
+            std::vector<Candidate> band = discover_band(cfg, fine, threads);
+            log("cis band at " + std::to_string(fine.res) + " bp: " + std::to_string(band.size()) + " candidates");
+            candidates.insert(candidates.end(), band.begin(), band.end());
+        }
+        merge_candidates(candidates, coarse.res, static_cast<int64_t>(coarse.n) * coarse.res, 2 * fine.res);
     }
 
     // Merge: a candidate that matches a read junction of enough support belongs to it.
@@ -1491,6 +1642,7 @@ Result run(const Options& options) {
         r.side2 = c.sb;
         r.type = derive_type(c.ca, c.pos_a, c.sa, c.cb, c.pos_b, c.sb);
         r.layer = "matrix_only";
+        r.proposal = !c.confident && !c.band;
         r.precision = std::to_string(c.precision);
         r.o = {c.ca, c.cb, c.pos_a, c.pos_b, c.sa, c.sb};
         r.scores.assign(cfg.res.size(), Score{});
@@ -1615,9 +1767,17 @@ Result run(const Options& options) {
     }
     // A matrix-only candidate stays only when the junction scoring supports it at the finest
     // resolution (which includes the spread of its predicted quadrant, --minSpread).
+    // A proposal (a coarse corner below the calibration) must also show the step at the coarsest resolution
+    // (obs/exp, ratio, decay and q); the spread of a corner that the coarse bins smear is not asked there.
+    const auto coarse_step = [&](const Row& r) {
+        const Score& sc = r.scores.back();
+        return sc.oe_pred >= options.min_obs_exp && sc.oe_pred >= options.min_ratio * sc.oe_adj && sc.rho < 0 &&
+               std::isfinite(sc.q) && sc.q <= options.score_fdr;
+    };
     rows.erase(std::remove_if(rows.begin(), rows.end(),
                               [&](const Row& r) {
-                                  return r.layer == "matrix_only" && r.scores.front().status != "supported";
+                                  return r.layer == "matrix_only" &&
+                                         (r.scores.front().status != "supported" || (r.proposal && !coarse_step(r)));
                               }),
                rows.end());
     for (Row& r : rows) {
@@ -1746,15 +1906,16 @@ Result run(const Options& options) {
     out += "\n# resolutions:";
     for (const Resolution& rd : cfg.res) out += " " + std::to_string(rd.res) + "(n=" + std::to_string(rd.n) + ")";
     out += "\n";
-    char thr[480];
+    char thr[560];
     std::snprintf(thr, sizeof thr,
                   "# thresholds: minObsExp=%g minRatio=%g minSpread=%g scoreFDR=%g detectFDR=%g excludeCornerBp=%lld minSupport=%lld "
-                  "minCisDistance=%lld matchTolerance=%lld minEndDistance=%lld secondaryWindow=%lld detect=%s\n",
+                  "minCisDistance=%lld matchTolerance=%lld minEndDistance=%lld secondaryWindow=%lld proposalZ=%g bandMaxDistance=%lld detect=%s\n",
                   options.min_obs_exp, options.min_ratio, options.min_spread, options.score_fdr, options.detect_fdr,
                   static_cast<long long>(options.exclude_corner_bp),
                   static_cast<long long>(options.min_support), static_cast<long long>(options.min_cis_distance),
                   static_cast<long long>(options.match_tolerance), static_cast<long long>(options.min_end_distance),
-                  static_cast<long long>(options.secondary_window), options.detect ? "yes" : "no");
+                  static_cast<long long>(options.secondary_window), options.proposal_z,
+                  static_cast<long long>(options.band_max_distance), options.detect ? "yes" : "no");
     out += thr;
     std::vector<std::string> header = {"id",   "chrom1", "pos1",     "side1",   "chrom2",     "pos2",
                                        "side2", "type",   "size",     "support_dedup", "partners1",
