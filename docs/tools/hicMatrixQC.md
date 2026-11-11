@@ -9,7 +9,11 @@ usage: hicMatrixQC --matrices MATRICES [MATRICES ...] --outFileName OUTFILENAME
                    [--shortRangeCutoff BP] [--decayRange LOW HIGH]
                    [--mapResolutionContacts N] [--mapResolutionFraction F]
                    [--madThreshold LOWER UPPER] [--transThreshold X]
-                   [--maxChromosomes N] [--weightColumn NAME] [--threads INT]
+                   [--maxChromosomes N] [--weightColumn NAME]
+                   [--protocol PROTOCOL] [--randomLigationBinSize BP]
+                   [--randomLigationEstimationBinSize BP]
+                   [--randomLigationChromosomes NAME [NAME ...]]
+                   [--noRandomLigation] [--threads INT]
                    [--help] [--version]
 ```
 
@@ -41,6 +45,11 @@ reads at narrow widths; Galaxy's HTML sanitizer leaves it intact.
 | `--transThreshold X` | Chromosome pairs with an observed over expected ratio of trans contacts above X are flagged (default: 2.0). |
 | `--maxChromosomes N` | The N longest chromosomes get rows of their own; the genome-wide statistics use all (default: 30). |
 | `--weightColumn NAME` | The bin column of the balancing weights (default: weight). |
+| `--protocol PROTOCOL` | The protocol of the library for the random-ligation panel: `any`, `arima`, `microc`, `omnic`, `hic_4cutter`, `hic_6cutter`, `dnase_hic` (default: any). |
+| `--randomLigationBinSize BP` | phi is estimated from the pixels summed into bins of this size, read at the coarsest resolution of the file that divides it (default: 1000000). |
+| `--randomLigationEstimationBinSize BP` | Coarse bin size of the trans cells of the estimate, as `--estimationBinSize` of `hicCorrectRandomLigation` (default: 5000000). |
+| `--randomLigationChromosomes NAME [NAME ...]` | Chromosomes of the estimate (default: the autosomes and X). |
+| `--noRandomLigation` | Leave out the random-ligation panel. |
 | `--threads INT, -p INT` | Number of threads (default: 4). |
 | `--help, -h` | Show this help message and exit. |
 | `--version` | Show program's version number and exit. |
@@ -84,7 +93,24 @@ range.
 7. **Chromosome pairs**: the observed trans contacts of each pair of chromosomes divided by the expected ones. The
    expectation distributes the trans contacts between the listed chromosomes in proportion to the product of the two
    chromosomes' trans marginals and is normalised to the observed total. Pairs above `--transThreshold` are flagged.
-8. **Further checks**: the ratio of the mean coverage per non-empty bin of chromosome X to that of the autosomes,
+8. **Random ligation** (new in 4.1): random ligation joins fragments independently of their position in the
+   nucleus, raises the share of inter-chromosomal contacts and carries no structure. The panel gives
+    - the inter-chromosomal share, which warns above the 90th percentile of public libraries of the same protocol;
+    - phi, the fraction of contacts without compartment structure, estimated as in `hicCorrectRandomLigation`; it
+      warns at 0.3 and fails at 0.5, and below 5M contacts a note says that the estimate is biased upward;
+    - the effective contacts (1 - phi) x contacts, the contacts that carry structure;
+    - the upper bound of phi, the trans share divided by the probability that a random pair of bins lies on two
+      chromosomes;
+    - the short-range share (< 20 kb) of the cis contacts, which warns below the 10th percentile of the protocol;
+      it is compared only with read-level counts, because a matrix gives distances between bin starts;
+    - the share of outward read pairs among the cis pairs, which warns above 40%, and the deviation from equal
+      orientations.
+
+   The library statistics stored by `hicBuildMatrix` are used when the matrix carries them. The reference
+   percentiles come from a survey of about 4,000 public Hi-C and Micro-C libraries (first 10M read pairs each,
+   MAPQ 30). The long-range share of the cis contacts is not part of the panel: it rises with random ligation, so a
+   threshold on it favours noisy libraries.
+9. **Further checks**: the ratio of the mean coverage per non-empty bin of chromosome X to that of the autosomes,
    whether chromosome Y and chromosome M exist and their share of the coverage. Names are matched with or without the
    prefix `chr`.
 
@@ -93,4 +119,4 @@ A matrix with bins of different sizes (for example restriction fragments) gets t
 ## Notes
 
 The table has one row per statistic, named in groups (`contacts.*`, `decay.*`, `coverage.*`, `map_resolution.*`,
-`balance.*`, `trans.*`, `checks.*`, `qc.*`), and an empty cell for a statistic that does not exist for a sample.
+`balance.*`, `trans.*`, `checks.*`, `qc.*`, `random_ligation.*`), and an empty cell for a statistic that does not exist for a sample.

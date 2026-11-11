@@ -933,6 +933,182 @@ std::string with_resolution(const std::string& label, std::int64_t resolution) {
 
 }  // namespace
 
+// --- random ligation -------------------------------------------------------------
+
+RandomLigationInfo estimate_random_ligation(const Layout& layout, const PixelSource& source,
+                                            const Options& options) {
+    RandomLigationInfo info;
+    info.source_resolution = layout.resolution;
+    info.bin_size = options.rl_bin_size;
+    const std::int64_t R = options.rl_bin_size;
+    if (layout.resolution <= 0 || R <= 0 || R % layout.resolution != 0) {
+        info.note = "the bin size " + std::to_string(layout.resolution) + " does not divide " +
+                    std::to_string(R) + " bp";
+        return info;
+    }
+    if (options.rl_estimation_bin_size < R) {
+        info.note = "the estimation bin size is smaller than the bin size";
+        return info;
+    }
+    // Coarse bins of the chromosomes in use.
+    std::vector<std::int64_t> coarse_first(layout.chromosomes() + 1, 0);
+    std::vector<char> use(layout.chromosomes(), 0);
+    std::vector<CutInterval> bins;
+    for (std::size_t c = 0; c < layout.chromosomes(); ++c) {
+        const std::string& name = layout.names[c];
+        if (options.rl_chromosomes.empty()) {
+            const ChromosomeClass k = classify_chromosome(name);
+            use[c] = static_cast<char>(k == ChromosomeClass::Autosome || k == ChromosomeClass::X);
+        } else {
+            use[c] = static_cast<char>(std::find(options.rl_chromosomes.begin(),
+                                                 options.rl_chromosomes.end(),
+                                                 name) != options.rl_chromosomes.end());
+        }
+        coarse_first[c + 1] = coarse_first[c];
+        if (use[c]) {
+            const std::int64_t n = (layout.lengths[c] + R - 1) / R;
+            for (std::int64_t k = 0; k < n; ++k) {
+                CutInterval bin;
+                bin.chrom = name;
+                bin.start = k * R;
+                bin.end = std::min((k + 1) * R, layout.lengths[c]);
+                bins.push_back(bin);
+            }
+            coarse_first[c + 1] += n;
+        }
+    }
+    std::size_t used = 0;
+    for (const char u : use) {
+        used += static_cast<std::size_t>(u);
+    }
+    if (used < 3) {
+        info.note = "fewer than three chromosomes for the estimate";
+        return info;
+    }
+    const std::int64_t K = coarse_first.back();
+    // Fine bin -> coarse bin (-1: not in use).
+    std::vector<std::int32_t> coarse_of(static_cast<std::size_t>(layout.bins()), -1);
+    const std::int64_t factor = R / layout.resolution;
+    for (std::size_t c = 0; c < layout.chromosomes(); ++c) {
+        if (!use[c]) {
+            continue;
+        }
+        for (std::int64_t i = layout.first_bin[c]; i < layout.first_bin[c + 1]; ++i) {
+            coarse_of[static_cast<std::size_t>(i)] =
+                static_cast<std::int32_t>(coarse_first[c] + (i - layout.first_bin[c]) / factor);
+        }
+    }
+    // Upper triangle of the coarse matrix, one per thread; counts are
+    // integers, so the sum does not depend on the number of threads.
+    const unsigned threads = std::max(1u, options.threads);
+    const std::size_t cells = static_cast<std::size_t>(K) * static_cast<std::size_t>(K + 1) / 2;
+    std::vector<std::vector<double>> partial(threads);
+    const auto index = [K](std::int64_t a, std::int64_t b) {
+        return static_cast<std::size_t>(a * K - a * (a - 1) / 2 + (b - a));
+    };
+    source(threads, [&](unsigned thread, const PixelChunk& chunk) {
+        std::vector<double>& acc = partial[thread];
+        if (acc.empty()) {
+            acc.assign(cells, 0.0);
+        }
+        for (std::size_t p = 0; p < chunk.count.size(); ++p) {
+            std::int64_t a = coarse_of[static_cast<std::size_t>(chunk.bin1[p])];
+            std::int64_t b = coarse_of[static_cast<std::size_t>(chunk.bin2[p])];
+            if (a < 0 || b < 0) {
+                continue;
+            }
+            if (a > b) {
+                std::swap(a, b);
+            }
+            acc[index(a, b)] += chunk.count[p];
+        }
+    });
+    std::vector<std::int32_t> row, col;
+    std::vector<double> data;
+    for (std::int64_t a = 0; a < K; ++a) {
+        for (std::int64_t b = a; b < K; ++b) {
+            double v = 0.0;
+            for (const std::vector<double>& acc : partial) {
+                if (!acc.empty()) {
+                    v += acc[index(a, b)];
+                }
+            }
+            if (v != 0.0) {
+                row.push_back(static_cast<std::int32_t>(a));
+                col.push_back(static_cast<std::int32_t>(b));
+                data.push_back(v);
+            }
+        }
+    }
+    partial.clear();
+    CsrMatrix matrix = CsrMatrix::from_coo(K, K, row, col, std::move(data), "float64");
+    matrix.symmetrize_in_place();
+
+    random_ligation::Options o;
+    o.estimation_bin_size = options.rl_estimation_bin_size;
+    try {
+        const std::vector<char> valid = random_ligation::valid_bins(matrix, bins, {}, o);
+        const random_ligation::Balancing balancing = random_ligation::balance(matrix, valid, o);
+        info.balancing_iterations = balancing.iterations;
+        info.balancing_converged = balancing.converged;
+        info.estimate = random_ligation::estimate_trans_intercept(matrix, bins, balancing, o);
+        if (!(info.estimate.chromosome_pairs >= 3) || !std::isfinite(info.estimate.phi)) {
+            info.note = "too few chromosome pairs with enough contacts for the estimate";
+            return info;
+        }
+        info.estimated = true;
+    } catch (const std::exception& error) {
+        info.note = error.what();
+    }
+    return info;
+}
+
+random_ligation::QcPanel random_ligation_panel(const MatrixStats& m, const RandomLigationInfo& info,
+                                               const Options& options) {
+    random_ligation::QcInput in;
+    if (m.read_qc.has_value()) {
+        const ReadQc& q = *m.read_qc;
+        in.trans = static_cast<double>(q.inter_chromosomal);
+        in.cis_short = static_cast<double>(q.intra_short);
+        in.cis_long = static_cast<double>(q.intra_long);
+        in.contacts = in.trans + in.cis_short + in.cis_long;
+        in.short_range_cutoff = q.short_range_cutoff;
+        in.exact_distances = true;
+        for (std::size_t i = 0; i < 4; ++i) {
+            in.orientation[i] = static_cast<double>(q.orientation_pairs[i]);
+        }
+    } else if (m.pixel_statistics) {
+        in.contacts = m.total_contacts;
+        in.trans = m.trans;
+        in.cis_short = m.intra_short;
+        in.cis_long = m.intra_long;
+        in.short_range_cutoff = m.short_range_cutoff;
+        in.exact_distances = false;
+    }
+    if (info.estimated) {
+        in.phi = info.estimate.phi;
+        in.phi_cap = info.estimate.phi_cap;
+    }
+    const random_ligation::ProtocolReference* reference =
+        random_ligation::find_protocol(options.protocol);
+    if (reference == nullptr) {
+        throw std::runtime_error("unknown protocol '" + options.protocol + "' (known: " +
+                                 random_ligation::protocol_names() + ")");
+    }
+    random_ligation::QcPanel panel = random_ligation::assess(in, *reference, options.rl_thresholds);
+    if (!info.estimated && !info.note.empty()) {
+        panel.notes.push_back("phi was not estimated: " + info.note + ".");
+    }
+    if (info.estimated && !info.balancing_converged) {
+        panel.notes.push_back("the balancing for the phi estimate did not converge.");
+    }
+    if (info.estimated && info.estimate.phi > info.estimate.phi_cap) {
+        panel.notes.push_back("phi exceeds the bound set by the trans share; the library may be "
+                              "too shallow for the estimate.");
+    }
+    return panel;
+}
+
 FileStats analyse_file(const std::string& path, const std::string& label,
                        const std::vector<std::int64_t>& resolutions, const Options& options) {
     FileStats file;
@@ -1008,6 +1184,34 @@ FileStats analyse_file(const std::string& path, const std::string& label,
             mcool_steps.push_back(stats.ladder.front());
         }
         file.matrices.push_back(std::move(stats));
+    }
+
+    if (options.random_ligation) {
+        // The coarsest resolution that divides the bin size of the estimate:
+        // the fewest pixels to read.
+        std::optional<std::pair<std::int64_t, std::string>> chosen;
+        for (const auto& u : cool_uris(path)) {
+            if (file.multires && (u.first <= 0 || options.rl_bin_size % u.first != 0)) {
+                continue;
+            }
+            if (!chosen.has_value() || u.first > chosen->first) {
+                chosen = u;
+            }
+        }
+        if (!chosen.has_value()) {
+            file.rl_info.note = "no resolution of the file divides " + std::to_string(options.rl_bin_size) +
+                                " bp";
+        } else {
+            const CoolFile cool(chosen->second);
+            if (const std::optional<Layout> layout = layout_of(cool)) {
+                file.rl_info = estimate_random_ligation(*layout, cool_pixel_source(cool, *layout), options);
+            } else {
+                file.rl_info.note = "the bins are not of a fixed size";
+            }
+        }
+        for (MatrixStats& stats : file.matrices) {
+            stats.rl_panel = random_ligation_panel(stats, file.rl_info, options);
+        }
     }
 
     if (file.multires) {
