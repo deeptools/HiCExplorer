@@ -28,6 +28,9 @@ const char* const kUsage =
     "                         [--clusterDistance CLUSTERDISTANCE]\n"
     "                         [--pairDistance PAIRDISTANCE] [--minSupport MINSUPPORT]\n"
     "                         [--minJunctionSupport MINJUNCTIONSUPPORT]\n"
+    "                         [--siteTolerance SITETOLERANCE]\n"
+    "                         [--minConsensus MINCONSENSUS]\n"
+    "                         [--minAnchorSupport MINANCHORSUPPORT]\n"
     "                         [--linkDistance LINKDISTANCE]\n"
     "                         [--multimapUnplaced] [--anchorAllHits] [--unplacedPairs]\n"
     "                         [--requireLibrary] [--libraryTables PREFIX]\n"
@@ -77,8 +80,8 @@ const char* const kHelp =
     "                        A clip found within this many bp of its clip point is\n"
     "                        placed and not evidence; 0 switches the search off.\n"
     "                        (Default: 20000).\n"
-    "  --minMapq MINMAPQ     Minimum mapping quality of a read with a clip.\n"
-    "                        (Default: 20).\n"
+    "  --minMapq MINMAPQ     Minimum mapping quality of a read with a clip; reads with\n"
+    "                        an XA tag (alternative hits) are not used. (Default: 30).\n"
     "  --anchorMapq ANCHORMAPQ\n"
     "                        Minimum mapping quality of the mate that anchors an\n"
     "                        unplaced read. (Default: 30).\n"
@@ -96,6 +99,19 @@ const char* const kHelp =
     "  --minJunctionSupport MINJUNCTIONSUPPORT\n"
     "                        Minimum number of distinct molecules of a junction (clip)\n"
     "                        cluster. (Default: 2).\n"
+    "  --siteTolerance SITETOLERANCE\n"
+    "                        A junction cluster within this many bp of a restriction site\n"
+    "                        of the enzyme in the reference is a Hi-C ligation or a\n"
+    "                        fragment end and is dropped; 0 switches the test off.\n"
+    "                        (Default: 4).\n"
+    "  --minConsensus MINCONSENSUS\n"
+    "                        Minimum length of the clip consensus of a junction cluster:\n"
+    "                        the clips of one insertion agree on the inserted bases, the\n"
+    "                        clips of Hi-C ligations to different partners do not.\n"
+    "                        (Default: 20).\n"
+    "  --minAnchorSupport MINANCHORSUPPORT\n"
+    "                        Minimum number of distinct molecules of an event without\n"
+    "                        junction. (Default: 10).\n"
     "  --linkDistance LINKDISTANCE\n"
     "                        An event without junction that has the library sequence\n"
     "                        of an event with junction within this many bp is marked\n"
@@ -166,7 +182,7 @@ int main(int argc, char** argv) {
         .type("int")
         .default_value(20000)
         .help("A clip found within this many bp of its clip point is placed; 0 switches the search off.");
-    optional.add({"--minMapq"}).type("int").default_value(20).help("Minimum mapping quality of a read with a clip.");
+    optional.add({"--minMapq"}).type("int").default_value(30).help("Minimum mapping quality of a read with a clip.");
     optional.add({"--anchorMapq"})
         .type("int")
         .default_value(30)
@@ -185,6 +201,18 @@ int main(int argc, char** argv) {
         .type("int")
         .default_value(2)
         .help("Minimum number of distinct molecules of a junction (clip) cluster.");
+    optional.add({"--siteTolerance"})
+        .type("int")
+        .default_value(4)
+        .help("A junction cluster within this many bp of a restriction site is dropped; 0 switches the test off.");
+    optional.add({"--minConsensus"})
+        .type("int")
+        .default_value(20)
+        .help("Minimum length of the clip consensus of a junction cluster.");
+    optional.add({"--minAnchorSupport"})
+        .type("int")
+        .default_value(10)
+        .help("Minimum number of distinct molecules of an event without junction.");
     optional.add({"--linkDistance"})
         .type("int")
         .default_value(100000)
@@ -237,6 +265,9 @@ int main(int argc, char** argv) {
     options.library_clip_min = integer("libraryClipMin");
     options.min_junction_support = integer("minJunctionSupport");
     options.link_distance = integer("linkDistance");
+    options.min_consensus = integer("minConsensus");
+    options.site_tolerance = integer("siteTolerance");
+    options.min_anchor_support = integer("minAnchorSupport");
     options.multimap_unplaced = ns.flag("multimapUnplaced");
     options.anchor_all_hits = ns.flag("anchorAllHits");
     options.unplaced_pairs = ns.flag("unplacedPairs");

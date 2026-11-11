@@ -47,12 +47,15 @@ struct InsertionOptions {
     std::int32_t min_kmer_hits = 1;
     std::int32_t min_clip = 20;           // soft clip length of evidence (ii)
     std::int32_t clip_window = 20000;     // local realignment window; 0: off
-    std::int32_t min_mapq = 20;           // mapping quality of a read with a clip
+    std::int32_t min_mapq = 30;           // mapping quality of a read with a clip
     std::int32_t anchor_mapq = 30;        // mapping quality of an anchor
     std::int32_t window = 500;            // anchor clustering distance
     std::int32_t cluster_distance = 10;   // clip junction clustering distance
     std::int32_t pair_distance = 50;      // largest target site duplication and gap between the junctions
     std::int32_t min_support = 3;         // distinct molecules of an event
+    std::int32_t site_tolerance = 4;      // a junction within this many bp of a restriction site is a ligation; 0: off
+    std::int32_t min_consensus = 20;      // bases of the clip consensus of a junction cluster
+    std::int32_t min_anchor_support = 10; // distinct molecules of an event without junction
     std::int32_t min_junction_support = 2;  // distinct molecules of a junction (clip) cluster
     std::int32_t link_distance = 100000;  // an event without junction is linked to an event with junction within this distance
     std::int32_t max_event_reads = 400;   // sequences per event that enter the assembly

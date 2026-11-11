@@ -2,4 +2,4 @@ name	chrom	pos	right_pos	tsd	element	strand	length	fraction
 AluY	chrS	8000	7986	14	AluY	+	331	0.5
 L1HS_3end	chrS	16000	15988	12	L1HS_3end	-	600	1.0
 vector	chrS	24000	23995	5	lentiCRISPRv2	+	1200	0.5
-random300	chrS	32000	32000	0	.	.	300	1.0
+random300	chrS	32600	32600	0	.	.	300	1.0

@@ -21,6 +21,7 @@
 #include "hicx/sv/junction.hpp"
 #include "hicx/sv/library_index.hpp"
 #include "hicx/sv/reference.hpp"
+#include "hicx/sv/text_search.hpp"
 
 namespace hicx::sv {
 namespace {
@@ -29,6 +30,7 @@ constexpr std::uint16_t kNotPrimary = 0x900;
 constexpr std::uint16_t kUnmapped = 0x4;
 constexpr std::uint16_t kDuplicate = 0x400;
 constexpr std::int32_t kCoverageBin = 500;
+constexpr std::int64_t kLigationWindow = 25;
 constexpr int kConsensusMinOverlap = 20;
 constexpr double kConsensusMinIdentity = 0.9;
 
@@ -98,6 +100,7 @@ struct PassOne {
     std::int64_t unmapped = 0;
     std::int64_t multimap_unplaced = 0;
     std::int64_t clip_candidates = 0;
+    std::int64_t clip_ambiguous = 0;
     std::int64_t clip_explained = 0;
     std::int64_t clip_ligation = 0;
     std::int64_t clip_realigned = 0;
@@ -163,6 +166,10 @@ Worker& worker_for(const Context& ctx, bool need_reference) {
 void clip_evidence(Worker& w, const Context& ctx, PassOne& out) {
     const InsertionOptions& o = *ctx.options;
     const BamRecord& r = w.record;
+    if (r.has_tag("XA")) {
+        ++out.clip_ambiguous;  // alternative hits: the read is not placed uniquely
+        return;
+    }
     const std::int64_t min_clip = o.min_clip;
     const bool left_clip = w.cigar.front().op == 'S' && w.cigar.front().length >= min_clip;
     const bool right_clip = w.cigar.back().op == 'S' && w.cigar.back().length >= min_clip;
@@ -176,6 +183,8 @@ void clip_evidence(Worker& w, const Context& ctx, PassOne& out) {
     const bool reverse = (r.flag() & 0x10) != 0;
     const std::int64_t seq_length = static_cast<std::int64_t>(w.seq.size());
     // query intervals of confident SA pieces (not the primary itself)
+    // An SA piece of any quality places the clip somewhere (a repeat copy if its MAPQ is low), so it
+    // is not a sequence that is absent from the reference; a clip with a library hit is exempt.
     std::vector<std::pair<std::int32_t, std::int32_t>> covered;
     const char* sa_text = r.tag_z("SA");
     if (sa_text != nullptr && *sa_text != '\0') {
@@ -188,7 +197,7 @@ void clip_evidence(Worker& w, const Context& ctx, PassOne& out) {
         primary.cigar = &w.cigar;
         read_segments(primary, std::string_view(sa_text), *ctx.chroms, w.segments, w.sa_scratch, w.cigar_scratch);
         for (const Segment& s : w.segments) {
-            if (s.mapq >= kMinMappingQuality && !(s.chrom == chrom && s.rs == pos)) {
+            if (!(s.chrom == chrom && s.rs == pos)) {
                 covered.emplace_back(s.qs, s.qe);
             }
         }
@@ -220,7 +229,9 @@ void clip_evidence(Worker& w, const Context& ctx, PassOne& out) {
             ++out.clip_explained;
             continue;
         }
-        if (has_ligation_motif(*ctx.enzyme, w.seq, cut)) {
+        // The aligner extends the genomic part across the first bases of a ligation partner by chance,
+        // so the ligation motif is looked for in a wider window than the +-10 bp of the junction callers.
+        if (contains_motif(python_slice(w.seq, std::max<std::int64_t>(0, cut - kLigationWindow), cut + kLigationWindow), ctx.enzyme->ligation)) {
             ++out.clip_ligation;
             continue;
         }
@@ -430,6 +441,42 @@ bool low_complexity(std::string_view seq) {
     return static_cast<double>(*std::max_element(counts.begin(), counts.end())) >= 0.9 * static_cast<double>(seq.size());
 }
 
+// A tandem repeat: the text agrees with itself shifted by some period up to max_period at
+// min_fraction of the positions (satellites, microsatellites, poly-A).
+bool tandem_repeat(std::string_view text, int max_period, double min_fraction) {
+    const int n = static_cast<int>(text.size());
+    for (int period = 1; period <= max_period && 3 * period <= n; ++period) {
+        int same = 0;
+        for (int i = 0; i + period < n; ++i) {
+            same += text[static_cast<std::size_t>(i)] == text[static_cast<std::size_t>(i + period)] ? 1 : 0;
+        }
+        if (static_cast<double>(same) >= min_fraction * static_cast<double>(n - period)) {
+            return true;
+        }
+    }
+    return false;
+}
+
+// Share of distinct 4-mers among the 4-mers of a text: about 0.9 for random sequence, low for
+// microsatellites and A/G-rich repeats.
+double distinct_four_mers(std::string_view text) {
+    if (text.size() < 8) {
+        return 1.0;
+    }
+    std::vector<std::uint32_t> keys;
+    for (std::size_t i = 0; i + 4 <= text.size(); ++i) {
+        std::uint32_t key = 0;
+        for (std::size_t j = 0; j < 4; ++j) {
+            key = (key << 8) | static_cast<unsigned char>(text[i + j]);
+        }
+        keys.push_back(key);
+    }
+    const std::size_t windows = keys.size();
+    std::sort(keys.begin(), keys.end());
+    keys.erase(std::unique(keys.begin(), keys.end()), keys.end());
+    return static_cast<double>(keys.size()) / static_cast<double>(windows);
+}
+
 struct ClipCluster {
     std::int32_t chrom;
     char side;
@@ -551,6 +598,7 @@ InsertionResult find_insertions(const InsertionOptions& options) {
         total.unmapped += p.unmapped;
         total.multimap_unplaced += p.multimap_unplaced;
         total.clip_candidates += p.clip_candidates;
+        total.clip_ambiguous += p.clip_ambiguous;
         total.clip_explained += p.clip_explained;
         total.clip_ligation += p.clip_ligation;
         total.clip_realigned += p.clip_realigned;
@@ -631,6 +679,18 @@ InsertionResult find_insertions(const InsertionOptions& options) {
     std::vector<ClipCluster> clip_clusters;
     std::int64_t adapter_clusters = 0;
     std::int64_t low_complexity_clusters = 0;
+    std::int64_t short_consensus_clusters = 0;
+    std::int64_t repeat_flank_clusters = 0;
+    std::unique_ptr<ReferenceFasta> reference_for_flanks;
+    std::string flank;
+    std::unique_ptr<SiteTest> site_test;
+    std::int64_t site_clusters = 0;
+    if (!clips.empty()) {
+        reference_for_flanks = std::make_unique<ReferenceFasta>(options.reference);
+        if (options.site_tolerance > 0) {
+            site_test = std::make_unique<SiteTest>(reference_for_flanks.get(), enzyme, options.site_tolerance);
+        }
+    }
     for (std::size_t c = 0; c < clip_linked.clusters.size(); ++c) {
         const JunctionCluster& jc = clip_linked.clusters[c];
         ClipCluster cc;
@@ -665,6 +725,22 @@ InsertionResult find_insertions(const InsertionOptions& options) {
         cc.consensus = pileup_consensus(seqs, cc.side == 'R', depth, 0.5);
         if (cc.support < options.min_junction_support) {
             continue;
+        }
+        if (static_cast<std::int32_t>(cc.consensus.size()) < options.min_consensus) {
+            ++short_consensus_clusters;
+            continue;
+        }
+        if (site_test && site_test->enabled() && site_test->near(chroms.name(cc.chrom), cc.pos)) {
+            ++site_clusters;  // a clip at a restriction site is a Hi-C ligation (or a fragment end), not an insertion
+            continue;
+        }
+        if (reference_for_flanks != nullptr && reference_for_flanks->has(chroms.name(cc.chrom))) {
+            const std::string& name = chroms.name(cc.chrom);
+            reference_for_flanks->fetch_upper(name, std::max<std::int64_t>(0, cc.pos - 24), cc.pos + 26, flank);
+            if (tandem_repeat(flank, 12, 0.8) || distinct_four_mers(flank) < 0.7) {
+                ++repeat_flank_clusters;
+                continue;
+            }
         }
         if (low_complexity(cc.consensus)) {
             ++low_complexity_clusters;
@@ -876,7 +952,7 @@ InsertionResult find_insertions(const InsertionOptions& options) {
             ev.pos = positions[positions.size() / 2];
         }
         const std::int32_t support = ev.support_left + ev.support_right + ev.support_anchor;
-        if (support < options.min_support) {
+        if (support < options.min_support || (!ev.precise && support < options.min_anchor_support)) {
             continue;
         }
         // Sequences: library hit counts, then the assembly.
@@ -1033,6 +1109,7 @@ InsertionResult find_insertions(const InsertionOptions& options) {
         {"unplaced_both_mates", pairs_unplaced},
         {"anchors", static_cast<std::int64_t>(anchors.size())},
         {"clip_candidates", total.clip_candidates},
+        {"clip_ambiguous_reads", total.clip_ambiguous},
         {"clip_explained", total.clip_explained},
         {"clip_ligation", total.clip_ligation},
         {"clip_realigned", total.clip_realigned},
@@ -1041,6 +1118,9 @@ InsertionResult find_insertions(const InsertionOptions& options) {
         {"clip_clusters", static_cast<std::int64_t>(clip_clusters.size())},
         {"clip_adapter_clusters", adapter_clusters},
         {"clip_low_complexity_clusters", low_complexity_clusters},
+        {"clip_short_consensus_clusters", short_consensus_clusters},
+        {"clip_repeat_flank_clusters", repeat_flank_clusters},
+        {"clip_site_clusters", site_clusters},
         {"anchor_clusters", static_cast<std::int64_t>(anchor_clusters.size())},
         {"events", static_cast<std::int64_t>(result.events.size())},
     };
