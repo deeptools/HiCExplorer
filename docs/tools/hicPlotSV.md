@@ -7,7 +7,8 @@ usage: hicPlotSV --matrix MATRIX --svs SVS --outFolder OUTFOLDER
                  [--smallVariants SMALLVARIANTS] [--genomeMatrix GENOMEMATRIX]
                  [--sampleName SAMPLENAME] [--maxEvents MAXEVENTS]
                  [--minSupport MINSUPPORT] [--genomeMinSupport N]
-                 [--genomeMaxPartners N] [--excludeRegions BED]
+                 [--genomeMaxPartners N] [--genomeMaxEvents N]
+                 [--excludeRegions BED]
                  [--dpi DPI] [--threads THREADS]
                  [--help] [--version]
 
@@ -50,6 +51,10 @@ Optional arguments:
   --genomeMaxPartners N
                         Genome wide pages show read_only events with at most this
                         number of partners at either breakend (default: 3).
+  --genomeMaxEvents N   Largest number of events drawn on the genome wide pages, by
+                        priority: layer both (by q and score, then support),
+                        matrix_only (by score, else o/e), read_only (by support).
+                        Small variants are always drawn (default: 100).
   --excludeRegions BED  Regions to hide; events with a breakend inside are hidden from
                         the genome wide pages, get no event page and are flagged in
                         events.tsv.
@@ -92,6 +97,8 @@ Size classes: interchromosomal, below 1 kb, 1 kb to 100 kb, 100 kb to 1 Mb, 1 Mb
 ## Filter of the genome pages and event pages
 
 The genome wide pages show the layers `both` and `matrix_only` and the `read_only` events with support of at least `--genomeMinSupport` (default 10) and at most `--genomeMaxPartners` partners at either breakend (default 3), without events that have a breakend inside a region of `--excludeRegions`. Event pages follow the same filter unless `--minSupport` is given; at most `--maxEvents` (default 200) pages are written, `matrix_only` and `both` first, then by read support. The caption of every genome page gives the numbers shown and hidden; `events.tsv` has the columns `genome_page` and `flag` (`excluded_region`, `low_confidence`). The pass-through columns `nearby_junctions`, `chain_id`, `haplotype1` and `haplotype2` are shown in the derivative panel when present.
+
+Priority, for the event pages and the genome pages: layer `both` first (by the best `q_<res>` of hicMatrixSV, then `score`, then support), then `matrix_only` (by `score`, else the o/e at the finest resolution), then `read_only` by support; missing columns fall back to the next key. The genome pages draw at most `--genomeMaxEvents` (default 100) events, larger markers for higher priority, and always the small variants. Marker colours: vermillion for `both`, black for `read_only`, purple for `matrix_only`. `cpp/scripts/make_exclude_bed_hg19.sh` builds a merged exclusion BED of segmental duplications, satellites and simple repeats from the hg19 repeat annotation.
 
 ## Event page
 

@@ -51,15 +51,21 @@ from matplotlib.ticker import FuncFormatter, MaxNLocator  # noqa: E402
 from hicexplorer_plot.hicPlotMatrix import as_colour_input, draw_tiles  # noqa: E402
 
 # Okabe and Ito palette (colour-blind safe), black and grey.
-LAYER_COLOURS = {"both": "#0072B2", "read_only": "#E69F00", "matrix_only": "#CC79A7"}
+LAYER_COLOURS = {"both": "#D55E00", "read_only": "#000000", "matrix_only": "#8E3FA8"}
 LAYER_LABELS = {"both": "read junction and matrix", "read_only": "read junction only",
                 "matrix_only": "matrix only"}
-TYPE_COLOURS = {"interchromosomal": "#7F7F7F", "deletion": "#D55E00", "duplication": "#009E73",
-                "inversion": "#332288", "insertion": "#000000", "other": "#56B4E9"}
+TYPE_COLOURS = {"interchromosomal": "#7F7F7F", "deletion": "#0072B2", "duplication": "#009E73",
+                "inversion": "#E69F00", "insertion": "#999999", "other": "#56B4E9"}
 BLOCK_COLOURS = {"flank": "#BDBDBD", "segment": "#E69F00", "copy": "#D55E00", "inserted": "#009E73",
                  "inverted": "#56B4E9"}
 PAGE = (11.69, 8.27)
 HALO = [patheffects.withStroke(linewidth=3.2, foreground="white")]
+
+
+def _grey_colormap():
+    cmap = cm["Greys"].copy()
+    cmap.set_bad("#FFFFFF")
+    return cmap
 
 
 def _colormap():
@@ -179,10 +185,10 @@ def circos_page(data):
         axis.plot([0.915 * np.cos(angle), 0.945 * np.cos(angle)], [0.915 * np.sin(angle), 0.945 * np.sin(angle)],
                   color=TYPE_COLOURS[tick["type"]], lw=1.0)
     codes = [Path.MOVETO, Path.CURVE3, Path.CURVE3]
-    for chord in spec["chords"]:
+    for chord in reversed(spec["chords"]):
         p = chord["points"]
         patch = PathPatch(Path([(p[0], p[1]), (p[2], p[3]), (p[4], p[5])], codes), fill=False,
-                          edgecolor=LAYER_COLOURS[chord["layer"]], lw=chord["width"], alpha=0.55)
+                          edgecolor=LAYER_COLOURS[chord["layer"]], lw=chord["width"], alpha=0.7)
         axis.add_patch(patch)
     for dot in spec["dots"]:
         angle = np.deg2rad(dot["angle"])
@@ -208,7 +214,7 @@ def genome_matrix_page(data):
     axis = figure.add_axes([0.1, 0.12, 0.72, 0.8])
     cax = figure.add_axes([0.84, 0.12, 0.015, 0.8])
     tile = spec["tile_spec"]
-    image = draw_tiles(axis, tile, tile["vmin"], tile["vmax"], _colormap(), None,
+    image = draw_tiles(axis, tile, tile["vmin"], tile["vmax"], _grey_colormap(), None,
                        set(data.get("temporary_files", [])))
     axis.set_aspect("equal")
     size = spec["size"]
@@ -225,10 +231,11 @@ def genome_matrix_page(data):
     axis.set_yticklabels(names, fontsize=7)
     axis.tick_params(length=2)
     radius = spec["mark_radius"]
-    for mark in spec["marks"]:
+    halo = [patheffects.withStroke(linewidth=4.2, foreground="white")]
+    for mark in reversed(spec["marks"]):
         for x, y in ((mark["x"], mark["y"]), (mark["y"], mark["x"])):
-            axis.add_patch(Circle((x, y), radius, fill=False, edgecolor=LAYER_COLOURS[mark["layer"]], lw=0.9,
-                                  path_effects=[patheffects.withStroke(linewidth=1.8, foreground="white")]))
+            axis.add_patch(Circle((x, y), radius * mark["size"], fill=False, edgecolor=LAYER_COLOURS[mark["layer"]],
+                                  lw=2.2, path_effects=halo))
     colourbar = figure.colorbar(image, cax=cax)
     colourbar.set_label("log10 balanced contacts, {} bins".format(spec["resolution"]), fontsize=9)
     colourbar.ax.tick_params(labelsize=8)
@@ -256,6 +263,8 @@ def karyogram_page(data):
         i = row[tick["chrom"]]
         axis.plot([tick["position"]] * 2, [i - 0.12, i - 0.12 - heights[tick["size_class"]]],
                   color=TYPE_COLOURS[tick["type"]], lw=1.0)
+        axis.plot([tick["position"]], [i - 0.12 - heights[tick["size_class"]]], "o", ms=3.2,
+                  color=LAYER_COLOURS[tick["layer"]], mew=0)
     for k, dot in enumerate(spec["dots"]):
         i = row[dot["chrom"]]
         axis.plot([dot["position"]], [i], "o", color="black", ms=4)
@@ -272,6 +281,10 @@ def karyogram_page(data):
     first = axis.legend(handles=handles, loc="lower right", fontsize=8.5, frameon=False, title="Type",
                         title_fontsize=8.5)
     axis.add_artist(first)
+    layer_handles = [Line2D([0], [0], color=LAYER_COLOURS[k], ls="none", marker="o", ms=5, label=LAYER_LABELS[k])
+                     for k in ("both", "read_only", "matrix_only")]
+    axis.add_artist(axis.legend(handles=layer_handles, loc="upper right", bbox_to_anchor=(1.0, 0.72), fontsize=8.5, frameon=False,
+                                title="Dot at the tick tip: layer", title_fontsize=8.5))
     size_handles = [Line2D([0], [0], color="black", ls="none", marker="|", markersize=4 + 3 * k, label=name)
                     for k, name in enumerate(spec["size_classes"])]
     axis.legend(handles=size_handles, loc="center right", fontsize=8.5, frameon=False,

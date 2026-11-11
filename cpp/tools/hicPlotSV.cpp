@@ -71,7 +71,8 @@ const char* const kUsage =
     "                 [--smallVariants SMALLVARIANTS] [--genomeMatrix GENOMEMATRIX]\n"
     "                 [--sampleName SAMPLENAME] [--maxEvents MAXEVENTS]\n"
     "                 [--minSupport MINSUPPORT] [--genomeMinSupport N]\n"
-    "                 [--genomeMaxPartners N] [--excludeRegions BED]\n"
+    "                 [--genomeMaxPartners N] [--genomeMaxEvents N]\n"
+    "                 [--excludeRegions BED]\n"
     "                 [--dpi DPI] [--threads THREADS]\n"
     "                 [--help] [--version]\n";
 
@@ -116,6 +117,10 @@ const char* const kHelp =
     "  --genomeMaxPartners N\n"
     "                        Genome wide pages show read_only events with at most this\n"
     "                        number of partners at either breakend (default: 3).\n"
+    "  --genomeMaxEvents N   Largest number of events drawn on the genome wide pages, by\n"
+    "                        priority: layer both (by q and score, then support),\n"
+    "                        matrix_only (by score, else o/e), read_only (by support).\n"
+    "                        Small variants are always drawn (default: 100).\n"
     "  --excludeRegions BED  Regions to hide; events with a breakend inside are hidden from\n"
     "                        the genome wide pages, get no event page and are flagged in\n"
     "                        events.tsv.\n"
@@ -143,6 +148,7 @@ struct Arguments {
     double genome_min_support = 10;
     double genome_max_partners = 3;
     std::optional<std::string> exclude_regions;
+    std::int64_t genome_max_events = 100;
     std::int64_t dpi = 200;
     std::int64_t threads = 4;
     std::optional<std::string> plot_data;
@@ -190,6 +196,10 @@ Arguments parse_arguments(int argc, char** argv) {
     optional.add({"--genomeMaxPartners"}).type("float").default_value(3.0).help(
         "Genome wide pages show read_only events with at most this number of partners at either "
         "breakend.");
+    optional.add({"--genomeMaxEvents"}).type("int").default_value(100).help(
+        "Largest number of events drawn on the genome wide pages, taken by priority: layer both "
+        "(by q and score, then support), matrix_only (by score, else o/e), read_only (by support). "
+        "Small variants of --smallVariants are always drawn.");
     optional.add({"--excludeRegions"}).input({"bed"}).help(
         "BED file of regions to hide; events with a breakend inside are hidden from the genome wide "
         "pages and get no event page, and are flagged in events.tsv.");
@@ -218,6 +228,7 @@ Arguments parse_arguments(int argc, char** argv) {
     a.genome_min_support = ns.real("genomeMinSupport");
     a.genome_max_partners = ns.real("genomeMaxPartners");
     a.exclude_regions = ns.opt_str("excludeRegions");
+    a.genome_max_events = ns.integer("genomeMaxEvents");
     a.dpi = ns.integer("dpi");
     a.threads = ns.integer("threads");
     a.plot_data = ns.opt_str("plotData");
@@ -376,6 +387,8 @@ struct Event {
     std::string source = "sv";
     double partners_max = kNaN;
     std::map<std::string, std::string> extra;  // pass-through columns shown on the page
+    double score = kNaN, qbest = kNaN, oe_fine = kNaN;  // hicMatrixSV columns, when present
+    int rank = 0;                                       // position in the genome page priority
     bool genome = false;                       // shown on the genome pages
     bool page_ok = false;                      // may get an event page
     bool excluded = false;
@@ -491,6 +504,15 @@ std::vector<Event> read_sv_events(const std::string& path) {
         for (const std::string& p : {e.partners1, e.partners2}) {
             if (const auto v = to_number(p)) e.partners_max = std::isnan(e.partners_max) ? *v : std::max(e.partners_max, *v);
         }
+        if (const auto v = to_number(table.get(row, "score"))) e.score = *v;
+        for (const auto& [name, index] : table.column) {
+            std::smatch qm;
+            if (std::regex_match(name, qm, std::regex("^q_([0-9]+)$"))) {
+                if (const auto v = to_number(index < row.size() ? row[index] : "")) {
+                    e.qbest = std::isnan(e.qbest) ? *v : std::min(e.qbest, *v);
+                }
+            }
+        }
         for (const char* name : {"nearby_junctions", "chain_id", "haplotype1", "haplotype2"}) {
             const std::string v = table.get(row, name);
             if (!v.empty() && v != "NA" && v != ".") e.extra[name] = v;
@@ -510,6 +532,9 @@ std::vector<Event> read_sv_events(const std::string& path) {
             s.rho = table.get(row, "rho" + r);
             s.status = table.get(row, "status" + r);
             e.stats.push_back(s);
+            if (std::isnan(e.oe_fine)) {
+                if (const auto v = to_number(s.oe_pred)) e.oe_fine = *v;
+            }
         }
         events.push_back(std::move(e));
     }
@@ -811,6 +836,40 @@ bool before(const Event& x, const Event& y) {
     return x.id < y.id;
 }
 
+// Priority of the pages and of the genome pages: layer both first (by q, then
+// score, then support), then matrix_only (by score, else o/e at the finest
+// resolution, then support), then read_only (by support). Missing values last.
+bool priority_before(const Event& x, const Event& y) {
+    const auto rank = [](const Event& e) { return e.layer == "both" ? 0 : (e.layer == "matrix_only" ? 1 : 2); };
+    if (rank(x) != rank(y)) return rank(x) < rank(y);
+    const auto less_nan_last = [](double a, double b, bool& decided) {
+        decided = false;
+        if (std::isnan(a) && std::isnan(b)) return false;
+        if (a == b) return false;
+        decided = true;
+        if (std::isnan(a)) return false;
+        if (std::isnan(b)) return true;
+        return a < b;
+    };
+    bool decided = false;
+    if (x.layer == "both") {
+        const bool r = less_nan_last(x.qbest, y.qbest, decided);
+        if (decided) return r;
+        const bool s = less_nan_last(-x.score, -y.score, decided);
+        if (decided) return s;
+    } else if (x.layer == "matrix_only") {
+        const double a = std::isnan(x.score) ? x.oe_fine : x.score, b = std::isnan(y.score) ? y.oe_fine : y.score;
+        const bool r = less_nan_last(-a, -b, decided);
+        if (decided) return r;
+    }
+    const bool t = less_nan_last(-x.support, -y.support, decided);
+    if (decided) return t;
+    if (x.chrom1 != y.chrom1) return x.chrom1 < y.chrom1;
+    if (x.pos1 != y.pos1) return x.pos1 < y.pos1;
+    if (x.chrom2 != y.chrom2) return x.chrom2 < y.chrom2;
+    return x.pos2 < y.pos2;
+}
+
 double percentile(std::vector<double> values, double p) {
     if (values.empty()) {
         return kNaN;
@@ -1009,6 +1068,23 @@ struct Region {
 
 std::string strip_chr(const std::string& name) { return name.rfind("chr", 0) == 0 ? name.substr(3) : name; }
 
+// Regions sorted by chromosome and start and merged, so that a lookup is a binary search.
+void merge_regions(std::vector<Region>& regions) {
+    for (Region& r : regions) r.chrom = strip_chr(r.chrom);
+    std::sort(regions.begin(), regions.end(), [](const Region& a, const Region& b) {
+        return a.chrom != b.chrom ? a.chrom < b.chrom : a.start < b.start;
+    });
+    std::vector<Region> merged;
+    for (const Region& r : regions) {
+        if (!merged.empty() && merged.back().chrom == r.chrom && r.start <= merged.back().end) {
+            merged.back().end = std::max(merged.back().end, r.end);
+        } else {
+            merged.push_back(r);
+        }
+    }
+    regions = std::move(merged);
+}
+
 std::vector<Region> read_regions(const std::string& path) {
     std::ifstream in(path);
     if (!in) throw std::runtime_error("cannot open " + path);
@@ -1020,14 +1096,19 @@ std::vector<Region> read_regions(const std::string& path) {
         Region r;
         if (stream >> r.chrom >> r.start >> r.end) regions.push_back(r);
     }
+    merge_regions(regions);
     return regions;
 }
 
 bool in_regions(const std::vector<Region>& regions, const std::string& chrom, std::int64_t pos) {
-    for (const Region& r : regions) {
-        if (strip_chr(r.chrom) == strip_chr(chrom) && pos >= r.start && pos < r.end) return true;
-    }
-    return false;
+    const std::string name = strip_chr(chrom);
+    const auto it = std::upper_bound(regions.begin(), regions.end(), std::make_pair(name, pos),
+                                     [](const std::pair<std::string, std::int64_t>& key, const Region& r) {
+                                         return key.first != r.chrom ? key.first < r.chrom : key.second < r.start;
+                                     });
+    if (it == regions.begin()) return false;
+    const Region& r = *(it - 1);
+    return r.chrom == name && pos >= r.start && pos < r.end;
 }
 
 // The window starts of panel A (the same as panel_json).
@@ -1271,6 +1352,7 @@ GenomeMatrix build_genome_matrix(const Arguments& args, Matrix& matrix,
         m.add("x", plot::json_number(x));
         m.add("y", plot::json_number(y));
         m.add("layer", plot::json_string(layer_name(e)));
+        m.add("size", plot::json_number(1.0 - 0.5 * static_cast<double>(e.rank) / std::max<double>(1.0, static_cast<double>(kept.size()))));
         marks.push_back(m.str());
     }
     plot::JsonObject out;
@@ -1368,6 +1450,7 @@ std::string karyogram_json(const std::vector<Canonical>& canon, const std::vecto
         t.add("position", plot::json_number(static_cast<double>(pos) / 1e6));
         t.add("type", plot::json_string(kTypeClasses[static_cast<std::size_t>(e.type_class)]));
         t.add("size_class", plot::json_int(size_class(e)));
+        t.add("layer", plot::json_string(layer_name(e)));
         return t.str();
     };
     for (const Event& e : kept) {
@@ -1413,7 +1496,7 @@ int main(int argc, char** argv) {
         const std::vector<Region> regions = args.exclude_regions ? read_regions(*args.exclude_regions)
                                                                  : std::vector<Region>();
         std::vector<Event> kept, skipped;
-        std::int64_t n_low = 0, n_excluded = 0, n_chrom = 0;
+        std::int64_t n_low = 0, n_excluded = 0, n_chrom = 0, n_beyond = 0, n_small_shown = 0;
         for (Event& e : all) {
             if (!prepare(e, matrix)) {
                 e.status = "chromosome_not_in_matrix";
@@ -1453,19 +1536,13 @@ int main(int argc, char** argv) {
             used_files.insert(file);
             e.file = file + ".pdf";
         }
-        // At most maxEvents pages: layers matrix_only and both first, then by read support.
+        // At most maxEvents pages, by priority.
         std::vector<std::size_t> priority;
         for (std::size_t i = 0; i < kept.size(); ++i) {
             if (kept[i].page_ok) priority.push_back(i);
         }
-        std::stable_sort(priority.begin(), priority.end(), [&](std::size_t x, std::size_t y) {
-            const Event &p = kept[x], &q = kept[y];
-            const int lp = p.layer == "read_only" ? 1 : 0, lq = q.layer == "read_only" ? 1 : 0;
-            if (lp != lq) return lp < lq;
-            const double sp = std::isnan(p.support) ? -1.0 : p.support, sq = std::isnan(q.support) ? -1.0 : q.support;
-            if (sp != sq) return sp > sq;
-            return x < y;
-        });
+        std::stable_sort(priority.begin(), priority.end(),
+                         [&](std::size_t x, std::size_t y) { return priority_before(kept[x], kept[y]); });
         std::vector<bool> chosen(kept.size(), false);
         for (std::size_t k = 0; k < priority.size(); ++k) {
             if (static_cast<std::int64_t>(k) < args.max_events) {
@@ -1481,9 +1558,23 @@ int main(int argc, char** argv) {
                 kept[i].page = kFirstEventPage + static_cast<int>(selected.size()) - 1;
             }
         }
+        // Genome pages: at most genomeMaxEvents by priority, small variants of the table always.
         std::vector<Event> shown;
-        for (const Event& e : kept) {
-            if (e.genome) shown.push_back(e);
+        {
+            std::vector<Event> eligible;
+            for (const Event& e : kept) {
+                if (e.genome && !e.small_table) eligible.push_back(e);
+            }
+            std::stable_sort(eligible.begin(), eligible.end(), priority_before);
+            const std::size_t limit = static_cast<std::size_t>(std::max<std::int64_t>(0, args.genome_max_events));
+            n_beyond = static_cast<std::int64_t>(eligible.size() > limit ? eligible.size() - limit : 0);
+            if (eligible.size() > limit) eligible.resize(limit);
+            for (std::size_t k = 0; k < eligible.size(); ++k) eligible[k].rank = static_cast<int>(k);
+            shown = eligible;
+            for (const Event& e : kept) {
+                if (e.genome && e.small_table) shown.push_back(e);
+            }
+            n_small_shown = static_cast<std::int64_t>(shown.size() - eligible.size());
         }
 
         fs::create_directories(fs::path(args.out_folder) / "events");
@@ -1597,10 +1688,12 @@ int main(int argc, char** argv) {
         }
 
         const std::string caption =
-            "Shown: " + std::to_string(shown.size()) + " events. Hidden: " +
-            std::to_string(kept.size() - shown.size() + static_cast<std::size_t>(n_chrom)) + " (support < " +
+            "Shown: " + std::to_string(shown.size() - static_cast<std::size_t>(n_small_shown)) + " events by priority" +
+            (n_small_shown > 0 ? " and " + std::to_string(n_small_shown) + " small variants" : std::string()) +
+            ". Hidden: " + std::to_string(n_low + n_excluded + n_beyond + n_chrom) + " (support < " +
             fmt_double(args.genome_min_support, "%g") + " or partners > " + fmt_double(args.genome_max_partners, "%g") +
-            ": " + std::to_string(n_low) + "; in excluded regions: " + std::to_string(n_excluded) +
+            ": " + std::to_string(n_low) + "; excluded regions: " + std::to_string(n_excluded) +
+            "; beyond the limit of " + std::to_string(args.genome_max_events) + ": " + std::to_string(n_beyond) +
             "; chromosome not in the matrix: " + std::to_string(n_chrom) + ").";
         plot::JsonObject data;
         data.add("outFolder", plot::json_string(args.out_folder));
