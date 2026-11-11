@@ -151,6 +151,13 @@ add_library(hicx4core
     src/dgeev_selected.cpp
     src/sparse_pca.cpp
     src/svl.cpp
+    src/sv/alignment.cpp
+    src/sv/chrom_table.cpp
+    src/sv/clip_realign.cpp
+    src/sv/enzyme.cpp
+    src/sv/junction.cpp
+    src/sv/junction_caller.cpp
+    src/sv/reference.cpp
     ${HICX_COOLERCPP_SOURCES}
     ${HICX_HICFILECPP_SOURCES}
     ${HICX_HIC2COOL_SOURCES})

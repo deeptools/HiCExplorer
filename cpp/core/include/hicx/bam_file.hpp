@@ -68,6 +68,14 @@ struct ReadFields {
     [[nodiscard]] bool is_secondary() const noexcept { return (flag & 0x100) != 0; }
 };
 
+// One CIGAR element in SAM text form: the operation letter (MIDNSHP=X) and its
+// length. Used by the read level structural variant code (hicx::sv), which
+// works from the CIGAR of a record and of the SA tag alike.
+struct CigarElement {
+    char op = 'M';
+    std::uint32_t length = 0;
+};
+
 // One alignment record, owning its htslib bam1_t.
 class BamRecord {
   public:
@@ -87,6 +95,16 @@ class BamRecord {
     [[nodiscard]] std::uint8_t mapq() const;
     [[nodiscard]] bool has_tag(const char* tag) const;
     [[nodiscard]] std::string tag_string(const char* tag) const;
+
+    // The CIGAR as SAM letters, into a caller owned vector (cleared first).
+    void cigar_into(std::vector<CigarElement>& out) const;
+    // SEQ as SAM text (uppercase IUPAC letters), into a caller owned string;
+    // empty when the record has no sequence.
+    void sequence_into(std::string& out) const;
+    [[nodiscard]] std::int32_t sequence_length() const;
+    // The bytes of a Z tag in place, nullptr when the tag is absent or not of
+    // type Z. Valid until the record is overwritten.
+    [[nodiscard]] const char* tag_z(const char* tag) const;
 
     // The plain fields the classification needs, filled in one pass.
     [[nodiscard]] ReadFields fields() const;
@@ -129,12 +147,30 @@ class BamReader {
     // StopIteration.
     bool read(BamRecord& record);
 
+    // Random access for the tools that query regions (samtools view REGION).
+    // load_index reads the .bai/.csi next to the file and throws when there is
+    // none. After fetch(), read() returns only the records that overlap
+    // [beg, end) of reference tid, in file order, as samtools view does; the
+    // iterator ends at the last such record. fetch() may be called again for
+    // the next region.
+    void load_index();
+    void fetch(std::int32_t tid, std::int64_t beg, std::int64_t end);
+    // samtools region syntax ("chr", "chr:1,000-2,000", "chr:5000"): false when
+    // the reference is unknown or the text does not parse. end is clipped to
+    // the reference length.
+    [[nodiscard]] bool parse_region(const std::string& text, std::int32_t* tid,
+                                    std::int64_t* beg, std::int64_t* end) const;
+    // Reference id of a name, -1 when the header has no such reference.
+    [[nodiscard]] std::int32_t tid_of(const std::string& name) const;
+
     // Opaque handle to the header, for BamWriter's template argument.
     [[nodiscard]] const void* header() const noexcept { return header_; }
 
   private:
     void* file_ = nullptr;
     void* header_ = nullptr;
+    void* index_ = nullptr;     // hts_idx_t*, set by load_index
+    void* iterator_ = nullptr;  // hts_itr_t*, set by fetch
     std::vector<std::string> references_;
     std::vector<std::int64_t> lengths_;
     std::string path_;
