@@ -8,6 +8,7 @@
 #include <algorithm>
 #include <cstdio>
 #include <fstream>
+#include <stdexcept>
 #include <string>
 
 #include "hicx/argparse.hpp"
@@ -34,7 +35,8 @@ const char* const kUsage =
     "                         [--minAnchorSupport MINANCHORSUPPORT]\n"
     "                         [--linkDistance LINKDISTANCE]\n"
     "                         [--multimapUnplaced] [--anchorAllHits] [--unplacedPairs]\n"
-    "                         [--requireLibrary] [--libraryTables PREFIX] [--detailTables]\n"
+    "                         [--requireLibrary] [--noLowConfidence]\n"
+    "                         [--libraryTables PREFIX] [--detailTables]\n"
     "                         [--libraryClipMin LIBRARYCLIPMIN]\n"
     "                         [--chunkSize CHUNKSIZE] [--threads THREADS]\n"
     "                         [--help] [--version]\n";
@@ -128,6 +130,10 @@ const char* const kHelp =
     "  --unplacedPairs       Count pairs of which neither mate is placed per library\n"
     "                        sequence (column unplaced_pairs of the library table).\n"
     "  --requireLibrary      Report only events with a library hit.\n"
+    "  --noLowConfidence     Drop the low confidence events. By default the events that\n"
+    "                        have neither both junctions nor a library sequence (one\n"
+    "                        junction, or unplaced mates only) go to\n"
+    "                        OUTFILENAME-without-.tsv.low_confidence.tsv.\n"
     "  --libraryTables PREFIX\n"
     "                        Also write PREFIX.library.tsv (counts per library\n"
     "                        sequence) and PREFIX.coverage.tsv.\n"
@@ -238,6 +244,9 @@ int main(int argc, char** argv) {
         .action(cli::Action::StoreTrue)
         .help("Count pairs of which neither mate is placed per library sequence.");
     optional.add({"--requireLibrary"}).action(cli::Action::StoreTrue).help("Report only events with a library hit.");
+    optional.add({"--noLowConfidence"})
+        .action(cli::Action::StoreTrue)
+        .help("Drop the events with one junction or anchors only and no library sequence.");
     optional.add({"--libraryTables"}).help("Prefix of the library detail tables.");
     optional.add({"--detailTables"})
         .action(cli::Action::StoreTrue)
@@ -285,6 +294,7 @@ int main(int argc, char** argv) {
     options.min_anchor_support = integer("minAnchorSupport");
     options.multimap_unplaced = ns.flag("multimapUnplaced");
     options.anchor_all_hits = ns.flag("anchorAllHits");
+    options.keep_low_confidence = !ns.flag("noLowConfidence");
     options.unplaced_pairs = ns.flag("unplacedPairs");
     options.require_library = ns.flag("requireLibrary");
     const std::string prefix = ns.given("libraryTables") ? ns.str("libraryTables") : std::string();
@@ -315,6 +325,17 @@ int main(int argc, char** argv) {
         const hicx::sv::InsertionResult result = hicx::sv::find_insertions(options);
         create << hicx::sv::format_insertion_table(result);
         create.close();
+        if (options.keep_low_confidence) {
+            std::string base = out_file;
+            if (base.size() > 4 && base.compare(base.size() - 4, 4, ".tsv") == 0) {
+                base.resize(base.size() - 4);
+            }
+            std::ofstream low(base + ".low_confidence.tsv", std::ios::binary | std::ios::trunc);
+            if (!low) {
+                throw std::runtime_error("cannot write '" + base + ".low_confidence.tsv'");
+            }
+            low << hicx::sv::format_low_confidence_table(result);
+        }
         if (options.library_tables) {
             const auto write = [&](const std::string& suffix, const std::string& text) {
                 std::ofstream f(prefix + suffix, std::ios::binary | std::ios::trunc);
@@ -331,8 +352,16 @@ int main(int argc, char** argv) {
                 write(".clips.tsv", result.clips_text);
             }
         }
-        std::fprintf(stderr, "hicFindInsertions: %zu events with support >= %d\n", result.events.size(),
-                     static_cast<int>(options.min_support));
+        const auto count = [&](const char* name) {
+            const auto it = result.counters.find(name);
+            return it == result.counters.end() ? 0LL : static_cast<long long>(it->second);
+        };
+        std::fprintf(stderr,
+                     "hicFindInsertions: %zu confident events (%lld with both junctions, %lld with one junction and a "
+                     "library sequence, %lld anchors only with a library sequence), %lld low confidence (%lld one "
+                     "junction, %lld anchors only)\n",
+                     result.events.size(), count("events_pair"), count("events_junction"), count("events_anchors"),
+                     count("low_confidence_events"), count("low_confidence_junction"), count("low_confidence_anchors"));
     } catch (const std::exception& error) {
         std::fprintf(stderr, "hicFindInsertions: %s\n", error.what());
         return 1;

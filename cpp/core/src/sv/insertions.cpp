@@ -1096,8 +1096,17 @@ InsertionResult find_insertions(const InsertionOptions& options) {
             }
         }
     }
+    std::int64_t class_count[2][3] = {{0, 0, 0}, {0, 0, 0}};  // [low][pair, junction, anchors]
     for (Built& b : built) {
-        result.events.push_back(std::move(b.event));
+        const InsertionEvent& e = b.event;
+        const bool pair = e.pos >= 0 && e.right_pos >= 0;
+        const bool confident = pair || !e.element.empty();
+        ++class_count[confident ? 0 : 1][pair ? 0 : (e.precise ? 1 : 2)];
+        if (confident) {
+            result.events.push_back(std::move(b.event));
+        } else if (options.keep_low_confidence) {
+            result.low_confidence.push_back(std::move(b.event));
+        }
     }
     result.library = std::move(rows);
 
@@ -1124,6 +1133,12 @@ InsertionResult find_insertions(const InsertionOptions& options) {
         {"clip_site_clusters", site_clusters},
         {"anchor_clusters", static_cast<std::int64_t>(anchor_clusters.size())},
         {"events", static_cast<std::int64_t>(result.events.size())},
+        {"events_pair", class_count[0][0]},
+        {"events_junction", class_count[0][1]},
+        {"events_anchors", class_count[0][2]},
+        {"low_confidence_events", class_count[1][0] + class_count[1][1] + class_count[1][2]},
+        {"low_confidence_junction", class_count[1][1]},
+        {"low_confidence_anchors", class_count[1][2]},
     };
     for (const auto& [name, value] : named) {
         if (value != 0) {
@@ -1179,7 +1194,8 @@ InsertionResult find_insertions(const InsertionOptions& options) {
     return result;
 }
 
-std::string format_insertion_table(const InsertionResult& result) {
+namespace {
+std::string format_events(const InsertionResult& result, const std::vector<InsertionEvent>& events) {
     std::string out = "#";
     bool first = true;
     for (const auto& [name, value] : result.counters) {
@@ -1194,7 +1210,7 @@ std::string format_insertion_table(const InsertionResult& result) {
            "linked\tleft_seq\tright_seq\tconsensus\n";
     const auto text = [](const std::string& s) { return s.empty() ? std::string(".") : s; };
     const auto number = [](std::int64_t v) { return v < 0 ? std::string("NA") : std::to_string(v); };
-    for (const InsertionEvent& e : result.events) {
+    for (const InsertionEvent& e : events) {
         out += e.chrom + '\t' + number(e.pos) + '\t' + number(e.right_pos) + '\t' +
                ((e.pos >= 0 && e.right_pos >= 0) ? std::to_string(e.tsd) : std::string("NA")) + '\t' +
                (e.precise ? ((e.pos >= 0 && e.right_pos >= 0) ? "pair" : "junction") : "anchors") + '\t' + e.strand + '\t' + text(e.element) + '\t' +
@@ -1207,6 +1223,13 @@ std::string format_insertion_table(const InsertionResult& result) {
                text(e.linked) + '\t' + text(e.left_seq) + '\t' + text(e.right_seq) + '\t' + text(e.consensus) + '\n';
     }
     return out;
+}
+
+}  // namespace
+
+std::string format_insertion_table(const InsertionResult& result) { return format_events(result, result.events); }
+std::string format_low_confidence_table(const InsertionResult& result) {
+    return format_events(result, result.low_confidence);
 }
 
 std::string format_library_table(const InsertionResult& result) {

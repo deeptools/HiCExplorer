@@ -19,7 +19,8 @@ usage: hicFindInsertions --bam BAM --reference REFERENCE --outFileName OUTFILENA
                          [--minAnchorSupport MINANCHORSUPPORT]
                          [--linkDistance LINKDISTANCE]
                          [--multimapUnplaced] [--anchorAllHits] [--unplacedPairs]
-                         [--requireLibrary] [--libraryTables PREFIX] [--detailTables]
+                         [--requireLibrary] [--noLowConfidence]
+                         [--libraryTables PREFIX] [--detailTables]
                          [--libraryClipMin LIBRARYCLIPMIN]
                          [--chunkSize CHUNKSIZE] [--threads THREADS]
                          [--help] [--version]
@@ -44,6 +45,8 @@ A sequence that is absent from the reference leaves reads that the aligner canno
 **Library.** The k-mer index holds every k-mer of the library FASTA files (`--kmer`, odd, default 25). A read hits the library when it shares at least `--minKmerHits` k-mers with it on either strand. The k-mer search follows `bbduk` (k = 25, no mismatches), the tool of the feasibility test: the middle base of a k-mer is a wildcard, k-mers of the library with an N are not indexed, and a read k-mer with an N is treated as `bbduk` treats it (the N counts as A, the reverse complement is cut at the N, and a k-mer is looked up when at least k/2 bases follow the N). The k-mers of a read are grouped by library sequence, strand and diagonal; the group with most k-mers gives the best library sequence, the strand (`-`: the reverse complement of the read lies on the element) and the coordinates on the element. With a library hit the strand of an event is the strand of its junction sequences; an event that has only anchors gets `.`.
 
 ## Output
+
+**Confidence.** The output file holds the confident events: events with both junctions (class `pair`, with or without a library sequence) and events with a library sequence (class `junction` or `anchors`). The remaining events, with one junction or with anchors only and without a library sequence, are written to the file named like the output with `.tsv` replaced by `.low_confidence.tsv` (`events.tsv` gives `events.low_confidence.tsv`); `--noLowConfidence` drops them. On chromosomes 1, 6 and 19 of the U-937 library these were 97 % of the junction events without library sequence that were not near an ONT insertion, so they are not meant for use without further evidence. The summary line on the standard error stream and the counters line of both files give the number of events per class (`events_pair`, `events_junction`, `events_anchors`, `low_confidence_events`, `low_confidence_junction`, `low_confidence_anchors`).
 
 One tab separated line per event after the counters line (`#name=value`) and a header line, by chromosome and position:
 
