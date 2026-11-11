@@ -5,6 +5,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
+#include <sstream>
 #include <string>
 #include <vector>
 
@@ -223,6 +224,57 @@ QcPanel assess(const QcInput& in, const ProtocolReference& ref, const QcThreshol
         }
     }
     return panel;
+}
+
+QcInput qc_input_from_log(const std::string& qc_log) {
+    QcInput in;
+    in.exact_distances = true;
+    std::istringstream lines(qc_log);
+    std::string line;
+    const auto count_of = [](const std::string& text) {
+        const std::size_t tab = text.find('\t');
+        if (tab == std::string::npos) {
+            return kQcNaN;
+        }
+        try {
+            return std::stod(text.substr(tab + 1));
+        } catch (const std::exception&) {
+            return kQcNaN;
+        }
+    };
+    const auto starts = [](const std::string& text, const char* prefix) {
+        return text.rfind(prefix, 0) == 0;
+    };
+    while (std::getline(lines, line)) {
+        if (starts(line, "inter chromosomal\t")) {
+            in.trans = count_of(line);
+        } else if (starts(line, "Intra short range (< ")) {
+            in.cis_short = count_of(line);
+            // "Intra short range (< 20kb)": hicBuildMatrix writes the cut-off
+            // in kb.
+            const std::size_t from = std::string("Intra short range (< ").size();
+            const std::size_t kb = line.find("kb)", from);
+            if (kb != std::string::npos) {
+                try {
+                    in.short_range_cutoff =
+                        static_cast<std::int64_t>(std::stod(line.substr(from, kb - from)) * 1000.0);
+                } catch (const std::exception&) {
+                }
+            }
+        } else if (starts(line, "Intra long range (>= ")) {
+            in.cis_long = count_of(line);
+        } else if (starts(line, "Read pair type: inward pairs\t")) {
+            in.orientation[0] = count_of(line);
+        } else if (starts(line, "Read pair type: outward pairs\t")) {
+            in.orientation[1] = count_of(line);
+        } else if (starts(line, "Read pair type: left pairs\t")) {
+            in.orientation[2] = count_of(line);
+        } else if (starts(line, "Read pair type: right pairs\t")) {
+            in.orientation[3] = count_of(line);
+        }
+    }
+    in.contacts = in.trans + in.cis_short + in.cis_long;
+    return in;
 }
 
 std::string panel_table(const QcPanel& panel) {

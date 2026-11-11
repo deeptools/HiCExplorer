@@ -139,3 +139,39 @@ def test_qc_tables_carry_the_counts_of_the_reference():
         assert TEMPORARY_MATRIX_NAME.match(row_expected[0])
         assert row_actual[1:] == row_expected[1:], table
     shutil.rmtree(qc_folder)
+
+
+# ---------------------------------------------------------------------------
+# The random-ligation panel (new in 4.1): QCfolder/random_ligation_qc.tsv from
+# the counts of QC.log, compared with public libraries of --protocol.
+
+def test_random_ligation_panel():
+    qc_folder = mkdtemp(prefix="testQC_")
+    _run_quick_qc(qc_folder)
+    expected = _read_lines(ROOT + "hicQuickQC/random_ligation_qc.tsv")
+    actual = _read_lines(qc_folder + "/random_ligation_qc.tsv")
+    assert actual == expected
+
+    counts = {}
+    for line in _read_lines(qc_folder + "/QC.log"):
+        fields = line.split("\t")
+        if len(fields) > 1:
+            counts[fields[0]] = fields[1]
+    trans = int(counts["inter chromosomal"])
+    cis_short = int(counts["Intra short range (< 20kb)"])
+    cis_long = int(counts["Intra long range (>= 20kb)"])
+    panel = {line.split("\t")[0]: line.split("\t") for line in actual if line}
+    assert abs(float(panel["trans_pct"][1]) - 100.0 * trans / (trans + cis_short + cis_long)) < 1e-3
+    assert panel["overall"][2] in ("pass", "warn", "fail")
+    shutil.rmtree(qc_folder)
+
+
+def test_random_ligation_panel_protocol():
+    qc_folder = mkdtemp(prefix="testQC_")
+    args = "-s {} {} --QCfolder {} -seq GATC --danglingSequence GATC --restrictionCutFile {} " \
+           "--lines 1000 --protocol arima".format(sam_R1, sam_R2, qc_folder, ROOT + "DpnII.bed").split()
+    compute(hicQuickQC.main, args, 5)
+    panel = _read_lines(qc_folder + "/random_ligation_qc.tsv")
+    assert panel[1] == "protocol\tarima\t\t"
+    assert "Arima kit" in panel[2]
+    shutil.rmtree(qc_folder)

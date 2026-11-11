@@ -137,3 +137,29 @@ TEST_CASE("random trans probability and the panel table") {
     CHECK(table.find("\nphi\t0.11\tpass\t") != std::string::npos);
     CHECK(table.find("\noverall\t\tpass\t\n") != std::string::npos);
 }
+
+TEST_CASE("the panel input from a QC.log") {
+    const std::string log =
+        "File\tm.mcool\t\t\n"
+        "#\tcount\t(percentage w.r.t. total valid pairs used)\n"
+        "inter chromosomal\t824791\t(15.08)\n"
+        "Intra short range (< 20kb)\t1280765\t(23.42)\n"
+        "Intra long range (>= 20kb)\t3362518\t(61.49)\n"
+        "Read pair type: inward pairs\t1027540\t(18.79)\n"
+        "Read pair type: outward pairs\t1492817\t(27.30)\n"
+        "Read pair type: left pairs\t1061455\t(19.41)\n"
+        "Read pair type: right pairs\t1061471\t(19.41)\n";
+    const rl::QcInput in = rl::qc_input_from_log(log);
+    CHECK(in.trans == 824791);
+    CHECK(in.cis_short == 1280765);
+    CHECK(in.cis_long == 3362518);
+    CHECK(in.contacts == 824791 + 1280765 + 3362518);
+    CHECK(in.short_range_cutoff == 20000);
+    CHECK(in.exact_distances);
+    CHECK(in.orientation[1] == 1492817);
+    const rl::QcPanel panel = rl::assess(in, *rl::find_protocol("any"), {});
+    CHECK(item(panel, "trans_pct")->value == doctest::Approx(15.084).epsilon(1e-4));
+    CHECK(item(panel, "outward_pct")->value == doctest::Approx(32.15).epsilon(1e-3));
+    const rl::QcInput empty = rl::qc_input_from_log("nothing\n");
+    CHECK(std::isnan(empty.contacts));
+}

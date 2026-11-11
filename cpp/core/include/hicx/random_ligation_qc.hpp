@@ -114,6 +114,11 @@ struct QcPanel {
 // q = 1 - sum_a (n_a / N)^2 for chromosome sizes n_a (bins or bp).
 [[nodiscard]] double random_trans_probability(const std::vector<double>& sizes);
 
+// The counts of a QC.log of hicBuildMatrix or hicQuickQC: inter
+// chromosomal, intra short and long range (the cut-off from the label,
+// "< 20kb"), and the four read pair types. Missing lines stay NaN.
+[[nodiscard]] QcInput qc_input_from_log(const std::string& qc_log);
+
 // The panel as a tab-separated table: metric, value, status, reference.
 [[nodiscard]] std::string panel_table(const QcPanel& panel);
 
