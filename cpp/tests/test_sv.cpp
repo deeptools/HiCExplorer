@@ -5,6 +5,7 @@
 #include <doctest/doctest.h>
 
 #include <algorithm>
+#include <cmath>
 #include <cstdio>
 #include <random>
 #include <string>
@@ -18,6 +19,9 @@
 #include "hicx/sv/text_search.hpp"
 #include "hicx/sv/walk.hpp"
 #include "hicx/gz_text.hpp"
+#include "hicx/stats_ops.hpp"
+#include "hicx/sv/phase.hpp"
+#include "hicx/vcf_file.hpp"
 
 using namespace hicx;
 using namespace hicx::sv;
@@ -476,4 +480,68 @@ TEST_CASE("sv small: overlapping occurrences, Python slices, fill-in rotations")
     for (const char* no : {"GATCA", "GAT", "", "CATG", "TTTT"}) {
         CHECK(!is_fill_in_rotation(no));
     }
+}
+
+TEST_CASE("sv haplotype: two sided binomial test at 0.5 agrees with scipy.stats.binomtest") {
+    // Reference values from scipy.stats.binomtest(k, n, 0.5).pvalue.
+    CHECK(hicx::stats::binom_test_half(0, 1) == 1.0);
+    CHECK(hicx::stats::binom_test_half(2, 10) == 0.109375);
+    CHECK(hicx::stats::binom_test_half(7, 12) == 0.7744140625);
+    CHECK(hicx::stats::binom_test_half(0, 0) == 1.0);
+    const auto close = [](double a, double b) { return std::abs(a - b) <= 1e-9 * std::abs(b); };
+    CHECK(close(hicx::stats::binom_test_half(40, 100), 0.056887933640980784));
+    CHECK(close(hicx::stats::binom_test_half(60, 100), 0.056887933640980784));
+    CHECK(close(hicx::stats::binom_test_half(300, 1000), 1.7665678007949568e-37));
+    CHECK(close(hicx::stats::binom_test_half(25, 200), 6.551477846194491e-29));
+}
+
+TEST_CASE("sv haplotype: phased sites, genotype semantics of pysam") {
+    const std::string path = "test_sv_phase.vcf";
+    {
+        std::FILE* f = std::fopen(path.c_str(), "w");
+        std::fputs("##fileformat=VCFv4.2\n##contig=<ID=c,length=1000>\n"
+                   "##FORMAT=<ID=GT,Number=1,Type=String,Description=\"g\">\n"
+                   "##FORMAT=<ID=PS,Number=1,Type=Integer,Description=\"p\">\n"
+                   "#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT\tS\n"
+                   "c\t10\t.\tA\tC\t.\t.\t.\tGT:PS\t1|0:5\n"      // phased: h1 C, h2 A
+                   "c\t20\t.\tA\tC\t.\t.\t.\tGT:PS\t1/0:5\n"      // unphased
+                   "c\t30\t.\tA\tC\t.\t.\t.\tGT:PS\t0|0:5\n"      // homozygous
+                   "c\t40\t.\tA\tC\t.\t.\t.\tGT:PS\t.|1:5\n"      // missing allele
+                   "c\t50\t.\tA\tC\t.\t.\t.\tGT:PS\t1|0:.\n"      // no PS
+                   "c\t60\t.\tAT\tC\t.\t.\t.\tGT:PS\t1|0:5\n"     // not an SNV
+                   "c\t70\t.\tA\tC,G\t.\t.\t.\tGT:PS\t2|1:7\n"    // multiallelic
+                   "c\t10\t.\tA\tC\t.\t.\t.\tGT:PS\t0|1:6\n",    // replaces position 10
+                   f);
+        std::fclose(f);
+    }
+    hicx::sv::PhasedSites sites = hicx::sv::PhasedSites::load(path);
+    const auto* list = sites.chromosome("c");
+    REQUIRE(list != nullptr);
+    REQUIRE(list->size() == 2);
+    CHECK((*list)[0].pos == 9);
+    CHECK((*list)[0].h1 == "A");
+    CHECK((*list)[0].h2 == "C");
+    CHECK((*list)[0].ps == 6);
+    CHECK((*list)[1].pos == 69);
+    CHECK((*list)[1].h1 == "G");
+    CHECK((*list)[1].h2 == "C");
+    std::int64_t lo = 0;
+    std::int64_t hi = 0;
+    REQUIRE(sites.span("c", 5, lo, hi));  // the replaced record still counts for the extent
+    CHECK(lo == 9);
+    CHECK(hi == 9);
+    CHECK(!sites.span("c", 99, lo, hi));
+    sites.erase("c", 9);
+    CHECK(sites.chromosome("c")->size() == 1);
+    std::remove(path.c_str());
+}
+
+TEST_CASE("sv haplotype: plain region parsing") {
+    const auto r = hicx::sv::parse_plain_region("chr1:1,000-2,500");
+    CHECK(r.chrom == "chr1");
+    CHECK(r.start == 1000);
+    CHECK(r.end == 2500);
+    CHECK_THROWS(hicx::sv::parse_plain_region("chr1"));
+    CHECK_THROWS(hicx::sv::parse_plain_region("chr1:5"));
+    CHECK_THROWS(hicx::sv::parse_plain_region("chr1:a-b"));
 }

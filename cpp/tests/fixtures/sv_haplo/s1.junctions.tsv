@@ -1,0 +1,8 @@
+#x
+chrom1	pos1	side1	chrom2	pos2	side2	type	support_dedup
+chr1	30300	L	chr2	60200	L	interchromosomal	12	12	0	1	1
+chr1	2000400	R	chr1	1300250	L	intrachromosomal	9	9	0	1	1
+chr2	250300	R	chr2	420100	L	intrachromosomal	7	7	0	1	1
+chr3	50100	R	chr4	100200	L	interchromosomal	6	6	0	1	1
+chr1	30303	L	chr2	60200	L	interchromosomal	5	5	0	1	1
+chr3	50100	R	chr4	100200	L	interchromosomal	3	3	0	1	1

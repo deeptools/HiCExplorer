@@ -260,6 +260,13 @@ enum class NBinomPrecision {
 // candidate, so where the rounding happens is observable.
 [[nodiscard]] double nbinom_sf(double x, double r, double p);
 
+// The two sided binomial test of k successes in n trials at p = 0.5:
+// min(1, 2 * P(X <= min(k, n - k))) for X ~ Binomial(n, 1/2); 1 for n = 0.
+// Up to n = 62 the tail is an exact sum of binomial coefficients, divided by 2^n
+// with one rounding, so the double is the correctly rounded value; beyond that
+// it is the incomplete beta function of betainc (Boost.Math).
+[[nodiscard]] double binom_test_half(std::int64_t k, std::int64_t n);
+
 }  // namespace hicx::stats
 
 #endif  // HICX_STATS_OPS_HPP
