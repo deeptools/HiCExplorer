@@ -1,0 +1,159 @@
+// hicMatrixSV: contact matrix evidence for structural variants (no Python HiCExplorer
+// counterpart). The computation is hicx::matrixsv::run (core/src/matrix_sv.cpp).
+
+#include <cstdio>
+#include <exception>
+#include <fstream>
+#include <string>
+
+#include "hicx/argparse.hpp"
+#include "hicx/matrix_sv.hpp"
+#include "hicx/resource_usage.hpp"
+#include "hicx/version.hpp"
+
+namespace {
+
+namespace cli = hicx::cli;
+
+const char* const kUsage =
+    "usage: hicMatrixSV --matrix MATRIX [MATRIX ...] --outFileName OUTFILENAME\n"
+    "                   [--resolutions RESOLUTIONS [RESOLUTIONS ...]]\n"
+    "                   [--junctions FILE] [--junctionFormat {hicexplorer,bedpe}]\n"
+    "                   [--minSupport N] [--noDetect] [--minCisDistance BP]\n"
+    "                   [--quadrantBins N] [--minObsExp X] [--minRatio X] [--minZ X]\n"
+    "                   [--detectMinZ X] [--matchTolerance BINS] [--weightColumn NAME]\n"
+    "                   [--outBedpe FILE] [--threads INT] [--help] [--version]\n";
+
+const char* const kHelp =
+    "\n"
+    "Contact matrix evidence for structural variants. Junctions from read-level\n"
+    "calling are scored against the balanced matrix, and matrix-only candidates are\n"
+    "detected at the coarsest resolution and refined at the finest. For a junction\n"
+    "the four quadrants around the breakpoint corner are compared: the predicted\n"
+    "one (the sides of the junction), the two adjacent ones and the opposite one.\n"
+    "Each resolution reports oe_pred, oe_adj_max, oe_opp, z (Poisson z of the raw\n"
+    "counts against the expected counts), rho (Spearman correlation of obs/exp with\n"
+    "the distance from the corner) and a status: supported, not_supported, masked\n"
+    "or below_resolution.\n"
+    "\n"
+    "Junction table (hicexplorer): tab separated; # lines are comments; the header\n"
+    "starts with chrom1; columns chrom1 pos1 side1 chrom2 pos2 side2 type\n"
+    "support_dedup support_reads gap partners1 partners2 and optional further\n"
+    "columns, which are passed through. Side L keeps the sequence left of the\n"
+    "position, side R the sequence right of it. BEDPE: strand + is side L (the\n"
+    "position is end - 1), strand - is side R (the position is start); the score\n"
+    "is the support.\n"
+    "\n"
+    "Required arguments:\n"
+    "  --matrix MATRIX [MATRIX ...], -m MATRIX [MATRIX ...]\n"
+    "                        mcool files, cool files or cool URIs with balancing\n"
+    "                        weights.\n"
+    "  --outFileName OUTFILENAME, -o OUTFILENAME\n"
+    "                        Output table (tab separated).\n"
+    "\n"
+    "Optional arguments:\n"
+    "  --resolutions RESOLUTIONS [RESOLUTIONS ...], -r RESOLUTIONS [RESOLUTIONS ...]\n"
+    "                        Resolutions to use. Default: 10000 and 100000 when\n"
+    "                        present, else the two closest.\n"
+    "  --junctions FILE, -j FILE\n"
+    "                        Junctions to score.\n"
+    "  --junctionFormat {hicexplorer,bedpe}\n"
+    "                        Format of --junctions. (Default: hicexplorer).\n"
+    "  --minSupport N        Read junctions with a lower support are not scored\n"
+    "                        (they can still be reported as the nearest read\n"
+    "                        junction of a matrix-only candidate). (Default: 1).\n"
+    "  --noDetect            Do not search for matrix-only candidates.\n"
+    "  --minCisDistance BP   Smallest distance of a detected cis candidate.\n"
+    "                        (Default: 2000000).\n"
+    "  --quadrantBins N      Bins per quadrant side. Default: 5 at the coarsest\n"
+    "                        resolution, 10 at the others.\n"
+    "  --minObsExp X         Smallest obs/exp of the predicted quadrant.\n"
+    "                        (Default: 2.0).\n"
+    "  --minRatio X          Smallest ratio of the predicted quadrant to the larger\n"
+    "                        adjacent one. (Default: 1.5).\n"
+    "  --minZ X              Smallest z for a supported junction. (Default: 5).\n"
+    "  --detectMinZ X        Smallest z for a detected candidate. (Default: 8).\n"
+    "  --matchTolerance BINS Distance in coarse bins within which a candidate and a\n"
+    "                        read junction are the same event. (Default: 2).\n"
+    "  --weightColumn NAME   Bin column with the balancing weights. (Default:\n"
+    "                        weight).\n"
+    "  --outBedpe FILE       Also write the events as BEDPE.\n"
+    "  --threads INT, -p INT\n"
+    "                        Number of threads. The output does not depend on it.\n"
+    "                        (Default: 4).\n"
+    "  --help, -h            Show this help message and exit.\n"
+    "  --version             Show program's version number and exit.\n";
+
+void write_file(const std::string& path, const std::string& text) {
+    std::ofstream out(path, std::ios::binary | std::ios::trunc);
+    if (!out) {
+        throw std::runtime_error("cannot write " + path);
+    }
+    out << text;
+}
+
+}  // namespace
+
+int main(int argc, char** argv) {
+    cli::Parser parser("hicMatrixSV",
+                       "Contact matrix evidence for structural variants: scores junctions and detects "
+                       "matrix-only candidates.");
+    parser.set_usage(kUsage).set_help(kHelp).set_version_string(hicx::kVersion);
+    cli::ArgumentGroup& required = parser.group("Required arguments");
+    required.add({"--matrix", "-m"}).nargs("+").required().input({"cool", "mcool"}).help("Balanced cool or mcool matrices.");
+    required.add({"--outFileName", "-o"}).required().output({"tabular"}).help("Output table.");
+    cli::ArgumentGroup& optional = parser.group("Optional arguments");
+    optional.add({"--resolutions", "-r"}).nargs("+").type("int").help("Resolutions to use.");
+    optional.add({"--junctions", "-j"}).input({"tabular"}).help("Junctions to score.");
+    optional.add({"--junctionFormat"}).choices({"hicexplorer", "bedpe"}).default_value("hicexplorer").help("Format of --junctions.");
+    optional.add({"--minSupport"}).type("int").default_value(std::int64_t{1}).help("Smallest support of a scored read junction.");
+    optional.add({"--noDetect"}).action(cli::Action::StoreTrue).help("Do not search for matrix-only candidates.");
+    optional.add({"--minCisDistance"}).type("int").default_value(std::int64_t{2000000}).help("Smallest distance of a detected cis candidate.");
+    optional.add({"--quadrantBins"}).type("int").default_value(std::int64_t{0}).help("Bins per quadrant side (0: 5 at the coarsest resolution, 10 otherwise).");
+    optional.add({"--minObsExp"}).type("float").default_value(2.0).help("Smallest obs/exp of the predicted quadrant.");
+    optional.add({"--minRatio"}).type("float").default_value(1.5).help("Smallest ratio to the larger adjacent quadrant.");
+    optional.add({"--minZ"}).type("float").default_value(5.0).help("Smallest z of a supported junction.");
+    optional.add({"--detectMinZ"}).type("float").default_value(8.0).help("Smallest z of a detected candidate.");
+    optional.add({"--matchTolerance"}).type("int").default_value(std::int64_t{2}).help("Match distance in coarse bins.");
+    optional.add({"--weightColumn"}).default_value("weight").help("Bin column with the balancing weights.");
+    optional.add({"--outBedpe"}).output({"bedpe"}).help("Also write the events as BEDPE.");
+    optional.add({"--threads", "-p"}).type("int").metavar("INT").default_value(std::int64_t{4}).help("Number of threads.");
+    optional.add({"--help", "-h"}).action(cli::Action::Help).help("Show this help message and exit.");
+    optional.add({"--version"}).version(std::string("%(prog)s ") + hicx::kVersion);
+
+    const cli::Namespace ns = parser.parse(argc, argv);
+    hicx::matrixsv::Options o;
+    o.matrices = ns.strs("matrix");
+    if (ns.given("resolutions")) o.resolutions = ns.integers("resolutions");
+    if (ns.given("junctions")) o.junctions = ns.str("junctions");
+    o.junction_format = ns.str("junctionFormat");
+    o.min_support = ns.integer("minSupport");
+    o.detect = !ns.flag("noDetect");
+    o.min_cis_distance = ns.integer("minCisDistance");
+    o.quadrant_bins = ns.integer("quadrantBins");
+    o.min_obs_exp = ns.real("minObsExp");
+    o.min_ratio = ns.real("minRatio");
+    o.min_z = ns.real("minZ");
+    o.detect_min_z = ns.real("detectMinZ");
+    o.match_tolerance = ns.integer("matchTolerance");
+    o.weight_column = ns.str("weightColumn");
+    const std::int64_t threads = ns.integer("threads");
+    if (threads < 1) {
+        std::fputs(kUsage, stderr);
+        std::fputs("hicMatrixSV: error: argument --threads: must be at least 1\n", stderr);
+        return 2;
+    }
+    o.threads = static_cast<unsigned>(std::min<std::int64_t>(threads, 256));
+    try {
+        const hicx::matrixsv::Result result = hicx::matrixsv::run(o);
+        write_file(ns.str("outFileName"), result.tsv);
+        if (ns.given("outBedpe")) write_file(ns.str("outBedpe"), result.bedpe);
+        std::fprintf(stderr, "hicMatrixSV: %zu read junctions (%zu below --minSupport); both %zu, read_only %zu, matrix_only %zu\n",
+                     result.read_junctions, result.skipped_junctions, result.both, result.read_only, result.matrix_only);
+    } catch (const std::exception& error) {
+        std::fprintf(stderr, "hicMatrixSV: %s\n", error.what());
+        return 1;
+    }
+    hicx::report_resource_usage("hicMatrixSV");
+    return 0;
+}

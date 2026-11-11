@@ -1,5 +1,11 @@
 # News
 
+### Release 4.2.0 (in preparation)
+
+- `hicMatrixSV` scores structural variant junctions from read-level calling against the balanced contact matrix
+  and detects matrix-only candidates (translocations, deletions, duplications, inversions).
+  The balanced and raw counts of a pixel come together from the new `for_each_balanced_raw_pixel_chunk` of the cool layer.
+
 ### Release 4.0.0
 **November 2026**
 
