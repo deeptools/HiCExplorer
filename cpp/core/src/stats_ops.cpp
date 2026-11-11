@@ -156,6 +156,24 @@ double betainc(double a, double b, double x) {
     }
 }
 
+double binom_test_half(std::int64_t k, std::int64_t n) {
+    if (n <= 0) {
+        return 1.0;
+    }
+    const std::int64_t lo = std::min(k, n - k);
+    if (n <= 62) {
+        // sum_{i <= lo} C(n, i), exact in 64 bits.
+        std::uint64_t term = 1;
+        std::uint64_t sum = 1;
+        for (std::int64_t i = 1; i <= lo; ++i) {
+            term = term * static_cast<std::uint64_t>(n - i + 1) / static_cast<std::uint64_t>(i);
+            sum += term;
+        }
+        return std::min(1.0, 2.0 * std::ldexp(static_cast<double>(sum), -static_cast<int>(n)));
+    }
+    return std::min(1.0, 2.0 * betainc(static_cast<double>(n - lo), static_cast<double>(lo) + 1.0, 0.5));
+}
+
 double nbinom_sf(double x, double r, double p) {
     // 1 - cnb.cdf(x, r, p), the subtraction in float64 after the incomplete
     // beta function, as hicDetectLoops.py writes it.

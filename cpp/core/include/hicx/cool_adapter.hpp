@@ -256,6 +256,17 @@ struct CoolSaveOptions {
 void write_cool(const std::string& path, MatrixData& data,
                 const CoolSaveOptions& options = CoolSaveOptions());
 
+// A cool from a bin table and integer pixels: write_cool of the upper triangle
+// matrix built from (bin1, bin2, count) triplets with bin1 <= bin2. Duplicate
+// pairs are summed. Counts are stored as int32 (as hicBuildMatrix does).
+struct CountPixel {
+    std::int32_t bin1 = 0;
+    std::int32_t bin2 = 0;
+    std::int64_t count = 0;
+};
+void write_count_cool(const std::string& path, const std::vector<CutInterval>& bins,
+                      const std::vector<CountPixel>& pixels);
+
 }  // namespace hicx
 
 #endif  // HICX_COOL_ADAPTER_HPP

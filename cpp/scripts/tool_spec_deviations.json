@@ -121,6 +121,39 @@
             "reason": "No Python counterpart: new in 4.2, the pairing, mate fixing, sorting and duplicate marking of the Hi-C as WGS pipeline of the Hi-C discarded reads work (prototype/hic_as_wgs_calls.sh and hic_pairs_for_calling.py there are the oracle, with samtools 1.21; the equivalence script lives in that repository, tests/equiv_cpp_small.py) and the ctest hicPrepareVariantBam_cli. tool_specs.py checks the structure of its spec only."
         }
     ],
+    "hicSVHaplotype": [
+        {
+            "where": "",
+            "dest": "",
+            "fields": [
+                "tool"
+            ],
+            "kind": "cpp_only_tool",
+            "reason": "No Python counterpart: new in 4.2, the port of caller/event_haplotype.py of the Hi-C discarded reads work (that script is the oracle; the equivalence script lives in that repository, tests/equiv_cpp_haplo.py) and the ctest hicSVHaplotype_cli. tool_specs.py checks the structure of its spec only."
+        }
+    ],
+    "hicHaplotypeContacts": [
+        {
+            "where": "",
+            "dest": "",
+            "fields": [
+                "tool"
+            ],
+            "kind": "cpp_only_tool",
+            "reason": "No Python counterpart: new in 4.2, the port of caller/hap_contacts.py of the Hi-C discarded reads work (that script is the oracle; the equivalence script lives in that repository, tests/equiv_cpp_haplo.py) and the ctest hicHaplotypeContacts_cli. tool_specs.py checks the structure of its spec only."
+        }
+    ],
+    "hicChainSV": [
+        {
+            "where": "",
+            "dest": "",
+            "fields": [
+                "tool"
+            ],
+            "kind": "cpp_only_tool",
+            "reason": "No Python counterpart: new in 4.2, the port of caller/chain_junctions.py of the Hi-C discarded reads work (that script is the oracle; the equivalence script lives in that repository, tests/equiv_cpp_haplo.py) and the ctest hicChainSV_cli. tool_specs.py checks the structure of its spec only."
+        }
+    ],
     "hicFindJunctions": [
         {
             "where": "",

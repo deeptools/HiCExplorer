@@ -1,0 +1,15 @@
+id	chrom	pos	kind	alt_reads	ref_reads	block	alt_h1	alt_h2	alt_far	p	hap	ref_h1	ref_h2	ref_consistent	contact_pairs	ct_h1	ct_h2
+J1:interchromosomal:chr1:30300L-chr2:60200L/1	chr1	30301	breakend	7	5	1111	0	0	0	0.0625	1	0	0	NA	16	5	0
+J1:interchromosomal:chr1:30300L-chr2:60200L/2	chr2	60201	breakend	10	8	3333	0	0	0	0.25	1	0	0	NA	14	3	0
+J2:intrachromosomal:chr1:2000400R-chr1:1300250L/1	chr1	2000401	breakend	11	7	1111	0	2	2	0.5	2	0	0	NA	0	0	0
+J2:intrachromosomal:chr1:2000400R-chr1:1300250L/2	chr1	1300251	breakend	3	6	NA	0	0	0	NA	NA	0	0	NA	0	0	0
+ins_chr1_1300700	chr1	1300701	indel	11	2	2222	2	0	2	0.5	1	1	0	no	0	0	0
+del_chr2_60800	chr2	60801	indel	11	1	3333	1	0	0	1	1	1	0	no	0	0	0
+chr3:150301:G>A	chr3	150301	snv	6	11	NA	0	0	0	NA	NA	0	0	NA	0	0	0
+mnv	chr1	30901	indel	0	4	NA	0	0	0	NA	NA	0	0	NA	0	0	0
+ins_chr4_100500	chr4	100501	indel	11	3	6666	2	0	0	0.5	1	0	0	NA	0	0	0
+del_chr2_250800	chr2	250801	indel	11	6	3333	1	0	0	1	1	0	0	NA	0	0	0
+phased_snv	chr2	60501	snv	2	9	3333	0	2	0	0.5	2	9	0	yes	0	0	0
+sym	chr1	30500	indel	0	2	NA	0	0	0	NA	NA	0	0	NA	0	0	0
+
+#cis/trans	event1	event2	block	relation

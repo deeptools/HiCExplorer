@@ -118,6 +118,39 @@ std::int32_t BamRecord::pos() const {
 
 std::uint8_t BamRecord::mapq() const { return record_->core.qual; }
 
+std::int32_t BamRecord::mate_tid() const { return record_->core.mtid; }
+
+std::int32_t BamRecord::mate_pos() const {
+    return static_cast<std::int32_t>(record_->core.mpos);
+}
+
+std::int64_t BamRecord::end_pos() const { return bam_endpos(record_); }
+
+bool BamRecord::qualities_into(std::vector<std::uint8_t>& out) const {
+    const std::int32_t length = record_->core.l_qseq;
+    const std::uint8_t* qual = bam_get_qual(record_);
+    if (length <= 0 || qual[0] == 0xff) {
+        out.clear();
+        return false;
+    }
+    out.assign(qual, qual + length);
+    return true;
+}
+
+bool BamRecord::tag_int(const char* tag, std::int64_t& value) const {
+    const std::uint8_t* aux = bam_aux_get(record_, tag);
+    if (aux == nullptr) {
+        return false;
+    }
+    switch (static_cast<char>(*aux)) {
+        case 'c': case 'C': case 's': case 'S': case 'i': case 'I':
+            value = bam_aux2i(aux);
+            return true;
+        default:
+            return false;
+    }
+}
+
 bool BamRecord::has_tag(const char* tag) const {
     return bam_aux_get(record_, tag) != nullptr;
 }
@@ -285,6 +318,22 @@ bool BamReader::parse_region(const std::string& text, std::int32_t* tid,
 
 std::int32_t BamReader::tid_of(const std::string& name) const {
     return sam_hdr_name2tid(as_header(header_), name.c_str());
+}
+
+bool BamReader::mate(const BamRecord& record, BamRecord& out) {
+    const std::uint16_t flag = record.flag();
+    if ((flag & 0x1) == 0 || (flag & 0x8) != 0 || record.mate_tid() < 0) {
+        return false;
+    }
+    const std::uint16_t other = static_cast<std::uint16_t>((flag ^ 0xC0) & 0xC0);
+    const std::string name = record.qname();
+    fetch(record.mate_tid(), record.mate_pos(), static_cast<std::int64_t>(record.mate_pos()) + 1);
+    while (read(out)) {
+        if ((out.flag() & other) != 0 && out.qname() == name) {
+            return true;
+        }
+    }
+    return false;
 }
 
 bool BamReader::read(BamRecord& record) {

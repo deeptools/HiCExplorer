@@ -100,6 +100,9 @@ hicexplorer.hicBuildMatrixMicroC	def	parse_arguments(args=None)	4	C++-backed (ru
 hicexplorer.hicBuildMatrixMicroC	class	Tester	3	C++-backed (hicexplorer._hicx)	
 hicexplorer.hicBuildMatrixMicroC	method	Tester.__init__(self)	2	C++-backed (hicexplorer._hicx)	
 hicexplorer.hicBuildMatrixMicroC	def	main(args=None)	4	C++-backed (runs/reads the executable)	
+hicexplorer.hicChainSV	module		13		cpp/tools/hicChainSV.cpp
+hicexplorer.hicChainSV	def	parse_arguments(args=None)	4	C++-backed (runs/reads the executable)	
+hicexplorer.hicChainSV	def	main(args=None)	4	C++-backed (runs/reads the executable)	
 hicexplorer.hicCompareMatrices	module		28		cpp/tools/hicCompareMatrices.cpp
 hicexplorer.hicCompareMatrices	def	parse_arguments(args=None)	4	C++-backed (runs/reads the executable)	
 hicexplorer.hicCompareMatrices	def	main(args=None)	4	C++-backed (runs/reads the executable)	
@@ -202,6 +205,9 @@ hicexplorer.hicFindTADs	method	HicFindTads.min_pvalue(self, min_idx)	12	C++-back
 hicexplorer.hicFindTADs	method	HicFindTads.find_boundaries(self)	2	C++-backed (hicexplorer._hicx)	
 hicexplorer.hicFindTADs	def	print_args(args)	10	C++-backed (hicexplorer._hicx)	
 hicexplorer.hicFindTADs	def	main(args=None)	4	C++-backed (runs/reads the executable)	
+hicexplorer.hicHaplotypeContacts	module		13		cpp/tools/hicHaplotypeContacts.cpp
+hicexplorer.hicHaplotypeContacts	def	parse_arguments(args=None)	4	C++-backed (runs/reads the executable)	
+hicexplorer.hicHaplotypeContacts	def	main(args=None)	4	C++-backed (runs/reads the executable)	
 hicexplorer.hicHyperoptDetectLoops	module		153		
 hicexplorer.hicHyperoptDetectLoops	def	parse_arguments(args=None)	57	Python driver (hyperopt) around C++ tools	
 hicexplorer.hicHyperoptDetectLoops	def	compute_score(pLoopFile, pProteinFile, pMaximumNumberOfLoops, pResolution, pChrPrefixLoops)	27	Python driver (hyperopt) around C++ tools	
@@ -309,6 +315,9 @@ hicexplorer.hicPrepareQCreport	def	main(args=None)	4	C++-backed (runs/reads the 
 hicexplorer.hicQuickQC	module		33		cpp/tools/hicQuickQC.cpp
 hicexplorer.hicQuickQC	def	parse_arguments(args=None)	4	C++-backed (runs/reads the executable)	
 hicexplorer.hicQuickQC	def	main(args=None)	4	C++-backed (runs/reads the executable)	
+hicexplorer.hicSVHaplotype	module		13		cpp/tools/hicSVHaplotype.cpp
+hicexplorer.hicSVHaplotype	def	parse_arguments(args=None)	4	C++-backed (runs/reads the executable)	
+hicexplorer.hicSVHaplotype	def	main(args=None)	4	C++-backed (runs/reads the executable)	
 hicexplorer.hicSumMatrices	module		27		cpp/tools/hicSumMatrices.cpp
 hicexplorer.hicSumMatrices	def	parse_arguments(args=None)	4	C++-backed (runs/reads the executable)	
 hicexplorer.hicSumMatrices	def	main(args=None)	4	C++-backed (runs/reads the executable)	

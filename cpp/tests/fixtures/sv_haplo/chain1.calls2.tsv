@@ -1,0 +1,3 @@
+chrom1	pos1	side1	chrom2	pos2	side2	type	support_dedup
+chr1	1000002	L	chr2	100001	R	x	30
+chr3	160000	L	chr3	165000	R	x	5

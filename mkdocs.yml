@@ -76,6 +76,9 @@ nav:
           - hicFindSmallVariants: tools/hicFindSmallVariants.md
           - hicPrepareVariantBam: tools/hicPrepareVariantBam.md
           - hicMoleculeWalks: tools/hicMoleculeWalks.md
+          - hicSVHaplotype: tools/hicSVHaplotype.md
+          - hicHaplotypeContacts: tools/hicHaplotypeContacts.md
+          - hicChainSV: tools/hicChainSV.md
           - hicValidateLocations: tools/hicValidateLocations.md
           - hicMergeLoops: tools/hicMergeLoops.md
           - hicHyperoptDetectLoops: tools/hicHyperoptDetectLoops.md

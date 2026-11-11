@@ -93,6 +93,18 @@ class BamRecord {
     [[nodiscard]] std::int32_t tid() const;
     [[nodiscard]] std::int32_t pos() const;
     [[nodiscard]] std::uint8_t mapq() const;
+    // The mate fields (RNEXT, PNEXT), -1 when absent.
+    [[nodiscard]] std::int32_t mate_tid() const;
+    [[nodiscard]] std::int32_t mate_pos() const;
+    // pysam's reference_end: pos plus the reference length of the CIGAR (pos + 1
+    // when the CIGAR consumes no reference), 0-based half open.
+    [[nodiscard]] std::int64_t end_pos() const;
+    // Base qualities into a caller owned vector (Phred, no offset). False, with
+    // the vector emptied, when the record stores none (first byte 0xff), which
+    // pysam reports as query_qualities None.
+    bool qualities_into(std::vector<std::uint8_t>& out) const;
+    // An integer tag (any of c C s S i I); false when absent or not an integer.
+    bool tag_int(const char* tag, std::int64_t& value) const;
     [[nodiscard]] bool has_tag(const char* tag) const;
     [[nodiscard]] std::string tag_string(const char* tag) const;
 
@@ -165,6 +177,13 @@ class BamReader {
 
     // Opaque handle to the header, for BamWriter's template argument.
     [[nodiscard]] const void* header() const noexcept { return header_; }
+
+    // pysam's AlignmentFile.mate(): the first record overlapping the mate
+    // position of `record` (a 1 bp query, in file order) that has the other
+    // READ1/READ2 flag and the same name, secondary and supplementary records
+    // included. False when the record is unpaired, its mate is unmapped or no
+    // such record exists. Resets the iterator, so call it between fetches only.
+    bool mate(const BamRecord& record, BamRecord& out);
 
     // Threads of the BGZF decompression (htslib thread pool); 0 or 1 is none.
     void set_threads(unsigned int threads);

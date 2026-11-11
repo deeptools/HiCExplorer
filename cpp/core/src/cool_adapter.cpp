@@ -1221,4 +1221,27 @@ void write_cool(const std::string& uri, MatrixData& data, const CoolSaveOptions&
     }
 }
 
+void write_count_cool(const std::string& path, const std::vector<CutInterval>& bins,
+                      const std::vector<CountPixel>& pixels) {
+    std::vector<std::int32_t> rows;
+    std::vector<std::int32_t> cols;
+    std::vector<double> counts;
+    rows.reserve(pixels.size());
+    cols.reserve(pixels.size());
+    counts.reserve(pixels.size());
+    for (const CountPixel& pixel : pixels) {
+        rows.push_back(pixel.bin1);
+        cols.push_back(pixel.bin2);
+        counts.push_back(static_cast<double>(pixel.count));
+    }
+    MatrixData data;
+    const auto n = static_cast<std::int64_t>(bins.size());
+    data.matrix = CsrMatrix::from_coo(n, n, rows, cols, std::move(counts), "int32");
+    data.cut_intervals = bins;
+    CoolSaveOptions options;
+    options.symmetric = true;
+    options.apply_correction = false;
+    write_cool(path, data, options);
+}
+
 }  // namespace hicx
