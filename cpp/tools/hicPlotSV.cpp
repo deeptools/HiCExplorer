@@ -546,6 +546,7 @@ std::vector<Event> read_sv_events(const std::string& path) {
             if (!v.empty() && v != "NA" && v != ".") e.extra[name] = v;
         }
         const std::string layer = table.get(row, "layer");
+        if (layer == "matrix_secondary" || layer == "matrix_subtelomeric") continue;  // not events
         e.layer = (layer == "both" || layer == "matrix_only") ? layer : "read_only";
         e.precision = table.get(row, "position_precision");
         e.nearest = table.get(row, "nearest_read_junction");

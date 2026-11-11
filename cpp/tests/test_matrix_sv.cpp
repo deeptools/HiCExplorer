@@ -52,6 +52,8 @@ void make_fixtures() {
     svfixture::write_pair(kDir + "/sv_events", true, 11);
     svfixture::write_pair(kDir + "/sv_control", false, 22);
     svfixture::write_pair(kDir + "/sv_artefacts", false, 23, true);
+    svfixture::write_pair(kDir + "/sv_insertion", true, 24, false, 1);
+    svfixture::write_pair(kDir + "/sv_telomere", false, 25, false, 2);
     done = true;
 }
 
@@ -395,4 +397,61 @@ TEST_CASE("hicMatrixSV flags events of the panel of normals and never supports t
     o.junctions.clear();
     const Table d = parse(hicx::matrixsv::run(o).tsv);
     CHECK(d.rows.size() == 4);  // both reciprocal candidates are dropped
+}
+
+TEST_CASE("hicMatrixSV gives two primary calls for an inserted segment") {
+    make_fixtures();
+    hicx::matrixsv::Options o = base_options(kDir + "/sv_insertion");
+    const hicx::matrixsv::Result r = hicx::matrixsv::run(o);
+    const Table t = parse(r.tsv);
+    MESSAGE("insertion, defaults: matrix_only " << r.matrix_only << ", secondary " << r.matrix_secondary);
+    REQUIRE(r.matrix_only == 2);
+    CHECK(t.rows.size() == 2);
+    CHECK(t.rows[0].at("pos1") == "29999999");
+    CHECK(t.rows[0].at("side1") == "L");
+    CHECK(t.rows[1].at("pos1") == "30000000");
+    CHECK(t.rows[1].at("side1") == "R");
+
+    // with looser thresholds weaker corners appear inside the derivative blocks; they are secondary to the two
+    o.min_ratio = 1.1;
+    o.min_spread = 0.2;
+    o.min_obs_exp = 1.5;
+    o.detect_fdr = 0.2;
+    const hicx::matrixsv::Result loose = hicx::matrixsv::run(o);
+    const Table lt = parse(loose.tsv);
+    MESSAGE("insertion, loose thresholds: matrix_only " << loose.matrix_only << ", secondary " << loose.matrix_secondary);
+    CHECK(loose.matrix_only == 2);
+    CHECK(loose.matrix_secondary >= 1);
+    std::map<std::string, std::string> layer_of;
+    for (const auto& row : lt.rows) layer_of[row.at("id")] = row.at("layer");
+    for (const auto& row : lt.rows) {
+        if (row.at("layer") == "matrix_secondary") {
+            REQUIRE(layer_of.count(row.at("secondary_of")) == 1);
+            CHECK(layer_of.at(row.at("secondary_of")) == "matrix_only");
+        } else {
+            CHECK(row.at("secondary_of") == "NA");
+        }
+    }
+    // switched off, the same corners are matrix_only
+    o.secondary_window = 0;
+    const hicx::matrixsv::Result off = hicx::matrixsv::run(o);
+    CHECK(off.matrix_only == 2 + loose.matrix_secondary);
+    CHECK(off.matrix_secondary == 0);
+}
+
+TEST_CASE("hicMatrixSV does not call a block of telomere contacts") {
+    make_fixtures();
+    hicx::matrixsv::Options o = base_options(kDir + "/sv_telomere");
+    const hicx::matrixsv::Result r = hicx::matrixsv::run(o);
+    MESSAGE("telomere block: matrix_only " << r.matrix_only << ", subtelomeric " << r.matrix_subtelomeric);
+    CHECK(r.matrix_only == 0);
+    REQUIRE(r.matrix_subtelomeric >= 1);
+    for (const auto& row : parse(r.tsv).rows) {
+        CHECK(row.at("layer") == "matrix_subtelomeric");
+        CHECK(std::stoll(row.at("end_distance")) <= 2000000);
+    }
+    // without the end distance rule the block would be called
+    o.min_end_distance = 0;
+    const hicx::matrixsv::Result off = hicx::matrixsv::run(o);
+    CHECK(off.matrix_only >= 1);
 }

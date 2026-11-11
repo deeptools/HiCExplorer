@@ -1276,6 +1276,9 @@ struct Row {
     std::string nearest = "NA";
     int nearby = 0;
     bool blacklisted = false;
+    size_t uid = 0;                    // position before the final sort
+    int64_t end_distance = -1;         // of the nearer breakend to its chromosome end; -1 unknown
+    size_t secondary_uid = static_cast<size_t>(-1);
     double score = kNaN;  // -log10 p of s at the finest resolution where the row is supported
     std::vector<std::string> extra;
     Oriented o;
@@ -1629,9 +1632,71 @@ Result run(const Options& options) {
                 break;
             }
         }
+    }
+    // Distance of the nearer breakend to its chromosome end. A matrix-only candidate with both breakends within
+    // --minEndDistance of a chromosome end is a contact of telomeres (a 3D feature), not a candidate.
+    for (size_t m = 0; m < rows.size(); ++m) {
+        Row& r = rows[m];
+        r.uid = m;
+        if (r.c1 >= static_cast<int>(cfg.chroms.size()) || r.c2 >= static_cast<int>(cfg.chroms.size())) continue;
+        const auto to_end = [&](int c, int64_t pos) {
+            return std::max<int64_t>(0, std::min(pos, cfg.res[0].length(static_cast<size_t>(c)) - 1 - pos));
+        };
+        const int64_t d1 = to_end(r.c1, r.pos1), d2 = to_end(r.c2, r.pos2);
+        r.end_distance = std::min(d1, d2);
+        if (r.layer == "matrix_only" && std::max(d1, d2) <= options.min_end_distance) r.layer = "matrix_subtelomeric";
+    }
+    // Secondary corners: the derivative block of an event is its predicted quadrant up to --secondaryWindow
+    // from the corner. A weaker matrix-only candidate of the same chromosome pair whose corner and predicted
+    // quadrant (n bins of the coarsest resolution) lie inside the block of a stronger event is secondary to it.
+    if (options.secondary_window > 0) {
+        std::vector<size_t> order;
+        for (size_t m = 0; m < rows.size(); ++m) {
+            if (rows[m].layer == "both" || rows[m].layer == "matrix_only") order.push_back(m);
+        }
+        const auto support_of = [](const Row& r) { return r.support == "NA" ? int64_t{-1} : std::strtoll(r.support.c_str(), nullptr, 10); };
+        std::stable_sort(order.begin(), order.end(), [&](size_t x, size_t y) {
+            const Row& a = rows[x];
+            const Row& b = rows[y];
+            const double sa = std::isfinite(a.score) ? a.score : -1.0, sb = std::isfinite(b.score) ? b.score : -1.0;
+            if (sa != sb) return sa > sb;
+            if (support_of(a) != support_of(b)) return support_of(a) > support_of(b);
+            return std::tie(a.c1, a.pos1, a.c2, a.pos2) < std::tie(b.c1, b.pos1, b.c2, b.pos2);
+        });
+        const int64_t window = options.secondary_window;
+        const int64_t quadrant = static_cast<int64_t>(coarse.n) * coarse.res;
+        const int64_t slack = options.match_tolerance * coarse.res;
+        const auto extent = [](int64_t pos, int side, int64_t length) {
+            return side == kL ? std::make_pair(pos - length, pos) : std::make_pair(pos, pos + length);
+        };
+        std::vector<size_t> primaries;
+        for (const size_t m : order) {
+            Row& x = rows[m];
+            if (x.layer == "matrix_only") {
+                for (const size_t p : primaries) {
+                    const Row& primary = rows[p];
+                    if (primary.o.ca != x.o.ca || primary.o.cb != x.o.cb) continue;
+                    const auto block_a = extent(primary.o.pa, primary.o.sa, window);
+                    const auto block_b = extent(primary.o.pb, primary.o.sb, window);
+                    const auto xa = extent(x.o.pa, x.o.sa, quadrant);
+                    const auto xb = extent(x.o.pb, x.o.sb, quadrant);
+                    if (xa.first >= block_a.first - slack && xa.second <= block_a.second + slack &&
+                        xb.first >= block_b.first - slack && xb.second <= block_b.second + slack) {
+                        x.layer = "matrix_secondary";
+                        x.secondary_uid = primary.uid;
+                        break;
+                    }
+                }
+            }
+            if (x.layer != "matrix_secondary") primaries.push_back(m);
+        }
+    }
+    for (const Row& r : rows) {
         if (r.layer == "both") ++result.both;
         else if (r.layer == "read_only") ++result.read_only;
-        else ++result.matrix_only;
+        else if (r.layer == "matrix_only") ++result.matrix_only;
+        else if (r.layer == "matrix_secondary") ++result.matrix_secondary;
+        else if (r.layer == "matrix_subtelomeric") ++result.matrix_subtelomeric;
     }
     result.read_junctions = reads.size();
     for (const ReadJ& rj : reads) result.skipped_junctions += rj.scored ? 0 : 1;
@@ -1681,14 +1746,15 @@ Result run(const Options& options) {
     out += "\n# resolutions:";
     for (const Resolution& rd : cfg.res) out += " " + std::to_string(rd.res) + "(n=" + std::to_string(rd.n) + ")";
     out += "\n";
-    char thr[320];
+    char thr[480];
     std::snprintf(thr, sizeof thr,
                   "# thresholds: minObsExp=%g minRatio=%g minSpread=%g scoreFDR=%g detectFDR=%g excludeCornerBp=%lld minSupport=%lld "
-                  "minCisDistance=%lld matchTolerance=%lld detect=%s\n",
+                  "minCisDistance=%lld matchTolerance=%lld minEndDistance=%lld secondaryWindow=%lld detect=%s\n",
                   options.min_obs_exp, options.min_ratio, options.min_spread, options.score_fdr, options.detect_fdr,
                   static_cast<long long>(options.exclude_corner_bp),
                   static_cast<long long>(options.min_support), static_cast<long long>(options.min_cis_distance),
-                  static_cast<long long>(options.match_tolerance), options.detect ? "yes" : "no");
+                  static_cast<long long>(options.match_tolerance), static_cast<long long>(options.min_end_distance),
+                  static_cast<long long>(options.secondary_window), options.detect ? "yes" : "no");
     out += thr;
     std::vector<std::string> header = {"id",   "chrom1", "pos1",     "side1",   "chrom2",     "pos2",
                                        "side2", "type",   "size",     "support_dedup", "partners1",
@@ -1701,6 +1767,8 @@ Result run(const Options& options) {
     header.push_back("nearby_junctions");
     header.push_back("score");
     header.push_back("artefact_blacklist");
+    header.push_back("end_distance");
+    header.push_back("secondary_of");
     const std::set<std::string> taken(header.begin(), header.end());
     for (const std::string& name : table.extra_names) {
         header.push_back(taken.count(name) ? "input_" + name : name);
@@ -1709,6 +1777,8 @@ Result run(const Options& options) {
     out += "\n";
     std::string bedpe;
     std::vector<std::pair<double, std::string>> ranked;
+    std::vector<size_t> id_of(rows.size());
+    for (size_t k = 0; k < rows.size(); ++k) id_of[rows[k].uid] = k + 1;
     size_t id = 0;
     for (const Row& r : rows) {
         ++id;
@@ -1726,7 +1796,15 @@ Result run(const Options& options) {
             line += "\t" + num(s.oe_pred, "%.4g") + "\t" + num(s.oe_adj, "%.4g") + "\t" + num(s.oe_opp, "%.4g") + "\t" + num(s.ratio, "%.4g") + "\t" + num(s.spread, "%.2f") + "\t" +
                     num(s.z, "%.3f") + "\t" + num(s.p, "%.3g") + "\t" + num(s.q, "%.3g") + "\t" + num(s.rho, "%.3f") + "\t" + s.status;
         }
-        line += "\t" + r.nearest + "\t" + std::to_string(r.nearby) + "\t" + num(r.score, "%.2f") + "\t" + (r.blacklisted ? "yes" : "no");
+        line += "\t" + r.nearest + "\t" + std::to_string(r.nearby) + "\t" + num(r.score, "%.2f") + "\t" + (r.blacklisted ? "yes" : "no") +
+                "\t" + (r.end_distance < 0 ? std::string("NA") : std::to_string(r.end_distance));
+        if (r.secondary_uid == static_cast<size_t>(-1)) {
+            line += "\tNA";
+        } else {
+            char sec[32];
+            std::snprintf(sec, sizeof sec, "SV%05zu", id_of[r.secondary_uid]);
+            line += std::string("\t") + sec;
+        }
         for (size_t k = 0; k < table.extra_names.size(); ++k) {
             line += "\t" + (k < r.extra.size() ? r.extra[k] : std::string("NA"));
         }
