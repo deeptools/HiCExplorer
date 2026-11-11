@@ -79,4 +79,24 @@ bool has_ligation_motif(const Enzyme& enzyme, std::string_view seq, std::int64_t
     return !enzyme.ligation.empty() && contains_motif(motif_window(seq, cut), enzyme.ligation);
 }
 
+bool is_fill_in_rotation(std::string_view text) {
+    if (text.size() != 4) {
+        return false;
+    }
+    static const std::vector<std::string> kPatterns = {"GATC", "ATCG", "TCGA", "CGAT", "GA.T", "A.TC"};
+    for (const std::string& pattern : kPatterns) {
+        bool match = true;
+        for (std::size_t k = 0; k < 4; ++k) {
+            if (pattern[k] != '.' && pattern[k] != text[k]) {
+                match = false;
+                break;
+            }
+        }
+        if (match) {
+            return true;
+        }
+    }
+    return false;
+}
+
 }  // namespace hicx::sv

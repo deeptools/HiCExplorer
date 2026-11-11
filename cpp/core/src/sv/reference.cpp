@@ -85,6 +85,21 @@ ReferenceFasta::Block ReferenceFasta::block_containing(const std::string& name, 
     return Block{std::string_view(block_), block_start_, generation_};
 }
 
+std::string_view ReferenceFasta::view_upper(const std::string& name, std::int64_t start, std::int64_t end) {
+    const std::int64_t size = length(name);
+    if (size < 0) {
+        throw std::runtime_error("reference sequence '" + name + "' is not in " + path_);
+    }
+    start = std::max<std::int64_t>(start, 0);
+    end = std::min(end, size);
+    if (start >= end) {
+        return {};
+    }
+    const Block block = block_containing(name, start, end);
+    return block.text.substr(static_cast<std::size_t>(start - block.start),
+                             static_cast<std::size_t>(end - start));
+}
+
 bool SiteTest::near(const std::string& chrom, std::int64_t pos) {
     if (reference_ == nullptr) {
         return false;

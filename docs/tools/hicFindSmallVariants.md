@@ -1,0 +1,52 @@
+# hicFindSmallVariants
+
+Finds small insertions, deletions and tandem duplications (ITDs) of about 3 bp to 1 kb in Hi-C reads. New in HiCExplorer 4.2.
+
+```text
+usage: hicFindSmallVariants --bam BAM --reference REFERENCE --outFileName OUTFILENAME
+                            [--enzyme {arima,mboi,dpnii,nlaiii,hindiii,none}]
+                            [--regions REGIONS [REGIONS ...]]
+                            [--minLength MINLENGTH] [--minSupport MINSUPPORT]
+                            [--chunkSize CHUNKSIZE] [--threads THREADS]
+                            [--help] [--version]
+```
+
+Below the size at which the aligner splits a read (`SA` tag), an event is visible as an insertion or deletion inside one alignment, or as a soft clip at the event boundary. Hi-C libraries are sequenced deeply at loci of interest only in the sense that every read is an unbiased genomic read, so the tool treats the library like whole genome sequencing, with the Hi-C ligation junctions removed. The method is that of the small indel caller of the Hi-C discarded reads work; `hicFindSmallVariants` gives the same table as that prototype.
+
+## Method
+
+**Events.** Reads with mapping quality of at least 20 that are neither unmapped, secondary nor supplementary are used. An event is one of:
+
+- a CIGAR deletion of at least `--minLength` bases (type `DEL`),
+- a CIGAR insertion of at least `--minLength` bases. When the inserted bases occur in the 2n bases around the insertion point of the reference, or are a rotation of the n bases that follow it, the insertion is a tandem duplication (type `DUP`, start at the closest copy), otherwise an insertion with known sequence (type `INS`),
+- a soft clip of at least 10 bases. The 12 clipped bases next to the clip point are searched within 1 kb of the clip point in the reference. A match after the clip point means a deletion of the gap (the closest match is used), a match before it a tandem duplication of the distance (type `DUP`). A clip that matches nothing is an insertion of unknown sequence (type `INS?`, length of the clip).
+
+Soft clips with a ligation motif of the enzyme within 10 bases of the clip point in the read are skipped. With `--enzyme none` (Micro-C, Omni-C) no clip is skipped.
+
+**Support.** Events are keyed by type, 0-based start and length (and the inserted sequence for `INS`). The supporting molecules are collapsed by the mapped read ends, the strand and the length of the read sequence, so PCR duplicates count once. Events with fewer than `--minSupport` molecules are dropped.
+
+**Allele fraction.** For each event the 20-mer across the event (10 bases on each side of the junction, `mutant`) and the 20-mer of the reference at the same point (`reference`) are taken from the reference. The reads in 300 bp around the start of the event (all except secondary and supplementary records) are searched for either k-mer on both strands. The molecules, identified by read name before a `/`, start and strand, that contain the mutant k-mer and those that contain the reference k-mer are counted; `ref_reads` is the second number and `af` is the first divided by the sum of both (`INS?` has no k-mer and gets 0).
+
+**Fill-in flag.** A 4 bp `INS` or `DUP` that is a rotation of the fill-in of a restriction site end (GATC, GANTC) is flagged `ligation_fillin?`. It can be a ligation product, or a true insertion next to a restriction site such as the NPM1 type A mutation.
+
+## Output
+
+One tab separated line per event after a header line, by decreasing support:
+
+| Column | Meaning |
+|---|---|
+| `chrom`, `start0`, `type`, `length` | the event, `type` is `DEL`, `DUP`, `INS` or `INS?` |
+| `ins_seq` | inserted sequence (`INS` only) |
+| `support` | distinct molecules |
+| `cigar_reads`, `clip_reads` | reads that gave the event through a CIGAR operation, through a soft clip |
+| `ref_reads` | molecules with the reference 20-mer |
+| `af` | allele fraction |
+| `flag` | `ligation_fillin?` or empty |
+
+## Parallelism
+
+The BAM must be coordinate sorted and indexed. The regions are cut into tasks of `--chunkSize` bases that are processed by `--threads` threads and merged in position order, so the output is byte-identical for every thread count and every chunk size.
+
+## Differences to the prototype
+
+The tool accepts the enzymes `dpnii` and `nlaiii` in addition to those of the prototype, `--regions` is optional (default: every reference of the header), and the number of events is written to the standard error stream instead of the standard output. The prototype stops with an error for an event within 10 bases of the start of a chromosome (negative k-mer coordinate) and for a read without sequence that carries an insertion or a clip; the tool clamps the coordinate to 0 and ignores the insertions and clips of a read without sequence.

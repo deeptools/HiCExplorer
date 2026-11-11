@@ -15,6 +15,7 @@
 #include "hicx/sv/clip_realign.hpp"
 #include "hicx/sv/enzyme.hpp"
 #include "hicx/sv/junction.hpp"
+#include "hicx/sv/text_search.hpp"
 #include "hicx/sv/walk.hpp"
 #include "hicx/gz_text.hpp"
 
@@ -450,4 +451,29 @@ TEST_CASE("sv: gzip text writer and reader round trip, plain and compressed") {
         std::remove(path.c_str());
     }
     CHECK_THROWS(text::LineReader("/nonexistent/hicx_no_such_file"));
+}
+
+// The small variant pieces. The expected values are those of Python's re.finditer,
+// slicing and the FILLIN regular expression of call_small_indels.py.
+TEST_CASE("sv small: overlapping occurrences, Python slices, fill-in rotations") {
+    std::vector<std::int64_t> hits;
+    find_all_overlapping("AAAA", "AA", 100, hits);
+    CHECK(hits == std::vector<std::int64_t>{100, 101, 102});
+    find_all_overlapping("ACGT", "", 0, hits);
+    CHECK(hits == std::vector<std::int64_t>{0, 1, 2, 3, 4});
+    find_all_overlapping("ACGT", "TT", 0, hits);
+    CHECK(hits.empty());
+
+    CHECK(python_slice("ABCDEFGHIJKL", 2, 5) == "CDE");
+    CHECK(python_slice("ABCDEFGHIJKL", -2, 10) == "");      // -2 means 10: [10:10]
+    CHECK(python_slice("ABCDEFGHIJKL", -2, 12) == "KL");
+    CHECK(python_slice("ABCDEFGHIJKL", -20, 3) == "ABC");   // clamped to 0
+    CHECK(python_slice("ABC", 1, 99) == "BC");
+
+    for (const char* ok : {"GATC", "ATCG", "TCGA", "CGAT", "GAAT", "GACT", "AATC", "ACTC"}) {
+        CHECK(is_fill_in_rotation(ok));
+    }
+    for (const char* no : {"GATCA", "GAT", "", "CATG", "TTTT"}) {
+        CHECK(!is_fill_in_rotation(no));
+    }
 }
