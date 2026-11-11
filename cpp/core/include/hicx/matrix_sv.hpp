@@ -29,6 +29,9 @@ struct Options {
     std::int64_t quadrant_bins = 0;  // 0: 10 at the finer resolutions, 5 at the coarsest
     double min_obs_exp = 2.0;
     double min_ratio = 1.5;
+    std::int64_t band_max_distance = 0;  // cis scan at the finest resolution up to this distance; 0 off (see docs)
+    double band_proposal_z = 0;  // like proposalZ for the band scan
+    double proposal_z = 3.0;  // coarse corners above this null z are proposed to the finest resolution even when the calibration rejects them; 0 off
     double min_spread = 0.5;  // detected candidates: fraction of the rows and of the columns of the quadrant above obs/exp 1.5
     double score_fdr = 0.05;  // a junction is supported when its BH q is at most this
     double detect_fdr = 0.01;  // a detected candidate needs a BH q at most this

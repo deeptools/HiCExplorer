@@ -11,7 +11,8 @@ usage: hicMatrixSV --matrix MATRIX [MATRIX ...] --outFileName OUTFILENAME
                    [--detectFDR Q] [--matchTolerance BINS] [--weightColumn NAME]
                    [--outBedpe FILE] [--outRanked FILE] [--minSpread X]
                    [--excludeJunctions BEDPE] [--excludeCornerBp BP]
-                   [--minEndDistance BP] [--secondaryWindow BP] [--threads INT] [--help] [--version]
+                   [--minEndDistance BP] [--secondaryWindow BP]
+                   [--proposalZ Z] [--bandMaxDistance BP] [--bandProposalZ Z] [--threads INT] [--help] [--version]
 ```
 
 `hicMatrixSV` scores junctions from read-level calling against the balanced contact matrix and detects structural
@@ -42,6 +43,9 @@ The output does not depend on `--threads`.
 | `--excludeCornerBp BP` | The pixels within about BP of the corner are left out of the quadrant statistics (default: 20000; 0 keeps them). |
 | `--minEndDistance BP` | A matrix-only candidate with both breakends within BP of a chromosome end gets layer `matrix_subtelomeric` (telomere clustering is a 3D feature). Read junctions are not affected (default: 2000000). |
 | `--secondaryWindow BP` | The derivative block of an event is its predicted quadrant up to BP from the corner. A weaker matrix-only candidate of the same chromosome pair whose corner and predicted quadrant lie inside the block of a stronger event gets layer `matrix_secondary` and `secondary_of` (default: 10000000; 0 switches it off). |
+| `--proposalZ Z` | A cis corner of the coarse scan whose statistic is above Z in the null of its distance band is proposed although the genome-wide calibration rejects it. The coarse bins smear a corner, and the calibration of a band is dominated by the structure of the compartments. A proposal is kept only when it is `supported` at the finest resolution and shows the step, the decay and the q of a candidate at the coarsest resolution as well (default: 3; 0 switches proposals off). |
+| `--bandMaxDistance BP` | Also scans the cis corners between `--minCisDistance` and BP at the finest resolution, in windows of rows (default: 0, off). On the three test matrices it found further events and many more calls (see Detection of cis events). |
+| `--bandProposalZ Z` | As `--proposalZ` for the band scan (default: 0). |
 | `--minSpread X` | A detected candidate needs this fraction of the rows and of the columns of its predicted quadrant above obs/exp 1.5 (default: 0.5). |
 | `--threads INT, -p` | Number of threads (default: 4). |
 
@@ -182,3 +186,18 @@ the chromosome order of the matrix and the position. The type of a matrix-only e
 ```bash
 $ hicMatrixSV --matrix sample.mcool --junctions junctions.tsv --outFileName sv.tsv --threads 8
 ```
+
+## Detection of cis events
+
+The coarse scan evaluates every bin boundary as a corner with the log of the observed over expected value of its
+four quadrants, calibrated per distance band. A large deletion, duplication or inversion is a corner at a long
+distance, where a 100 kb bin holds few contacts, and it lies in a hot region (a rearranged block or an amplicon)
+in which the coarse bins give several orientations similar statistics. Three things decide the result.
+
+- Proposals (`--proposalZ`): a corner below the calibration is passed on to the finest resolution, which decides.
+- Suppression: in cis a corner suppresses only corners of its own orientation within half a quadrant, so that events
+  that share a breakend stay apart. After the refinement (window of one quadrant in cis, one coarse bin in trans) the
+  corners of one hot region are merged: the corner with the largest step times decay at the finest resolution stays,
+  and a corner of the other orientation whose predicted quadrant overlaps it is a flank.
+- Band scan (`--bandMaxDistance`): off by default, because its calls are not specific enough.
+
