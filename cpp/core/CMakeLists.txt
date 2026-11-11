@@ -83,6 +83,7 @@ add_library(hicx4core
     src/cnb.cpp
     src/compartmentalization.cpp
     src/random_ligation.cpp
+    src/random_ligation_qc.cpp
     src/correct_ops.cpp
     src/detect_loops.cpp
     src/dist_vs_counts.cpp

@@ -1,0 +1,250 @@
+// The random-ligation QC panel; see hicx/random_ligation_qc.hpp.
+
+#include "hicx/random_ligation_qc.hpp"
+
+#include <algorithm>
+#include <cmath>
+#include <cstdio>
+#include <string>
+#include <vector>
+
+namespace hicx::random_ligation {
+
+namespace {
+
+bool finite(double x) { return std::isfinite(x); }
+
+std::string format(const char* pattern, double value) {
+    char buffer[64];
+    std::snprintf(buffer, sizeof(buffer), pattern, value);
+    return buffer;
+}
+
+std::string percent(double value) { return finite(value) ? format("%.1f%%", value) : "NA"; }
+
+std::string count_text(double value) {
+    if (!finite(value)) {
+        return "NA";
+    }
+    if (value >= 1e6) {
+        return format("%.2fM", value / 1e6);
+    }
+    if (value >= 1e3) {
+        return format("%.1fk", value / 1e3);
+    }
+    return format("%.0f", value);
+}
+
+int rank(QcStatus status) {
+    switch (status) {
+        case QcStatus::Pass:
+            return 1;
+        case QcStatus::Warn:
+            return 2;
+        case QcStatus::Fail:
+            return 3;
+        case QcStatus::NotAssessed:
+            break;
+    }
+    return 0;
+}
+
+}  // namespace
+
+const char* status_name(QcStatus status) {
+    switch (status) {
+        case QcStatus::Pass:
+            return "pass";
+        case QcStatus::Warn:
+            return "warn";
+        case QcStatus::Fail:
+            return "fail";
+        case QcStatus::NotAssessed:
+            break;
+    }
+    return "n/a";
+}
+
+// Survey of public libraries (GEO / ENA, human hg19 and mouse mm10), first
+// 10M read pairs per library, minibwa, hicBuildMatrixMicroC with MAPQ >= 30,
+// libraries with >= 50% mappable pairs and >= 2M contacts, without capture or
+// targeted libraries, mitotic samples or samples depleted of cohesin, CTCF or
+// condensin. Protocol classes from the library and study descriptions.
+// Snapshot of 2026-11-11 (4,007 libraries, 951 studies).
+const std::vector<ProtocolReference>& protocol_references() {
+    static const std::vector<ProtocolReference> references = {
+        {"any", "all protocols", 4007, 951, 22.1, 31.0, 44.3, 12.1, 22.4, 31.8, 0.195},
+        {"arima", "Arima kit", 737, 198, 17.5, 24.0, 32.6, 17.4, 27.4, 26.7, 0.156},
+        {"microc", "Micro-C (MNase)", 482, 99, 21.0, 26.5, 35.0, 14.5, 33.6, 30.2, 0.205},
+        {"omnic", "Omni-C (DNase, Dovetail)", 71, 22, 26.3, 30.5, 35.8, 19.2, 27.3, 28.4, 0.221},
+        {"hic_4cutter", "Hi-C, 4-cutter (MboI, DpnII, ...)", 1283, 301, 23.1, 31.5, 43.9, 11.6,
+         19.2, 32.0, 0.201},
+        {"hic_6cutter", "Hi-C, 6-cutter (HindIII, NcoI)", 290, 60, 26.7, 50.0, 61.6, 8.5, 18.1,
+         33.0, 0.246},
+        {"dnase_hic", "DNase Hi-C", 177, 44, 28.3, 37.3, 47.0, 11.7, 23.3, 32.7, 0.256},
+    };
+    return references;
+}
+
+const ProtocolReference* find_protocol(const std::string& name) {
+    for (const ProtocolReference& reference : protocol_references()) {
+        if (reference.name == name) {
+            return &reference;
+        }
+    }
+    return nullptr;
+}
+
+std::string protocol_names() {
+    std::string names;
+    for (const ProtocolReference& reference : protocol_references()) {
+        names += (names.empty() ? "" : ", ") + reference.name;
+    }
+    return names;
+}
+
+double random_trans_probability(const std::vector<double>& sizes) {
+    double total = 0.0;
+    for (const double size : sizes) {
+        total += size;
+    }
+    if (!(total > 0)) {
+        return kQcNaN;
+    }
+    double same = 0.0;
+    for (const double size : sizes) {
+        same += (size / total) * (size / total);
+    }
+    return 1.0 - same;
+}
+
+QcPanel assess(const QcInput& in, const ProtocolReference& ref, const QcThresholds& t) {
+    QcPanel panel;
+    panel.protocol = ref.name;
+    const std::string group = " (" + ref.label + ", " + std::to_string(ref.libraries) + " libraries)";
+
+    // trans share
+    const double trans_pct = in.contacts > 0 ? 100.0 * in.trans / in.contacts : kQcNaN;
+    {
+        QcItem item{"trans_pct", "Inter-chromosomal contacts", trans_pct, percent(trans_pct),
+                    "median " + percent(ref.trans_p50) + ", 90th percentile " +
+                        percent(ref.trans_p90) + group,
+                    QcStatus::NotAssessed};
+        if (finite(trans_pct)) {
+            item.status = trans_pct > ref.trans_p90 ? QcStatus::Warn : QcStatus::Pass;
+        }
+        panel.items.push_back(item);
+    }
+
+    // phi or its upper bound
+    const auto phi_status = [&t](double phi) {
+        return phi >= t.phi_fail ? QcStatus::Fail
+                                 : (phi >= t.phi_warn ? QcStatus::Warn : QcStatus::Pass);
+    };
+    const std::string phi_reference = "warn at " + format("%.2f", t.phi_warn) + ", fail at " +
+                                      format("%.2f", t.phi_fail) + "; median " +
+                                      format("%.3f", ref.phi_p50) + group;
+    if (finite(in.phi)) {
+        panel.items.push_back({"phi", "Random-ligation fraction (phi)", in.phi,
+                               format("%.3f", in.phi), phi_reference, phi_status(in.phi)});
+        if (finite(in.contacts) && in.contacts < t.phi_min_contacts) {
+            panel.notes.push_back("phi is estimated from " + count_text(in.contacts) +
+                                  " contacts; below " + count_text(t.phi_min_contacts) +
+                                  " contacts the estimate is biased upward.");
+        }
+        const double effective = finite(in.contacts) ? (1.0 - in.phi) * in.contacts : kQcNaN;
+        panel.items.push_back({"effective_contacts", "Effective contacts (1 - phi) x contacts",
+                               effective, count_text(effective),
+                               "contacts that carry structure", QcStatus::NotAssessed});
+    }
+    if (finite(in.phi_cap)) {
+        QcItem item{"phi_upper_bound", "Upper bound of phi (trans share / q)", in.phi_cap,
+                    format("%.3f", in.phi_cap), "", QcStatus::NotAssessed};
+        if (!finite(in.phi)) {
+            // Without an estimate, a bound below the warning level is a pass;
+            // a higher bound says nothing.
+            if (in.phi_cap < t.phi_warn) {
+                item.status = QcStatus::Pass;
+                item.reference = "below the warning level " + format("%.2f", t.phi_warn);
+            } else {
+                item.reference = "phi itself needs the matrix (hicMatrixQC)";
+            }
+        } else {
+            item.reference = "phi if all trans contacts were random";
+        }
+        panel.items.push_back(item);
+    }
+
+    // short-range share of cis
+    const double cis = in.cis_short + in.cis_long;
+    const double short_pct = cis > 0 ? 100.0 * in.cis_short / cis : kQcNaN;
+    {
+        QcItem item{"short_of_cis_pct", "Short-range share of cis contacts (< " +
+                                            count_text(static_cast<double>(in.short_range_cutoff)) + " bp)",
+                    short_pct, percent(short_pct), "", QcStatus::NotAssessed};
+        if (in.exact_distances && in.short_range_cutoff == 20000) {
+            item.reference = "10th percentile " + percent(ref.short_of_cis_p10) + ", median " +
+                             percent(ref.short_of_cis_p50) + group;
+            if (finite(short_pct)) {
+                item.status = short_pct < ref.short_of_cis_p10 ? QcStatus::Warn : QcStatus::Pass;
+            }
+        } else {
+            item.reference = in.exact_distances
+                                 ? "the survey reference uses 20 kb"
+                                 : "distances between bin starts; compared only with read-level QC";
+        }
+        panel.items.push_back(item);
+    }
+
+    // read orientation
+    double oriented = 0.0;
+    for (const double n : in.orientation) {
+        oriented += n;
+    }
+    if (finite(oriented) && oriented > 0) {
+        const double outward = 100.0 * in.orientation[1] / oriented;
+        panel.items.push_back({"outward_pct", "Outward read pairs of cis", outward, percent(outward),
+                               "warn above " + percent(t.outward_warn) + "; 90th percentile " +
+                                   percent(ref.outward_p90) + group,
+                               outward > t.outward_warn ? QcStatus::Warn : QcStatus::Pass});
+        double deviation = 0.0;
+        for (const double n : in.orientation) {
+            deviation += std::fabs(100.0 * n / oriented - 25.0);
+        }
+        deviation /= 2.0;
+        panel.items.push_back({"orientation_deviation_pct", "Deviation from equal orientations",
+                               deviation, percent(deviation),
+                               "share of pairs to move for 25% each", QcStatus::NotAssessed});
+    }
+
+    for (const QcItem& item : panel.items) {
+        if (rank(item.status) > rank(panel.overall)) {
+            panel.overall = item.status;
+        }
+    }
+    return panel;
+}
+
+std::string panel_table(const QcPanel& panel) {
+    std::string out = "metric\tvalue\tstatus\treference\n";
+    const auto value_text = [](double v) {
+        if (!finite(v)) {
+            return std::string("NA");
+        }
+        char buffer[64];
+        std::snprintf(buffer, sizeof(buffer), "%.6g", v);
+        return std::string(buffer);
+    };
+    out += "protocol\t" + panel.protocol + "\t\t\n";
+    for (const QcItem& item : panel.items) {
+        out += item.key + "\t" + value_text(item.value) + "\t" + status_name(item.status) + "\t" +
+               item.reference + "\n";
+    }
+    out += std::string("overall\t\t") + status_name(panel.overall) + "\t\n";
+    for (const std::string& note : panel.notes) {
+        out += "note\t\t\t" + note + "\n";
+    }
+    return out;
+}
+
+}  // namespace hicx::random_ligation

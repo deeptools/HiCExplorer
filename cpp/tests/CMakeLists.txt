@@ -42,6 +42,7 @@ add_executable(hicx_tests
     test_find_tads.cpp
     test_compartmentalization.cpp
     test_random_ligation.cpp
+    test_random_ligation_qc.cpp
     test_quick_qc.cpp
     test_chic.cpp
     test_chicago.cpp
