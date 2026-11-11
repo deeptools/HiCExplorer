@@ -103,7 +103,7 @@ Benjamini-Hochberg adjusted p-value.
 `spread_R` is the smaller of the fraction of the rows and the fraction of the columns of the predicted quadrant
 whose obs/exp is above 1.5. An isolated hot pixel fills one row and one column, a narrow stripe one of them.
 
-`score` is one number to rank the rows: the -log10 p of s (capped at 1000) at the finest resolution where the row
+`score` is one number to rank the rows: the -log10 p of s (capped at 1e5) at the finest resolution where the row
 is `supported`; `NA` when it is supported nowhere. Its scale depends on the null of the class, so scores of cis
 and trans rows are comparable only roughly.
 
@@ -121,7 +121,7 @@ overlap in two or more rows (columns) and lie within n bins of each other in the
 of a reciprocal translocation share one row and one column only and are both kept. Each surviving candidate is
 refined at the finest resolution: among the corners within one coarse bin the one with the largest
 log(oe_pred / oe_adj) x -rho is taken; the position is the base before (side L) or after (side R) the bin
-boundary. A candidate is reported only when it is `supported` at the finest resolution.
+boundary. A candidate is reported only when it is `supported` at the finest resolution and the spread of its predicted quadrant there is at least `--minSpread`.
 
 The pixel rows are read once per chromosome (discovery) or once per chromosome and block of rows (scoring); the
 windows of the junctions are cut out of the rows in memory.

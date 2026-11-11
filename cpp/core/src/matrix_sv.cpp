@@ -599,14 +599,14 @@ struct NullFit {
 
 constexpr double kScaleFloor = 0.02;
 
-// -log10 of the upper normal tail at t, also where the tail is below the double range (capped at 1000).
+// -log10 of the upper normal tail at t, also where the tail is below the double range (capped at 1e5).
 double minus_log10_tail(double t) {
     if (!std::isfinite(t)) return kNaN;
     if (t < 30.0) {
         const double p = stats::normal_sf(t);
-        if (p > 1e-300) return std::min(1000.0, -std::log10(p));
+        if (p > 1e-300) return std::min(1e5, -std::log10(p));
     }
-    return std::min(1000.0, (0.5 * t * t + std::log(t) + 0.9189385332046727) / 2.302585092994046);
+    return std::min(1e5, (0.5 * t * t + std::log(t) + 0.9189385332046727) / 2.302585092994046);
 }
 
 double null_p(const NullFit& f, double s) {
@@ -1266,6 +1266,7 @@ struct Row {
 };
 
 std::string num(double v, const char* fmt) {
+    if (std::isinf(v) && v > 0) return "Inf";
     if (!std::isfinite(v)) return "NA";
     char buf[64];
     std::snprintf(buf, sizeof buf, fmt, v);
@@ -1550,9 +1551,11 @@ Result run(const Options& options) {
         }
     }
     // A matrix-only candidate stays only when the junction scoring supports it at the finest
-    // resolution (the coarse detection alone leaves weak calls on the flanks of strong events).
+    // resolution and its predicted quadrant there is spread (--minSpread).
     rows.erase(std::remove_if(rows.begin(), rows.end(),
-                              [](const Row& r) { return r.layer == "matrix_only" && r.scores.front().status != "supported"; }),
+                              [&](const Row& r) {
+                                  return r.layer == "matrix_only" && (r.scores.front().status != "supported" || !(r.scores.front().spread >= options.min_spread));
+                              }),
                rows.end());
     for (Row& r : rows) {
         if (r.layer.empty()) {
