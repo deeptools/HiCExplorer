@@ -37,6 +37,7 @@ Tools grouped by task, each with its command-line reference.
 | [hicDetectLoops](hicDetectLoops.md) | Detects enriched interaction regions (peaks/loops). |
 | [hicDetectStripes](hicDetectStripes.md) | Detects architectural stripes, Stripenn's detection method. New in HiCExplorer 4. |
 | [hicFindJunctions](hicFindJunctions.md) | Finds genomic junctions (candidate structural variant breakpoints) in Hi-C split reads. New in HiCExplorer 4.2. |
+| [hicMoleculeWalks](hicMoleculeWalks.md) | Reconstructs multi-fragment molecule walks from Hi-C pairs, long reads or Pore-C tables. New in HiCExplorer 4.2. |
 | [hicValidateLocations](hicValidateLocations.md) | Compares called loops with known protein peak positions. |
 | [hicMergeLoops](hicMergeLoops.md) | Merges loop calls made at different resolutions. |
 | [hicHyperoptDetectLoops](hicHyperoptDetectLoops.md) | Searches for the best hicDetectLoops parameter setting for a given dataset. |

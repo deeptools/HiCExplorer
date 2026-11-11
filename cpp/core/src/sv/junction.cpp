@@ -74,6 +74,7 @@ struct Entry {
     std::int32_t p1, p2;
     DedupKey dedup;
     std::int32_t gap;
+    std::int32_t index = 0;  // position in the observations (single linkage order)
     // (group, p1, p2, dedup, gap): the sort order of the items of a group.
     friend bool operator<(const Entry& a, const Entry& b) {
         return std::tie(a.group, a.p1, a.p2, a.dedup, a.gap) <
@@ -178,6 +179,83 @@ std::vector<JunctionCluster> cluster_junctions(const std::vector<JunctionObserva
             c.support_reads = static_cast<std::int32_t>(members.size());
             c.gap = most_common(members, [](const Entry& e) { return e.gap; });
             out.push_back(c);
+        }
+        begin = end;
+    }
+    return out;
+}
+
+LinkedClusters cluster_junctions_single_linkage(const std::vector<JunctionObservation>& observations,
+                                               std::int32_t tolerance) {
+    std::unordered_map<GroupKey, std::int32_t, GroupKeyHash> group_of;
+    std::vector<GroupKey> keys;
+    std::vector<Entry> entries;
+    entries.reserve(observations.size());
+    for (std::size_t n = 0; n < observations.size(); ++n) {
+        const JunctionObservation& o = observations[n];
+        const GroupKey key{o.junction.first.chrom, o.junction.second.chrom, o.junction.first.side,
+                           o.junction.second.side};
+        auto found = group_of.find(key);
+        if (found == group_of.end()) {
+            found = group_of.emplace(key, static_cast<std::int32_t>(keys.size())).first;
+            keys.push_back(key);
+        }
+        Entry e{found->second, o.junction.first.pos, o.junction.second.pos, o.dedup, o.gap};
+        e.index = static_cast<std::int32_t>(n);
+        entries.push_back(e);
+    }
+    std::sort(entries.begin(), entries.end(), [](const Entry& a, const Entry& b) {
+        return std::tie(a.group, a.p1, a.p2, a.index) < std::tie(b.group, b.p1, b.p2, b.index);
+    });
+
+    LinkedClusters out;
+    std::size_t begin = 0;
+    while (begin < entries.size()) {
+        std::size_t end = begin;
+        while (end < entries.size() && entries[end].group == entries[begin].group) {
+            ++end;
+        }
+        const GroupKey& key = keys[static_cast<std::size_t>(entries[begin].group)];
+        std::vector<bool> used(end - begin, false);
+        for (std::size_t i = begin; i < end; ++i) {
+            if (used[i - begin]) {
+                continue;
+            }
+            std::vector<const Entry*> members{&entries[i]};
+            used[i - begin] = true;
+            std::int32_t last = entries[i].p1;
+            std::int32_t lo = entries[i].p2;
+            std::int32_t hi = entries[i].p2;
+            for (std::size_t m = i + 1; m < end; ++m) {
+                if (entries[m].p1 - last > tolerance) {
+                    break;
+                }
+                if (!used[m - begin] && lo - tolerance <= entries[m].p2 && entries[m].p2 <= hi + tolerance) {
+                    members.push_back(&entries[m]);
+                    used[m - begin] = true;
+                    last = entries[m].p1;
+                    lo = std::min(lo, entries[m].p2);
+                    hi = std::max(hi, entries[m].p2);
+                }
+            }
+            std::vector<DedupKey> molecules;
+            molecules.reserve(members.size());
+            std::vector<std::int32_t> indices;
+            indices.reserve(members.size());
+            for (const Entry* e : members) {
+                molecules.push_back(e->dedup);
+                indices.push_back(e->index);
+            }
+            std::sort(molecules.begin(), molecules.end());
+            const auto unique_end = std::unique(molecules.begin(), molecules.end());
+            JunctionCluster c;
+            c.junction.first = Breakend{key.c1, most_common(members, [](const Entry& e) { return e.p1; }), key.s1};
+            c.junction.second = Breakend{key.c2, most_common(members, [](const Entry& e) { return e.p2; }), key.s2};
+            c.support_dedup = static_cast<std::int32_t>(unique_end - molecules.begin());
+            c.support_reads = static_cast<std::int32_t>(members.size());
+            c.gap = most_common(members, [](const Entry& e) { return e.gap; });
+            out.clusters.push_back(c);
+            out.members.push_back(std::move(indices));
         }
         begin = end;
     }

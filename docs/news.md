@@ -5,6 +5,7 @@
 New tools:
 
 - `hicFindJunctions` finds genomic junctions, the candidate breakpoints of structural variants, in the split reads of a Hi-C library. It removes Hi-C ligations with the ligation motifs and the restriction sites of the enzyme (Arima, MboI, DpnII, NlaIII, HindIII or none), realigns soft clips locally, and reports clustered junctions with the number of independent molecules. It gives the same calls as the read level junction caller of the Hi-C discarded reads work.
+- `hicMoleculeWalks` reconstructs the walk of every ligation molecule from Hi-C read pairs, long reads or HiPore-C fragment tables: the ordered segments of the molecule, joined by ligations, genomic junctions, mate gaps, read gaps and fold-backs. From the walks it calls genomic junctions (single linkage clustering, support by distinct molecules, the number of molecules with three or more loci), the contacts of the rearranged allele of every called junction, and pairs of junctions on one molecule. The four output files equal those of `caller/molecule_walks.py` of the Hi-C discarded reads work.
 
 ### Release 4.0.0
 **November 2026**

@@ -160,7 +160,7 @@ void parse_xa(std::string_view xa, std::vector<XaHit>& out) {
 
 void read_segments(const PrimaryAlignment& primary, std::string_view sa, const ChromTable& chroms,
                    std::vector<Segment>& out, std::vector<SaHit>& sa_scratch,
-                   std::vector<CigarElement>& cigar_scratch) {
+                   std::vector<CigarElement>& cigar_scratch, bool sort) {
     out.clear();
     const CigarExtent main = cigar_extent(*primary.cigar);
     Segment first;
@@ -199,7 +199,9 @@ void read_segments(const PrimaryAlignment& primary, std::string_view sa, const C
             out.push_back(piece);
         }
     }
-    std::sort(out.begin(), out.end());
+    if (sort) {
+        std::sort(out.begin(), out.end());
+    }
 }
 
 std::string reverse_complement_acgtn(std::string_view text) {

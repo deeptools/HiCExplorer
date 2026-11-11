@@ -1,0 +1,69 @@
+// Multi-fragment molecule walks from Hi-C read pairs, long reads or Pore-C
+// fragment tables (hicMoleculeWalks).
+//
+// Every ligation molecule becomes a walk (walk.hpp). Edges that are neither a
+// ligation nor a gap are genomic junctions; they are clustered (single linkage,
+// nanopore breakends scatter by more than the tolerance), counted per distinct
+// molecule and reported with the number of molecules with three or more loci.
+// For every called junction the other pieces of its molecules are binned
+// (contacts of the rearranged allele, reached through side A or side B of the
+// junction), and pairs of called junctions on one molecule are reported with
+// the median piece count and span between them.
+//
+// Input is read in batches of molecules in file order; the batches are
+// processed by several threads and merged in order, so the output does not
+// depend on the number of threads.
+
+#ifndef HICX_SV_MOLECULE_WALKS_HPP
+#define HICX_SV_MOLECULE_WALKS_HPP
+
+#include <cstdint>
+#include <map>
+#include <string>
+#include <vector>
+
+namespace hicx::sv {
+
+enum class WalkInput {
+    HicMates,   // two name-ordered BAMs of the mates (SA tags), files = {mate1, mate2}
+    LongReads,  // one BAM, every primary record is a molecule
+    PoreCTable  // HiPore-C fragment tables, files = tables (csv, optionally gzip)
+};
+
+struct MoleculeWalkOptions {
+    WalkInput input = WalkInput::HicMates;
+    std::vector<std::string> files;
+    std::string out_prefix;              // PREFIX.walks.tsv.gz is written while running
+    std::string reference;               // indexed FASTA, optional
+    std::string enzyme = "arima";
+    bool read_motif = false;             // long reads / tables: also test the ligation motif in the read (BAM only)
+    std::int32_t min_mapq = 20;
+    std::int32_t min_len = 20;
+    std::int32_t min_event = 50;
+    std::int32_t max_gap = 30;
+    std::int32_t site_tolerance = 20;
+    std::int32_t cluster_distance = 20;
+    std::int32_t min_support = 2;
+    std::int32_t resolution = 10000;
+    std::int64_t max_molecules = 0;      // 0: all
+    unsigned int threads = 4;
+    std::int64_t batch_molecules = 2000; // molecules per task; the output does not depend on it
+};
+
+struct MoleculeWalkResult {
+    std::map<std::string, std::int64_t> counters;  // name order; zero counters absent
+    std::map<std::int32_t, std::int64_t> loci_histogram;  // loci (10 = ten or more) -> molecules
+    std::string junctions_text;  // PREFIX.junctions.tsv
+    std::string contacts_text;   // PREFIX.junction_contacts.tsv
+    std::string pairs_text;      // PREFIX.junction_pairs.tsv
+    std::size_t called = 0;
+    std::size_t pair_count = 0;
+};
+
+// Runs the analysis; writes PREFIX.walks.tsv.gz and returns the other tables as
+// text. Throws std::runtime_error on bad input.
+[[nodiscard]] MoleculeWalkResult run_molecule_walks(const MoleculeWalkOptions& options);
+
+}  // namespace hicx::sv
+
+#endif  // HICX_SV_MOLECULE_WALKS_HPP

@@ -73,6 +73,7 @@ nav:
           - hicDetectLoops: tools/hicDetectLoops.md
           - hicDetectStripes: tools/hicDetectStripes.md
           - hicFindJunctions: tools/hicFindJunctions.md
+          - hicMoleculeWalks: tools/hicMoleculeWalks.md
           - hicValidateLocations: tools/hicValidateLocations.md
           - hicMergeLoops: tools/hicMergeLoops.md
           - hicHyperoptDetectLoops: tools/hicHyperoptDetectLoops.md

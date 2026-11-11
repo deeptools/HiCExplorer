@@ -5,6 +5,7 @@
 #include <doctest/doctest.h>
 
 #include <algorithm>
+#include <cstdio>
 #include <random>
 #include <string>
 #include <vector>
@@ -14,6 +15,8 @@
 #include "hicx/sv/clip_realign.hpp"
 #include "hicx/sv/enzyme.hpp"
 #include "hicx/sv/junction.hpp"
+#include "hicx/sv/walk.hpp"
+#include "hicx/gz_text.hpp"
 
 using namespace hicx;
 using namespace hicx::sv;
@@ -257,4 +260,194 @@ TEST_CASE("sv: ambiguous and repetitive clips are not placed") {
     const auto hit = realign_clip(ref, 0, clip);
     REQUIRE(hit);
     CHECK(hit->start == 2000);
+}
+
+// ---------------------------------------------------------------------------
+// Molecule walks (hicMoleculeWalks). Expected values follow caller/molecule_walks.py.
+
+namespace {
+// chrom, start, end, plus strand, query span (read frame)
+Segment seg(int chrom, long rs, long re, bool plus, int qs, int qe, int mapq = 60) {
+    Segment s;
+    s.chrom = chrom;
+    s.rs = rs;
+    s.re = re;
+    s.same_strand = plus;
+    s.qs = qs;
+    s.qe = qe;
+    s.mapq = mapq;
+    return s;
+}
+}  // namespace
+
+TEST_CASE("sv walk: the split point is the floor of the middle") {
+    CHECK(split_point(60, 60) == 60);
+    CHECK(split_point(60, 63) == 61);
+    CHECK(split_point(-3, 0) == -2);  // Python: -3 // 2 == -2
+}
+
+TEST_CASE("sv walk: the read frame of a reverse primary mirrors the pieces and swaps the strands") {
+    // read of 100 bases; the primary is on the - strand with 30S70M, so its SEQ is the reverse
+    // complement of the read: the SEQ interval 30..100 is 0..70 of the read, on the + strand
+    std::vector<Segment> pieces = {seg(0, 1000, 1070, true, 30, 100), seg(1, 500, 530, false, 0, 30)};
+    to_read_frame(pieces, 100, true);
+    CHECK(pieces[0].qs == 0);
+    CHECK(pieces[0].qe == 70);
+    CHECK(!pieces[0].same_strand);
+    CHECK(pieces[1].qs == 70);
+    CHECK(pieces[1].qe == 100);
+    CHECK(pieces[1].same_strand);
+    std::vector<Segment> forward = {seg(0, 1000, 1070, true, 0, 70)};
+    to_read_frame(forward, 100, false);
+    CHECK(forward[0].qs == 0);
+    CHECK(forward[0].same_strand);
+}
+
+TEST_CASE("sv walk: filter, stable sort by query start, flip") {
+    std::vector<Segment> pieces = {seg(0, 0, 50, true, 10, 60, 60), seg(1, 0, 30, true, 10, 40, 5),
+                                   seg(2, 0, 10, true, 0, 10, 60), seg(3, 0, 40, true, 10, 50, 60)};
+    filter_pieces(pieces, 20, 20);
+    REQUIRE(pieces.size() == 2);  // low mapq and short piece removed
+    sort_by_query_start(pieces);
+    CHECK(pieces[0].chrom == 0);  // equal starts keep the given order
+    CHECK(pieces[1].chrom == 3);
+    const Segment f = flipped(seg(0, 5, 9, true, 10, 60));
+    CHECK(!f.same_strand);
+    CHECK(f.qs == -60);
+    CHECK(f.qe == -10);
+}
+
+TEST_CASE("sv walk: contiguous pieces merge, the edge values follow") {
+    // + strand: next starts 20 bp after the end (< 50); - strand: next ends 10 bp before the start
+    std::vector<Segment> pieces = {seg(0, 100, 200, true, 0, 100), seg(0, 220, 300, true, 100, 180),
+                                   seg(0, 5000, 5100, true, 180, 280), seg(0, 4950, 4990, false, 280, 320),
+                                   seg(0, 4800, 4940, false, 320, 460)};
+    std::vector<char> flags = {1, 0, 1, 0};
+    merge_contiguous(pieces, 50, &flags);
+    // 0+1 merge, 2 stays, 3+4 on the - strand: 4 ends at 4940, 3 starts at 4950 (10 bp) merge
+    REQUIRE(pieces.size() == 3);
+    CHECK(pieces[0].rs == 100);
+    CHECK(pieces[0].re == 300);
+    CHECK(pieces[0].qe == 180);
+    CHECK(pieces[2].rs == 4800);
+    CHECK(pieces[2].re == 4990);
+    CHECK(pieces[2].qs == 280);
+    CHECK(pieces[2].qe == 460);
+    REQUIRE(flags.size() == 2);
+    CHECK(flags[0] == 0);  // edges 0-1 and 3-4 disappeared; 1-2 (0) and 2-3 (1) stay
+    CHECK(flags[1] == 1);
+    // a gap of exactly min_event does not merge
+    std::vector<Segment> apart = {seg(0, 100, 200, true, 0, 100), seg(0, 250, 300, true, 100, 150)};
+    merge_contiguous(apart, 50);
+    CHECK(apart.size() == 2);
+}
+
+TEST_CASE("sv walk: loci, fold-back and edge symbols") {
+    CHECK(count_loci({seg(0, 100, 200, true, 0, 1), seg(0, 1099, 1200, true, 0, 1), seg(0, 1100, 1200, true, 0, 1),
+                      seg(1, 100, 200, true, 0, 1)}) == 3);
+    const Segment a = seg(0, 100, 200, true, 0, 100);
+    CHECK(is_fold_back(a, seg(0, 150, 250, false, 100, 200)));
+    CHECK(!is_fold_back(a, seg(0, 150, 250, true, 100, 200)));
+    CHECK(!is_fold_back(a, seg(0, 200, 250, false, 100, 200)));  // adjacent, not overlapping
+    int calls = 0;
+    const auto ligated = [&] { ++calls; return true; };
+    CHECK(edge_symbol(a, seg(0, 900, 950, true, 131, 180), 30, ligated) == kEdgeReadGap);
+    CHECK(edge_symbol(a, seg(0, 150, 250, false, 100, 200), 30, ligated) == kEdgeFoldBack);
+    CHECK(calls == 0);  // only called when needed
+    CHECK(edge_symbol(a, seg(2, 900, 950, true, 110, 160), 30, ligated) == kEdgeLigation);
+    CHECK(edge_symbol(a, seg(2, 900, 950, true, 110, 160), 30, [] { return false; }) == kEdgeGenomic);
+}
+
+TEST_CASE("sv walk: mates are joined, an overlapping locus merges and the mate gap disappears") {
+    Walk r1;
+    r1.segments = {seg(0, 1000, 1060, true, 0, 60), seg(1, 5000, 5060, true, 60, 120)};
+    r1.edges = "=";
+    Walk r2;  // read 2 in its own read order: chr2 piece, then chr1 piece on the - strand
+    r2.segments = {seg(1, 5200, 5260, false, 0, 60), seg(2, 9000, 9060, false, 60, 120)};
+    r2.edges = "=";
+    const Walk joined = join_mates(r1, r2, 50);
+    // read 1, mate gap, read 2 reversed and flipped
+    REQUIRE(joined.segments.size() == 4);
+    CHECK(joined.edges == "=|=");
+    CHECK(joined.segments[2].chrom == 2);
+    CHECK(joined.segments[2].same_strand);
+    CHECK(joined.segments[3].rs == 5200);
+    // the last piece of read 1 and the flipped first piece of read 2 overlap on the same chromosome and strand
+    Walk o2;
+    o2.segments = {seg(1, 5030, 5090, false, 0, 60)};
+    const Walk merged = join_mates(r1, o2, 50);
+    REQUIRE(merged.segments.size() == 2);
+    CHECK(merged.edges == "=");
+    CHECK(merged.segments[1].rs == 5000);
+    CHECK(merged.segments[1].re == 5090);
+    // a mate without pieces leaves read 1 alone
+    const Walk alone = join_mates(r1, Walk{}, 50);
+    CHECK(alone.edges == "=");
+    CHECK(alone.segments.size() == 2);
+    std::string text;
+    const std::vector<std::string> names = {"chr1", "chr2", "chr3"};
+    append_walk_text(text, joined, names);
+    CHECK(text == "chr1:1000-1060:+=chr2:5000-5060:+|chr3:9000-9060:+=chr2:5200-5260:+");
+}
+
+TEST_CASE("sv walk: genomic edge observation and trivial edges") {
+    const std::vector<Segment> segs = {seg(0, 100, 200, true, 0, 100), seg(1, 5000, 5100, false, 100, 200)};
+    JunctionObservation o;
+    REQUIRE(genomic_edge_observation(segs, 0, 50, o));
+    CHECK(o.junction.first == Breakend{0, 199, 'L'});
+    CHECK(o.junction.second == Breakend{1, 5099, 'L'});  // enters a - strand piece at its last base
+    CHECK(o.dedup.pos1 == 100);
+    CHECK(o.dedup.pos2 == 5000);
+    const std::vector<Segment> near = {seg(0, 100, 200, true, 0, 100), seg(0, 230, 300, true, 100, 170)};
+    CHECK(!genomic_edge_observation(near, 0, 50, o));  // 199 and 230 are closer than 50
+}
+
+TEST_CASE("sv: single linkage clusters chain beyond the tolerance of the first member") {
+    const std::int32_t chr = 0;
+    const auto at = [&](int p1, int p2, int pos) {
+        return JunctionObservation{BreakendPair{Breakend{chr, p1, 'L'}, Breakend{chr, p2, 'R'}},
+                                   DedupKey{chr, pos, chr, pos + 100}, 0};
+    };
+    // 1000, 1015, 1030, 1045: each 15 from the previous, 45 from the first
+    std::vector<JunctionObservation> obs = {at(1000, 5000, 1), at(1015, 5000, 2), at(1030, 5000, 3),
+                                            at(1045, 5000, 3), at(1200, 5000, 4)};
+    const LinkedClusters chained = cluster_junctions_single_linkage(obs, 20);
+    REQUIRE(chained.clusters.size() == 2);
+    CHECK(chained.clusters[0].support_reads == 4);
+    CHECK(chained.clusters[0].support_dedup == 3);  // observations 2 and 3 share the outer ends
+    CHECK(chained.members[0] == std::vector<std::int32_t>{0, 1, 2, 3});
+    CHECK(chained.members[1] == std::vector<std::int32_t>{4});
+    CHECK(chained.clusters[0].junction.first.pos == 1000);  // most frequent, ties keep the first
+    // the greedy variant needs a new cluster after 1000 + 20
+    CHECK(cluster_junctions(obs, 20).size() == 3);
+    // position 2 must stay within the tolerance of the members' range
+    obs = {at(1000, 5000, 1), at(1005, 5030, 2), at(1010, 5010, 3)};
+    const LinkedClusters split = cluster_junctions_single_linkage(obs, 20);
+    REQUIRE(split.clusters.size() == 2);
+    CHECK(split.members[0] == std::vector<std::int32_t>{0, 2});
+    CHECK(split.members[1] == std::vector<std::int32_t>{1});
+}
+
+TEST_CASE("sv: gzip text writer and reader round trip, plain and compressed") {
+    for (const bool compressed : {true, false}) {
+        const std::string path = std::string("hicx_gz_text_test") + (compressed ? ".gz" : ".txt");
+        {
+            text::TextWriter writer(path, compressed);
+            writer.write(std::string("first line\n"));
+            writer.write('x');
+            writer.write(std::string("\nlast line without newline"));
+            writer.close();
+        }
+        text::LineReader reader(path);
+        std::string line;
+        REQUIRE(reader.next(line));
+        CHECK(line == "first line");
+        REQUIRE(reader.next(line));
+        CHECK(line == "x");
+        REQUIRE(reader.next(line));
+        CHECK(line == "last line without newline");
+        CHECK(!reader.next(line));
+        std::remove(path.c_str());
+    }
+    CHECK_THROWS(text::LineReader("/nonexistent/hicx_no_such_file"));
 }

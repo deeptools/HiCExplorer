@@ -17,6 +17,7 @@
 #include <utility>
 
 #include "hicx/bins.hpp"
+#include "hicx/gz_text.hpp"
 #include "hicx/numpy_compat.hpp"
 
 namespace hicx {
@@ -30,133 +31,8 @@ namespace {
     throw std::runtime_error(message);
 }
 
-// A buffered line reader that transparently handles a gzipped and a plain
-// file, which is what hicmatrix.utilities.opener does by sniffing the two
-// magic bytes. zlib's gz layer already reads an uncompressed stream verbatim,
-// so one code path covers both.
-class LineReader {
-  public:
-    explicit LineReader(const std::string& path) : path_(path) {
-        file_ = gzopen(path.c_str(), "rb");
-        if (file_ == nullptr) {
-            fail("cannot open " + path);
-        }
-        gzbuffer(file_, 1u << 20);
-    }
-    LineReader(const LineReader&) = delete;
-    LineReader& operator=(const LineReader&) = delete;
-    ~LineReader() {
-        if (file_ != nullptr) {
-            gzclose(file_);
-        }
-    }
-
-    // Returns false at end of file. The trailing newline is stripped; a final
-    // line without one is still returned.
-    bool next(std::string& line) {
-        line.clear();
-        while (true) {
-            if (position_ < filled_) {
-                const char* start = buffer_.data() + position_;
-                const char* found = static_cast<const char*>(
-                    std::memchr(start, '\n', filled_ - position_));
-                if (found != nullptr) {
-                    line.append(start, static_cast<std::size_t>(found - start));
-                    position_ += static_cast<std::size_t>(found - start) + 1;
-                    return true;
-                }
-                line.append(start, filled_ - position_);
-                position_ = filled_;
-            }
-            const int read = gzread(file_, buffer_.data(),
-                                    static_cast<unsigned>(buffer_.size()));
-            if (read < 0) {
-                fail("cannot read " + path_);
-            }
-            if (read == 0) {
-                return !line.empty();
-            }
-            filled_ = static_cast<std::size_t>(read);
-            position_ = 0;
-        }
-    }
-
-  private:
-    std::string path_;
-    gzFile file_ = nullptr;
-    std::vector<char> buffer_ = std::vector<char>(1u << 20);
-    std::size_t filled_ = 0;
-    std::size_t position_ = 0;
-};
-
-// A writer that either compresses with gzip or does not, so that the two text
-// writers share one buffering path.
-class TextWriter {
-  public:
-    TextWriter(const std::string& path, bool compressed) : path_(path) {
-        if (compressed) {
-            // gzip.open(..., 'wt') uses compresslevel 9.
-            gz_ = gzopen(path.c_str(), "wb9");
-            if (gz_ == nullptr) {
-                fail("cannot write " + path);
-            }
-        } else {
-            plain_ = std::fopen(path.c_str(), "wb");
-            if (plain_ == nullptr) {
-                fail("cannot write " + path);
-            }
-        }
-        buffer_.reserve(kFlushAt + 4096);
-    }
-    TextWriter(const TextWriter&) = delete;
-    TextWriter& operator=(const TextWriter&) = delete;
-    ~TextWriter() {
-        try {
-            flush();
-        } catch (const std::exception&) {  // NOLINT: a destructor cannot throw
-        }
-        if (gz_ != nullptr) {
-            gzclose(gz_);
-        }
-        if (plain_ != nullptr) {
-            std::fclose(plain_);
-        }
-    }
-
-    void write(const std::string& text) {
-        buffer_ += text;
-        if (buffer_.size() >= kFlushAt) {
-            flush();
-        }
-    }
-    void write(char character) {
-        buffer_.push_back(character);
-        if (buffer_.size() >= kFlushAt) {
-            flush();
-        }
-    }
-    void flush() {
-        if (buffer_.empty()) {
-            return;
-        }
-        if (gz_ != nullptr) {
-            if (gzwrite(gz_, buffer_.data(), static_cast<unsigned>(buffer_.size())) <= 0) {
-                fail("cannot write " + path_);
-            }
-        } else if (std::fwrite(buffer_.data(), 1, buffer_.size(), plain_) !=
-                   buffer_.size()) {
-            fail("cannot write " + path_);
-        }
-        buffer_.clear();
-    }
-
-  private:
-    static constexpr std::size_t kFlushAt = 1u << 20;
-    std::string path_;
-    gzFile gz_ = nullptr;
-    std::FILE* plain_ = nullptr;
-    std::string buffer_;
-};
+using text::LineReader;
+using text::TextWriter;
 
 std::vector<std::string> split(const std::string& text, char delimiter) {
     std::vector<std::string> parts;
