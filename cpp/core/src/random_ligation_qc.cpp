@@ -71,18 +71,18 @@ const char* status_name(QcStatus status) {
 // libraries with >= 50% mappable pairs and >= 2M contacts, without capture or
 // targeted libraries, mitotic samples or samples depleted of cohesin, CTCF or
 // condensin. Protocol classes from the library and study descriptions.
-// Snapshot of 2026-11-11 (4,007 libraries, 951 studies).
+// Final survey of 2026-11-11 (5,033 libraries, 1,241 studies).
 const std::vector<ProtocolReference>& protocol_references() {
     static const std::vector<ProtocolReference> references = {
-        {"any", "all protocols", 4007, 951, 22.1, 31.0, 44.3, 12.1, 22.4, 31.8, 0.195},
-        {"arima", "Arima kit", 737, 198, 17.5, 24.0, 32.6, 17.4, 27.4, 26.7, 0.156},
-        {"microc", "Micro-C (MNase)", 482, 99, 21.0, 26.5, 35.0, 14.5, 33.6, 30.2, 0.205},
-        {"omnic", "Omni-C (DNase, Dovetail)", 71, 22, 26.3, 30.5, 35.8, 19.2, 27.3, 28.4, 0.221},
-        {"hic_4cutter", "Hi-C, 4-cutter (MboI, DpnII, ...)", 1283, 301, 23.1, 31.5, 43.9, 11.6,
-         19.2, 32.0, 0.201},
-        {"hic_6cutter", "Hi-C, 6-cutter (HindIII, NcoI)", 290, 60, 26.7, 50.0, 61.6, 8.5, 18.1,
-         33.0, 0.246},
-        {"dnase_hic", "DNase Hi-C", 177, 44, 28.3, 37.3, 47.0, 11.7, 23.3, 32.7, 0.256},
+        {"any", "all protocols", 5033, 1241, 21.9, 31.0, 44.5, 12.2, 23.3, 32.6, 0.194},
+        {"arima", "Arima kit", 922, 251, 17.9, 24.3, 33.0, 17.6, 27.5, 26.9, 0.157},
+        {"microc", "Micro-C (MNase)", 638, 143, 21.3, 27.6, 36.7, 15.5, 35.5, 29.9, 0.212},
+        {"omnic", "Omni-C (DNase, Dovetail)", 103, 30, 26.3, 33.3, 39.4, 19.4, 26.9, 29.8, 0.242},
+        {"hic_4cutter", "Hi-C, 4-cutter (MboI, DpnII, ...)", 1542, 375, 22.9, 31.0, 42.7, 11.7,
+         19.5, 33.9, 0.200},
+        {"hic_6cutter", "Hi-C, 6-cutter (HindIII, NcoI)", 397, 88, 26.9, 48.7, 61.4, 8.2, 17.7,
+         32.6, 0.241},
+        {"dnase_hic", "DNase Hi-C", 180, 46, 28.3, 37.1, 46.8, 11.8, 23.4, 32.8, 0.257},
     };
     return references;
 }
