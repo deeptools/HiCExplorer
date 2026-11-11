@@ -20,8 +20,8 @@ const char* const kUsage =
     "                   [--resolutions RESOLUTIONS [RESOLUTIONS ...]]\n"
     "                   [--junctions FILE] [--junctionFormat {hicexplorer,bedpe}]\n"
     "                   [--minSupport N] [--noDetect] [--minCisDistance BP]\n"
-    "                   [--quadrantBins N] [--minObsExp X] [--minRatio X] [--minZ X]\n"
-    "                   [--detectMinZ X] [--matchTolerance BINS] [--weightColumn NAME]\n"
+    "                   [--quadrantBins N] [--minObsExp X] [--minRatio X] [--scoreFDR Q]\n"
+    "                   [--detectFDR Q] [--matchTolerance BINS] [--weightColumn NAME]\n"
     "                   [--outBedpe FILE] [--threads INT] [--help] [--version]\n";
 
 const char* const kHelp =
@@ -71,8 +71,11 @@ const char* const kHelp =
     "                        (Default: 2.0).\n"
     "  --minRatio X          Smallest ratio of the predicted quadrant to the larger\n"
     "                        adjacent one. (Default: 1.5).\n"
-    "  --minZ X              Smallest z for a supported junction. (Default: 5).\n"
-    "  --detectMinZ X        Smallest z for a detected candidate. (Default: 8).\n"
+    "  --scoreFDR Q          A scored junction is supported when its Benjamini-Hochberg\n"
+    "                        q (against the empirical null of its class) is at most Q.\n"
+    "                        (Default: 0.05).\n"
+    "  --detectFDR Q         A matrix-only candidate needs a q of at most Q over all\n"
+    "                        tested corners of the genome. (Default: 0.01).\n"
     "  --matchTolerance BINS Distance in coarse bins within which a candidate and a\n"
     "                        read junction are the same event. (Default: 2).\n"
     "  --weightColumn NAME   Bin column with the balancing weights. (Default:\n"
@@ -112,8 +115,8 @@ int main(int argc, char** argv) {
     optional.add({"--quadrantBins"}).type("int").default_value(std::int64_t{0}).help("Bins per quadrant side (0: 5 at the coarsest resolution, 10 otherwise).");
     optional.add({"--minObsExp"}).type("float").default_value(2.0).help("Smallest obs/exp of the predicted quadrant.");
     optional.add({"--minRatio"}).type("float").default_value(1.5).help("Smallest ratio to the larger adjacent quadrant.");
-    optional.add({"--minZ"}).type("float").default_value(5.0).help("Smallest z of a supported junction.");
-    optional.add({"--detectMinZ"}).type("float").default_value(8.0).help("Smallest z of a detected candidate.");
+    optional.add({"--scoreFDR"}).type("float").default_value(0.05).help("Largest q of a supported junction.");
+    optional.add({"--detectFDR"}).type("float").default_value(0.01).help("Largest q of a detected candidate.");
     optional.add({"--matchTolerance"}).type("int").default_value(std::int64_t{2}).help("Match distance in coarse bins.");
     optional.add({"--weightColumn"}).default_value("weight").help("Bin column with the balancing weights.");
     optional.add({"--outBedpe"}).output({"bedpe"}).help("Also write the events as BEDPE.");
@@ -133,8 +136,8 @@ int main(int argc, char** argv) {
     o.quadrant_bins = ns.integer("quadrantBins");
     o.min_obs_exp = ns.real("minObsExp");
     o.min_ratio = ns.real("minRatio");
-    o.min_z = ns.real("minZ");
-    o.detect_min_z = ns.real("detectMinZ");
+    o.score_fdr = ns.real("scoreFDR");
+    o.detect_fdr = ns.real("detectFDR");
     o.match_tolerance = ns.integer("matchTolerance");
     o.weight_column = ns.str("weightColumn");
     const std::int64_t threads = ns.integer("threads");

@@ -291,3 +291,25 @@ TEST_CASE("hicMatrixSV reads BEDPE junctions") {
         CHECK(row.at("name").size() > 3);
     }
 }
+
+TEST_CASE("hicMatrixSV reports q values and counts neighbouring junctions") {
+    make_fixtures();
+    const auto ev = svfixture::events();
+    hicx::matrixsv::Options o = base_options(kDir + "/sv_events");
+    o.detect = false;
+    const std::int64_t pa = svfixture::pos_of(ev[0].a), pb = svfixture::pos_of(ev[0].b);
+    o.junctions = write_text("sv_near.tsv", std::string(kJunctionHeader) +
+        junction_line("chrA", pa, 'L', "chrB", pb, 'R', "first", 9) +
+        junction_line("chrA", pa - 150, 'L', "chrB", pb + 40, 'R', "second", 9) +
+        junction_line("chrA", svfixture::pos_of(ev[3].a), 'L', "chrA", svfixture::pos_of(ev[3].b), 'R', "alone", 9));
+    const Table t = parse(hicx::matrixsv::run(o).tsv);
+    const auto rows = by_type(t);
+    CHECK(rows.at("first").at("nearby_junctions") == "1");
+    CHECK(rows.at("second").at("nearby_junctions") == "1");
+    CHECK(rows.at("alone").at("nearby_junctions") == "0");
+    for (const char* name : {"first", "alone"}) {
+        CHECK(std::stod(rows.at(name).at("q_50000")) <= 0.05);
+        CHECK(std::stod(rows.at(name).at("p_50000")) <= std::stod(rows.at(name).at("q_50000")));
+        CHECK(rows.at(name).at("status_50000") == "supported");
+    }
+}

@@ -29,8 +29,8 @@ struct Options {
     std::int64_t quadrant_bins = 0;  // 0: 10 at the finer resolutions, 5 at the coarsest
     double min_obs_exp = 2.0;
     double min_ratio = 1.5;
-    double min_z = 5.0;
-    double detect_min_z = 8.0;
+    double score_fdr = 0.05;  // a junction is supported when its BH q is at most this
+    double detect_fdr = 0.01;  // a detected candidate needs a BH q at most this
     std::int64_t match_tolerance = 2;  // coarse bins
     std::string weight_column = "weight";
     unsigned threads = 4;
