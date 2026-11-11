@@ -7,8 +7,8 @@ usage: hicMatrixSV --matrix MATRIX [MATRIX ...] --outFileName OUTFILENAME
                    [--resolutions RESOLUTIONS [RESOLUTIONS ...]]
                    [--junctions FILE] [--junctionFormat {hicexplorer,bedpe}]
                    [--minSupport N] [--noDetect] [--minCisDistance BP]
-                   [--quadrantBins N] [--minObsExp X] [--minRatio X] [--minZ X]
-                   [--detectMinZ X] [--matchTolerance BINS] [--weightColumn NAME]
+                   [--quadrantBins N] [--minObsExp X] [--minRatio X] [--scoreFDR Q]
+                   [--detectFDR Q] [--matchTolerance BINS] [--weightColumn NAME]
                    [--outBedpe FILE] [--threads INT] [--help] [--version]
 ```
 
@@ -29,8 +29,9 @@ The output does not depend on `--threads`.
 | `--noDetect` | Do not search for matrix-only candidates. |
 | `--minCisDistance BP` | Smallest distance of a detected cis candidate (default: 2000000). |
 | `--quadrantBins N` | Bins per quadrant side. Default: 5 at the coarsest resolution, 10 at the others. |
-| `--minObsExp X`, `--minRatio X`, `--minZ X` | Thresholds of a supported junction (defaults 2.0, 1.5, 5). |
-| `--detectMinZ X` | Smallest z of a detected candidate (default: 8). |
+| `--minObsExp X`, `--minRatio X` | Smallest obs/exp of the predicted quadrant and smallest ratio to the larger adjacent one (defaults 2.0, 1.5). |
+| `--scoreFDR Q` | A scored junction is `supported` when its Benjamini-Hochberg q is at most Q (default: 0.05). |
+| `--detectFDR Q` | A matrix-only candidate needs a q of at most Q over all tested corners of the genome (default: 0.01). |
 | `--matchTolerance BINS` | Distance in coarse bins within which a candidate and a read junction are one event (default: 2). |
 | `--weightColumn NAME` | Bin column with the balancing weights (default: weight). |
 | `--outBedpe FILE` | Also write the events as BEDPE (strand + for side L, - for side R). |
@@ -66,32 +67,58 @@ values (`for_each_balanced_raw_pixel_chunk`). rho is the Spearman correlation of
 
 - `below_resolution`: a cis junction closer than 2n bins (the quadrants touch the diagonal);
 - `masked`: less than half of the pixels of the predicted quadrant are valid;
-- `supported`: oe_pred >= minObsExp, oe_pred >= minRatio x the larger adjacent oe, and z >= minZ;
+- `supported`: oe_pred >= minObsExp, oe_pred >= minRatio x the larger adjacent oe, and q <= `--scoreFDR`
+  (see Calibration);
 - `not_supported` otherwise.
+
+z is reported but not used for the status: it assumes Poisson counts, and real contact counts are overdispersed
+(compartments, chromosome territories, copy number), so a z cut passes thousands of corners that are not
+junctions.
 
 The adjacent and not all other quadrants are the reference because a reciprocal translocation enriches both (L,R)
 and (R,L); the adjacent quadrants share one side with the prediction and stay at background.
+
+### Calibration
+
+The statistic of a corner is s = log(oe_pred) - log(max(oe_adj)), with both oe values floored at 0.1: one
+continuous number that is large when the predicted quadrant stands out from the two adjacent ones. Its null is
+estimated from the data (Efron's empirical null): per class the bulk of s is taken as a normal distribution with the
+median as centre and 1.4826 x MAD as scale. The classes are one per chromosome pair in trans (each pair has its own coverage and
+copy-number structure, which a single trans null does not capture) and distance bands of the corner in cis, one per
+doubling of the distance in bins. A class with too few corners uses the pooled null of cis or trans. The p-value is the upper tail of the normal distribution at (s - centre) /
+scale, and q is the Benjamini-Hochberg adjusted p-value.
+
+- Scoring: per resolution the null comes from random corners (300 for every chromosome pair that has a scored
+  row, 8000 in trans pooled, 1500 per distance band in cis, with random orientations, at least half of the
+  predicted quadrant valid), scored exactly like the junctions. q is
+  adjusted over all scored rows of that resolution.
+- Discovery: s of every testable corner and orientation of the genome (all four quadrants at least half valid and
+  with an expectation) enters a histogram per class; the null is fitted to the histogram and q is adjusted over all
+  tested corners of all classes.
 
 ### Matrix-only candidates
 
 At the coarsest resolution, for every chromosome pair (trans) and every chromosome (cis, distance at least
 `--minCisDistance`), every bin boundary and each of the four orientations is a corner. Quadrants of n bins on each
-side of the boundary (the sides share no bin) are summed with 2-D prefix sums of O, E, Oraw and Eraw. A corner is a
-candidate when z >= `--detectMinZ`, oe >= `--minObsExp`, oe >= `--minRatio` x the larger adjacent oe, at least half of
-the pixels are valid and rho of the predicted quadrant is negative. Candidates are ranked by z, weighted with the
-step to the adjacent quadrants, 1 - (oe_adj - 1) / (oe_pred - 1), and with -rho. A candidate is dropped when a
-better one has the same orientation within n bins, or when the predicted quadrants overlap in two or more rows (columns)
-and lie within n bins of each other in the columns (rows). The two quadrants of a reciprocal translocation share one row and
-one column only and are both kept. Each surviving candidate is refined at the finest resolution: among the corners
-within one coarse bin the one with the highest rank is taken; the position is the base before (side L) or after
-(side R) the bin boundary. A candidate is reported only when it is `supported` at the finest resolution.
+side of the boundary (the sides share no bin) are summed with 2-D prefix sums of O and E. The coarse resolution is
+read twice: the first pass fills the histograms, the second collects the corners with q <= `--detectFDR`,
+oe_pred >= `--minObsExp` and a negative rho of the predicted quadrant. Candidates are ranked by
+t x -rho with t = (s - centre) / scale. A candidate is dropped when a better one has the same orientation within n
+bins, or when the predicted quadrants overlap in two or more rows (columns) and lie within n bins of each other in
+the columns (rows). The two quadrants of a reciprocal translocation share one row and one column only and are both
+kept. Each surviving candidate is refined at the finest resolution: among the corners within one coarse bin the
+one with the largest s x -rho is taken; the position is the base before (side L) or after (side R) the bin
+boundary. A candidate is reported only when it is `supported` at the finest resolution.
+
+The pixel rows are read once per chromosome (discovery) or once per chromosome and block of rows (scoring); the
+windows of the junctions are cut out of the rows in memory.
 
 A dense block per chromosome pair is held in memory for the detection (at most 8e7 pixels; at 100 kb the largest pair
 is about 6e6), so the coarse resolution should be 100 kb or coarser for a human genome.
 
 Sources of false positives: the plaid pattern of compartments is symmetric and is removed by the ratio test; loops and
-stripes are closer than `--minCisDistance`; centromere and satellite edges are masked bins; the flanks of very strong
-events can give weak calls that the finest-resolution test removes.
+stripes are closer than `--minCisDistance`; centromere and satellite edges are masked bins; copy number changes
+shift the trans expectation of whole chromosomes, which the per-class null absorbs only in part.
 
 ### Merge
 
@@ -106,7 +133,9 @@ read junction below `--minSupport` is named in `nearest_read_junction` (`chrom:p
 A header line and `#` comment lines (version, matrices, resolutions, thresholds). Columns: `id`, `chrom1`, `pos1`,
 `side1`, `chrom2`, `pos2`, `side2`, `type`, `size` (NA in trans), `support_dedup`, `partners1`, `partners2`, `layer`,
 `position_precision` (`bp` or the bin size), then per resolution `oe_pred_R`, `oe_adj_max_R`, `oe_opp_R`, `z_R`,
-`rho_R`, `status_R`, then `nearest_read_junction` and the pass-through columns of the input. The rows are sorted by
+`p_R`, `q_R`, `rho_R`, `status_R`, then `nearest_read_junction`, `nearby_junctions` (the number of other rows
+within two coarse bins at both breakends, to explain a neighbour that enriches an adjacent quadrant) and the
+pass-through columns of the input. The rows are sorted by
 the chromosome order of the matrix and the position. The type of a matrix-only event is `interchromosomal`,
 `deletion_like` (L-R with A < B), `duplication_like` (R-L) or `inversion_like` (L-L, R-R).
 
