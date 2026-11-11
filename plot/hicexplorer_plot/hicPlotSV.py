@@ -406,14 +406,18 @@ def event_page(event, crops):
     lower = stats is not None or schematic is not None
     grid = figure.add_gridspec(2 if lower else 1, 3, width_ratios=[1, 1.12, 0.9],
                                height_ratios=[2.4, 1] if lower else [1],
-                               left=0.07, right=0.98, top=0.9, bottom=0.07 if lower else 0.12,
+                               left=0.07, right=0.98, top=0.9, bottom=0.07 if lower else 0.3,
                                wspace=0.42, hspace=0.3)
     axis_a = figure.add_subplot(grid[0, 0])
     axis_b = figure.add_subplot(grid[0, 1])
+    axis_a.set_anchor("N")
+    axis_b.set_anchor("N")
     slot_a, slot_b = event["panel_a"]["slot"], event["panel_b"]["slot"]
     _matrix_panel(figure, axis_a, event["panel_a"], crops[slot_a], event, "A", cmap)
     image = _matrix_panel(figure, axis_b, event["panel_b"], crops[slot_b], event, "B", cmap)
-    cax = make_axes_locatable(axis_b).append_axes("right", size="4%", pad=0.12)
+    divider = make_axes_locatable(axis_b)
+    divider.set_anchor("N")
+    cax = divider.append_axes("right", size="4%", pad=0.12)
     colourbar = figure.colorbar(image, cax=cax)
     colourbar.set_label("log10 balanced contacts", fontsize=8.5)
     colourbar.ax.tick_params(labelsize=8)

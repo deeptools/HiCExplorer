@@ -316,3 +316,6 @@ target_compile_definitions(test_plot_sv PRIVATE
     HICX_PLOT_SV_EXE="$<TARGET_FILE:hicPlotSV>")
 add_dependencies(test_plot_sv hicPlotSV hicx_plot_package)
 add_test(NAME hicPlotSV_synthetic COMMAND test_plot_sv)
+if(DEFINED ENV{HICX_PLOT_PYTHON})
+    set_tests_properties(hicPlotSV_synthetic PROPERTIES ENVIRONMENT "HICX_PLOT_PYTHON=$ENV{HICX_PLOT_PYTHON}")
+endif()
