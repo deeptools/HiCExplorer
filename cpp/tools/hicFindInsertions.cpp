@@ -30,10 +30,11 @@ const char* const kUsage =
     "                         [--minJunctionSupport MINJUNCTIONSUPPORT]\n"
     "                         [--siteTolerance SITETOLERANCE]\n"
     "                         [--minConsensus MINCONSENSUS]\n"
+    "                         [--minSingleSupport MINSINGLESUPPORT]\n"
     "                         [--minAnchorSupport MINANCHORSUPPORT]\n"
     "                         [--linkDistance LINKDISTANCE]\n"
     "                         [--multimapUnplaced] [--anchorAllHits] [--unplacedPairs]\n"
-    "                         [--requireLibrary] [--libraryTables PREFIX]\n"
+    "                         [--requireLibrary] [--libraryTables PREFIX] [--detailTables]\n"
     "                         [--libraryClipMin LIBRARYCLIPMIN]\n"
     "                         [--chunkSize CHUNKSIZE] [--threads THREADS]\n"
     "                         [--help] [--version]\n";
@@ -109,6 +110,9 @@ const char* const kHelp =
     "                        the clips of one insertion agree on the inserted bases, the\n"
     "                        clips of Hi-C ligations to different partners do not.\n"
     "                        (Default: 20).\n"
+    "  --minSingleSupport MINSINGLESUPPORT\n"
+    "                        Minimum number of distinct molecules of an event with only\n"
+    "                        one junction. (Default: 6).\n"
     "  --minAnchorSupport MINANCHORSUPPORT\n"
     "                        Minimum number of distinct molecules of an event without\n"
     "                        junction. (Default: 10).\n"
@@ -126,8 +130,10 @@ const char* const kHelp =
     "  --requireLibrary      Report only events with a library hit.\n"
     "  --libraryTables PREFIX\n"
     "                        Also write PREFIX.library.tsv (counts per library\n"
-    "                        sequence), PREFIX.hit_reads.tsv, PREFIX.anchors.tsv,\n"
-    "                        PREFIX.clips.tsv and PREFIX.coverage.tsv.\n"
+    "                        sequence) and PREFIX.coverage.tsv.\n"
+    "  --detailTables        With --libraryTables also write the tables of the reads\n"
+    "                        with a library hit: PREFIX.hit_reads.tsv, PREFIX.anchors.tsv\n"
+    "                        and PREFIX.clips.tsv (large for a repeat library).\n"
     "  --libraryClipMin LIBRARYCLIPMIN\n"
     "                        Soft clip length of a library hit read in PREFIX.clips.tsv.\n"
     "                        (Default: 15).\n"
@@ -141,7 +147,8 @@ const char* const kHelp =
     "\n"
     "Output columns: chrom, pos (0-based first base after the left junction), right_pos\n"
     "(0-based first base after the insertion), tsd (pos - right_pos: target site\n"
-    "duplication, negative for a gap), precise, strand and element (best library\n"
+    "duplication, negative for a gap), class (pair: both junctions, junction: one,\n"
+    "anchors: none), strand and element (best library\n"
     "sequence), element_start and element_end, library_reads, support_left,\n"
     "support_right, support_anchor, support (distinct molecules), consensus_length,\n"
     "consensus_reads, linked, left_seq, right_seq, consensus.\n";
@@ -209,6 +216,10 @@ int main(int argc, char** argv) {
         .type("int")
         .default_value(20)
         .help("Minimum length of the clip consensus of a junction cluster.");
+    optional.add({"--minSingleSupport"})
+        .type("int")
+        .default_value(6)
+        .help("Minimum number of distinct molecules of an event with only one junction.");
     optional.add({"--minAnchorSupport"})
         .type("int")
         .default_value(10)
@@ -228,6 +239,9 @@ int main(int argc, char** argv) {
         .help("Count pairs of which neither mate is placed per library sequence.");
     optional.add({"--requireLibrary"}).action(cli::Action::StoreTrue).help("Report only events with a library hit.");
     optional.add({"--libraryTables"}).help("Prefix of the library detail tables.");
+    optional.add({"--detailTables"})
+        .action(cli::Action::StoreTrue)
+        .help("With --libraryTables also write the per-read tables of the library hits.");
     optional.add({"--libraryClipMin"})
         .type("int")
         .default_value(15)
@@ -266,6 +280,7 @@ int main(int argc, char** argv) {
     options.min_junction_support = integer("minJunctionSupport");
     options.link_distance = integer("linkDistance");
     options.min_consensus = integer("minConsensus");
+    options.min_single_support = integer("minSingleSupport");
     options.site_tolerance = integer("siteTolerance");
     options.min_anchor_support = integer("minAnchorSupport");
     options.multimap_unplaced = ns.flag("multimapUnplaced");
@@ -274,6 +289,7 @@ int main(int argc, char** argv) {
     options.require_library = ns.flag("requireLibrary");
     const std::string prefix = ns.given("libraryTables") ? ns.str("libraryTables") : std::string();
     options.library_tables = !prefix.empty();
+    options.detail_tables = options.library_tables && ns.flag("detailTables");
     if (options.library_tables && options.libraries.empty()) {
         std::fprintf(stderr, "hicFindInsertions: --libraryTables needs --library\n");
         return 2;
@@ -308,10 +324,12 @@ int main(int argc, char** argv) {
                 f << text;
             };
             write(".library.tsv", hicx::sv::format_library_table(result));
-            write(".hit_reads.tsv", result.hit_reads_text);
-            write(".anchors.tsv", result.anchors_text);
-            write(".clips.tsv", result.clips_text);
             write(".coverage.tsv", result.coverage_text);
+            if (options.detail_tables) {
+                write(".hit_reads.tsv", result.hit_reads_text);
+                write(".anchors.tsv", result.anchors_text);
+                write(".clips.tsv", result.clips_text);
+            }
         }
         std::fprintf(stderr, "hicFindInsertions: %zu events with support >= %d\n", result.events.size(),
                      static_cast<int>(options.min_support));

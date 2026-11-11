@@ -317,7 +317,7 @@ void run_pass_one(const Context& ctx, const Task& task, PassOne& out) {
             ++counts[0];
             counts[1] += unmapped ? 1 : 0;
             ++out.coverage[{hit->element, hit->start / kCoverageBin}];
-            if (o.library_tables) {
+            if (o.detail_tables) {
                 out.hits.push_back(HitRow{r.qname(), r.tid(), r.pos(), flag, r.mapq(), *hit});
             }
         }
@@ -353,7 +353,7 @@ void run_pass_one(const Context& ctx, const Task& task, PassOne& out) {
         if (w.cigar.empty()) {
             continue;
         }
-        if (hit && o.library_tables) {
+        if (hit && o.detail_tables) {
             library_clip_rows(w, o, out);
         }
         if ((flag & kDuplicate) != 0 || r.mapq() < o.min_mapq ||
@@ -953,7 +953,8 @@ InsertionResult find_insertions(const InsertionOptions& options) {
             ev.pos = positions[positions.size() / 2];
         }
         const std::int32_t support = ev.support_left + ev.support_right + ev.support_anchor;
-        if (support < options.min_support || (!ev.precise && support < options.min_anchor_support)) {
+        if (support < options.min_support || (!ev.precise && support < options.min_anchor_support) ||
+            (ev.precise && !(left && right) && support < options.min_single_support)) {
             continue;
         }
         // Sequences: library hit counts, then the assembly.
@@ -1132,7 +1133,7 @@ InsertionResult find_insertions(const InsertionOptions& options) {
     }
 
     // Detail tables.
-    if (options.library_tables && library) {
+    if (options.detail_tables && library) {
         std::string& h = result.hit_reads_text;
         h = "name\tchrom\tpos\tflag\tmapq\telement\tstrand\telement_start\telement_end\tkmers\ttotal_kmers\n";
         for (const HitRow& row : hits) {
@@ -1162,6 +1163,8 @@ InsertionResult find_insertions(const InsertionOptions& options) {
             c += std::get<0>(key) + '\t' + std::to_string(std::get<1>(key)) + '\t' +
                  (std::get<2>(key) ? "right_clip" : "left_clip") + '\t' + std::to_string(n) + '\n';
         }
+    }
+    if (options.library_tables && library) {
         std::string& v = result.coverage_text;
         v = "element\tbin_start\treads\n";
         for (const auto& [key, n] : coverage) {
@@ -1187,7 +1190,7 @@ std::string format_insertion_table(const InsertionResult& result) {
         first = false;
         out += name + "=" + std::to_string(value);
     }
-    out += "\nchrom\tpos\tright_pos\ttsd\tprecise\tstrand\telement\telement_start\telement_end\tlibrary_reads\t"
+    out += "\nchrom\tpos\tright_pos\ttsd\tclass\tstrand\telement\telement_start\telement_end\tlibrary_reads\t"
            "support_left\tsupport_right\tsupport_anchor\tsupport\tconsensus_length\tconsensus_reads\t"
            "linked\tleft_seq\tright_seq\tconsensus\n";
     const auto text = [](const std::string& s) { return s.empty() ? std::string(".") : s; };
@@ -1195,7 +1198,7 @@ std::string format_insertion_table(const InsertionResult& result) {
     for (const InsertionEvent& e : result.events) {
         out += e.chrom + '\t' + number(e.pos) + '\t' + number(e.right_pos) + '\t' +
                ((e.pos >= 0 && e.right_pos >= 0) ? std::to_string(e.tsd) : std::string("NA")) + '\t' +
-               (e.precise ? "yes" : "no") + '\t' + e.strand + '\t' + text(e.element) + '\t' +
+               (e.precise ? ((e.pos >= 0 && e.right_pos >= 0) ? "pair" : "junction") : "anchors") + '\t' + e.strand + '\t' + text(e.element) + '\t' +
                (e.element.empty() ? std::string("NA") : std::to_string(e.element_start)) + '\t' +
                (e.element.empty() ? std::string("NA") : std::to_string(e.element_end)) + '\t' +
                std::to_string(e.library_reads) + '\t' + std::to_string(e.support_left) + '\t' +

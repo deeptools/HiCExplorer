@@ -54,6 +54,7 @@ struct InsertionOptions {
     std::int32_t pair_distance = 50;      // largest target site duplication and gap between the junctions
     std::int32_t min_support = 3;         // distinct molecules of an event
     std::int32_t site_tolerance = 4;      // a junction within this many bp of a restriction site is a ligation; 0: off
+    std::int32_t min_single_support = 6;  // distinct molecules of an event with only one junction
     std::int32_t min_consensus = 20;      // bases of the clip consensus of a junction cluster
     std::int32_t min_anchor_support = 10; // distinct molecules of an event without junction
     std::int32_t min_junction_support = 2;  // distinct molecules of a junction (clip) cluster
@@ -64,7 +65,8 @@ struct InsertionOptions {
     bool unplaced_pairs = false;          // evidence (iii)
     bool require_library = false;         // report only events with a library hit
     std::int32_t library_clip_min = 15;   // clip length of a library hit read in the clip table
-    bool library_tables = false;          // fill the detail tables of InsertionResult
+    bool library_tables = false;          // fill the coverage table of InsertionResult
+    bool detail_tables = false;           // and the per-read tables (hit reads, anchors, clips)
     unsigned int threads = 4;
     std::int64_t chunk_bp = 8'000'000;
 };
@@ -104,7 +106,7 @@ struct InsertionResult {
     std::map<std::string, std::int64_t> counters;  // name order, zero counters absent
     std::vector<InsertionEvent> events;            // by chromosome name and position
     std::vector<LibraryRow> library;
-    // library_tables only (text with a header line each):
+    // text with a header line each; coverage_text with library_tables, the others with detail_tables:
     std::string hit_reads_text;   // one line per read with a library hit
     std::string anchors_text;     // chrom, pos (1-based), read name of the mate with a unique alignment
     std::string clips_text;       // chrom, pos (1-based), left_clip / right_clip, reads: clips of library hit reads

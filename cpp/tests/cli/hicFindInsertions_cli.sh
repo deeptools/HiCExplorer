@@ -88,7 +88,7 @@ expect "the control library has no event" \
 
 for threads in 1 4; do
     "$tool" -b "$fixtures/kmer.bam" -r "$fixtures/kmer_ref.fa" -o "$work/k.tsv" --library "$fixtures/kmer_lib.fa" \
-        --libraryTables "$work/k" --clipWindow 0 --threads $threads 2> "$work/err.txt"
+        --libraryTables "$work/k" --detailTables --clipWindow 0 --threads $threads 2> "$work/err.txt"
     tail -n +2 "$work/k.hit_reads.tsv" | cut -f1 | LC_ALL=C sort > "$work/k_hits.txt"
     expect "k-mer hits equal bbduk's at threads=$threads" cmp -s "$work/k_hits.txt" "$fixtures/expected_kmer_hits.txt"
 done
