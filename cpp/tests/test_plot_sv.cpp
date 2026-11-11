@@ -186,13 +186,17 @@ void write_tables(const std::string& dir) {
     small << "chr2\t1000261\tITD\t21\t81\t0.51\tn\n";
     small << "chr2\t2000100\tDUP\t15\t20\t0.30\tn\n";
     small << "chr2\t2500100\tINS\t5\t3\t0.10\tn\n";
+    small << "chr2\t2200100\tDUP\t4\t90\t0.00\tn\n";
+    small << "chr2\t2300100\tINS\t6\t60\t0.50\tn\n";
+    std::ofstream bed2(dir + "/exclude2.bed");
+    bed2 << "chr3\t3899000\t3901000\n";
 }
 
 int run_tool(const std::string& dir, const std::string& out, int threads, const std::string& extra = "") {
     const std::string python = std::getenv("HICX_PLOT_PYTHON") ? std::getenv("HICX_PLOT_PYTHON") : "python3";
     const std::string command = "HICX_PLOT_PYTHON='" + python + "' '" HICX_PLOT_SV_EXE "' --matrix " + dir +
                                 "/syn.mcool --svs " + dir + "/svs.tsv --smallVariants " + dir +
-                                "/small.tsv --excludeRegions " + dir + "/exclude.bed --outFolder " + out + " --sampleName synthetic --threads " +
+                                "/small.tsv --excludeRegions " + dir + "/exclude.bed " + dir + "/exclude2.bed --outFolder " + out + " --sampleName synthetic --threads " +
                                 std::to_string(threads) + " --dpi 80 " + extra + " > " + out + ".log 2>&1";
     return std::system(command.c_str());
 }
@@ -260,28 +264,29 @@ TEST_CASE("hicPlotSV draws the events of a synthetic matrix in the order of the 
     }
     // The ITD gets a page; its file name comes from the generated id.
     const auto rows = read_tsv(out1 + "/events.tsv");
-    REQUIRE(rows.size() == 12);  // header, seven pages, four events without a page
+    REQUIRE(rows.size() == 14);  // header, nine pages, four events without a page
     const std::vector<std::string> expected = {"m_only", "t_long_name_ins_11_9", "del3M", "del300k"};
     for (std::size_t k = 0; k < expected.size(); ++k) {
         CHECK(rows[k + 1][0] == std::to_string(6 + k));
         CHECK(rows[k + 1][1] == expected[k]);
     }
+    CHECK(rows[5][1] == "small_chr2_1000261");   // ITD-like, AF > 0
     CHECK(rows[5][0] == "10");
-    CHECK(rows[5][9] == "ITD");
-    CHECK(rows[6][0] == "11");
-    CHECK(rows[6][9] == "DUP");
-    CHECK(rows[7][0] == "12");
-    CHECK(rows[7][1] == "del500bp");
+    CHECK(rows[6][1] == "small_chr2_2000100");   // DUP of 15 bp, AF > 0
+    CHECK(rows[7][1] == "small_chr2_2300100");   // other variant with AF > 0
+    CHECK(rows[8][1] == "small_chr2_2200100");   // AF = 0: last, low confidence
+    CHECK(rows[8][16] == "low_confidence");
+    CHECK(rows[9][1] == "del500bp");
     std::map<std::string, std::vector<std::string>> by_id;
-    for (std::size_t k = 8; k < rows.size(); ++k) by_id[rows[k][1]] = rows[k];
+    for (std::size_t k = 10; k < rows.size(); ++k) by_id[rows[k][1]] = rows[k];
     CHECK(by_id.at("elsewhere")[0] == "NA");
     CHECK(by_id.at("elsewhere")[14] == "chromosome_not_in_matrix");
     CHECK(by_id.at("excl")[14] == "excluded_region");
     CHECK(by_id.at("excl")[16] == "excluded_region");
     CHECK(by_id.at("excl")[15] == "no");
     CHECK(by_id.at("small_chr2_2500100")[14] == "below_filter");
-    CHECK(by_id.at("manypartners")[14] == "below_filter");
-    CHECK(by_id.at("manypartners")[16] == "low_confidence");
+    CHECK(by_id.at("manypartners")[14] == "excluded_region");  // by the second BED file
+    CHECK(by_id.at("manypartners")[16] == "excluded_region");
     CHECK(rows[1][15] == "yes");
     fs::path itd_file;
     for (const auto& entry : fs::directory_iterator(out1 + "/events")) {
@@ -296,7 +301,7 @@ TEST_CASE("hicPlotSV draws the events of a synthetic matrix in the order of the 
     for (std::sregex_iterator it(report.begin(), report.end(), page_pattern), end; it != end; ++it) {
         ++pages;
     }
-    CHECK(pages == 12);
+    CHECK(pages == 14);
 
     // A quota of one small variant page: the ITD keeps its page, the DUP loses it.
     const std::string out_q = dir + "/out_q";

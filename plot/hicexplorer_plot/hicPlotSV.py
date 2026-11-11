@@ -132,7 +132,7 @@ def title_page(data):
         y -= 0.035 * (1 + len(textwrap.wrap(value, 95)) - 1) + 0.01
     rows = page["rows"]
     top = y - 0.04
-    axis = figure.add_axes([0.06, 0.26, 0.47, top - 0.26])
+    axis = figure.add_axes([0.06, 0.26, 0.44, top - 0.26])
     axis.axis("off")
     axis.set_title("Events shown by type, size class and layer", fontsize=10, loc="left")
     if rows:
@@ -145,20 +145,20 @@ def title_page(data):
             cell.set_linewidth(0.4)
             if row == 0 or row == len(rows):
                 cell.set_text_props(weight="bold")
-    axis2 = figure.add_axes([0.56, 0.26, 0.38, top - 0.26])
+    axis2 = figure.add_axes([0.53, 0.26, 0.44, top - 0.26])
     axis2.axis("off")
     axis2.set_title("Small variants (support >= {:g} molecules; {} in total)".format(
         page["small_min_support"], page["small_total"]), fontsize=10, loc="left")
     if page["small_rows"]:
         table = axis2.table(cellText=page["small_rows"], colLabels=page["small_header"], loc="upper left",
-                            cellLoc="left", colWidths=[0.14, 0.2, 0.2, 0.12, 0.34])
+                            cellLoc="left", colWidths=[0.1, 0.15, 0.15, 0.09, 0.28, 0.23])
         table.auto_set_font_size(False)
         table.set_fontsize(8)
         table.scale(1, 1.2)
         for cell in table.get_celld().values():
             cell.set_linewidth(0.4)
         if page["small_total"] > len(page["small_rows"]):
-            figure.text(0.56, 0.228, "{} more not listed.".format(page["small_total"] - len(page["small_rows"])),
+            figure.text(0.53, 0.228, "{} more not listed.".format(page["small_total"] - len(page["small_rows"])),
                         fontsize=8)
     figure.text(0.06, 0.21, _wrap(page["caption"], 150), fontsize=8.5, va="top")
     figure.text(0.06, 0.13, _wrap("Size classes: interchromosomal, < 1 kb, 1 kb to 100 kb, 100 kb to 1 Mb, "

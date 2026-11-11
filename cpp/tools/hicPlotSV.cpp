@@ -73,7 +73,7 @@ const char* const kUsage =
     "                 [--minSupport MINSUPPORT] [--genomeMinSupport N]\n"
     "                 [--genomeMaxPartners N] [--genomeMaxEvents N]\n"
     "                 [--maxSmallEvents N] [--smallMinSupport N]\n"
-    "                 [--excludeRegions BED]\n"
+    "                 [--itdMinLength N] [--excludeRegions BED [BED ...]]\n"
     "                 [--dpi DPI] [--threads THREADS]\n"
     "                 [--help] [--version]\n";
 
@@ -126,7 +126,12 @@ const char* const kHelp =
     "                        own: ITD and DUP first, then by support (default: 50).\n"
     "  --smallMinSupport N   Small variants with at least this support get a page and a place\n"
     "                        on the genome pages and are listed on the title page (default: 10).\n"
-    "  --excludeRegions BED  Regions to hide; events with a breakend inside are hidden from\n"
+    "  --itdMinLength N      A DUP of at least this length with an allele fraction above 0\n"
+    "                        ranks first among the small variants (default: 15). Then come\n"
+    "                        other variants with AF > 0 by support x AF; AF = 0 or a flag\n"
+    "                        set: last, marked low_confidence.\n"
+    "  --excludeRegions BED [BED ...]\n"
+    "                        Regions to hide; events with a breakend inside are hidden from\n"
     "                        the genome wide pages, get no event page and are flagged in\n"
     "                        events.tsv.\n"
     "  --dpi DPI             Resolution of the raster parts of the figures (default: 200).\n"
@@ -152,7 +157,8 @@ struct Arguments {
     std::optional<double> min_support;
     double genome_min_support = 10;
     double genome_max_partners = 3;
-    std::optional<std::string> exclude_regions;
+    std::vector<std::string> exclude_regions;
+    std::int64_t itd_min_length = 15;
     std::int64_t genome_max_events = 100;
     std::int64_t max_small_events = 50;
     double small_min_support = 10;
@@ -213,9 +219,13 @@ Arguments parse_arguments(int argc, char** argv) {
     optional.add({"--smallMinSupport"}).type("float").default_value(10.0).help(
         "Small variants with at least this support (molecules) get a page and a place on the genome "
         "pages and are listed in the table of the title page.");
-    optional.add({"--excludeRegions"}).input({"bed"}).help(
-        "BED file of regions to hide; events with a breakend inside are hidden from the genome wide "
-        "pages and get no event page, and are flagged in events.tsv.");
+    optional.add({"--itdMinLength"}).type("int").default_value(15).help(
+        "A DUP of at least this length with an allele fraction above 0 ranks first among the small "
+        "variants (ITD-like).");
+    optional.add({"--excludeRegions"}).nargs("+").input({"bed"}).help(
+        "BED files of regions to hide; events with a breakend inside a region of any file are hidden "
+        "from the genome wide pages and get no event page, and are flagged in events.tsv. The caption "
+        "lists the number of hidden events per file.");
     optional.add({"--dpi"}).type("int").default_value(200).help(
         "Resolution of the raster parts of the figures.");
     optional.add({"--threads", "-t"}).type("int").default_value(4).help(
@@ -240,7 +250,8 @@ Arguments parse_arguments(int argc, char** argv) {
     a.min_support = ns.opt_real("minSupport");
     a.genome_min_support = ns.real("genomeMinSupport");
     a.genome_max_partners = ns.real("genomeMaxPartners");
-    a.exclude_regions = ns.opt_str("excludeRegions");
+    if (ns.given("excludeRegions")) a.exclude_regions = ns.strs("excludeRegions");
+    a.itd_min_length = ns.integer("itdMinLength");
     a.genome_max_events = ns.integer("genomeMaxEvents");
     a.max_small_events = ns.integer("maxSmallEvents");
     a.small_min_support = ns.real("smallMinSupport");
@@ -399,6 +410,8 @@ struct Event {
     double length = kNaN;      // small variants
     double af = kNaN;
     bool itd = false;
+    int tier = 1;           // small variants: 0 ITD-like, 1 AF > 0, 2 AF = 0 or flagged
+    bool low_conf = false;  // small variants of tier 2
     std::string source = "sv";
     double partners_max = kNaN;
     std::map<std::string, std::string> extra;  // pass-through columns shown on the page
@@ -556,7 +569,7 @@ std::vector<Event> read_sv_events(const std::string& path) {
     return events;
 }
 
-std::vector<Event> read_small_events(const std::string& path) {
+std::vector<Event> read_small_events(const std::string& path, std::int64_t itd_min_length) {
     const Table table = read_table(path, "chrom");
     const std::string pos_column = table.has("pos") ? "pos" : "start0";
     for (const char* name : {"type", "length"}) {
@@ -589,13 +602,20 @@ std::vector<Event> read_small_events(const std::string& path) {
         for (const char c : e.type_raw) {
             upper += static_cast<char>(std::toupper(static_cast<unsigned char>(c)));
         }
-        e.itd = upper.find("ITD") != std::string::npos || upper.find("DUP") != std::string::npos;
+        const bool dup_like = upper.find("ITD") != std::string::npos || upper.find("DUP") != std::string::npos;
         if (const auto support = to_number(table.get(row, "support"))) {
             e.support = *support;
         }
         if (const auto af = to_number(table.get(row, "af"))) {
             e.af = *af;
         }
+        const std::string flag = table.get(row, "flag");
+        const bool flagged = !flag.empty() && flag != "NA" && flag != "." && flag != "0";
+        if (flagged) e.extra["flag"] = flag;
+        const bool af_zero = !std::isnan(e.af) && e.af <= 0.0;
+        e.itd = dup_like && e.length >= static_cast<double>(itd_min_length) && !af_zero && !flagged;
+        e.low_conf = af_zero || flagged;
+        e.tier = e.itd ? 0 : (e.low_conf ? 2 : 1);
         e.layer = "read_only";
         e.precision = "bp";
         events.push_back(std::move(e));
@@ -833,6 +853,8 @@ struct OrderKey {
     int itd;
 };
 
+bool small_before(const Event& x, const Event& y);
+
 bool before(const Event& x, const Event& y) {
     const auto group = [](const Event& e) { return is_trans(e) ? 0 : (is_small(e) ? 2 : 1); };
     if (layer_rank(x.layer) != layer_rank(y.layer)) return layer_rank(x.layer) < layer_rank(y.layer);
@@ -840,7 +862,8 @@ bool before(const Event& x, const Event& y) {
     const auto sup = [](const Event& e) { return std::isnan(e.support) ? -1.0 : e.support; };
     if (group(x) == 1 && x.size.value_or(0) != y.size.value_or(0)) return x.size.value_or(0) > y.size.value_or(0);
     if (group(x) == 2) {
-        if (x.itd != y.itd) return x.itd;
+        if (x.small_table != y.small_table) return x.small_table;
+        if (x.small_table) return small_before(x, y);
         if (x.size.value_or(0) != y.size.value_or(0)) return x.size.value_or(0) > y.size.value_or(0);
     }
     if (sup(x) != sup(y)) return sup(x) > sup(y);
@@ -885,11 +908,15 @@ bool priority_before(const Event& x, const Event& y) {
     return x.pos2 < y.pos2;
 }
 
-// Small variants: ITD and DUP first, then by support.
+// Small variants: ITD-like first (by support), then other variants with AF > 0 (by support x AF),
+// then AF = 0 or flagged ones (by support).
 bool small_before(const Event& x, const Event& y) {
-    if (x.itd != y.itd) return x.itd;
-    const double sx = std::isnan(x.support) ? -1.0 : x.support, sy = std::isnan(y.support) ? -1.0 : y.support;
-    if (sx != sy) return sx > sy;
+    if (x.tier != y.tier) return x.tier < y.tier;
+    const auto key = [](const Event& e) {
+        const double sup = std::isnan(e.support) ? -1.0 : e.support;
+        return e.tier == 1 && !std::isnan(e.af) ? sup * e.af : sup;
+    };
+    if (key(x) != key(y)) return key(x) > key(y);
     if (x.chrom1 != y.chrom1) return x.chrom1 < y.chrom1;
     return x.pos1 < y.pos1;
 }
@@ -1539,11 +1566,12 @@ int main(int argc, char** argv) {
         Matrix matrix(args.matrix);
         std::vector<Event> all = read_sv_events(args.svs);
         if (args.small_variants) {
-            std::vector<Event> small = read_small_events(*args.small_variants);
+            std::vector<Event> small = read_small_events(*args.small_variants, args.itd_min_length);
             all.insert(all.end(), small.begin(), small.end());
         }
-        const std::vector<Region> regions = args.exclude_regions ? read_regions(*args.exclude_regions)
-                                                                 : std::vector<Region>();
+        std::vector<std::vector<Region>> region_files;
+        for (const std::string& path : args.exclude_regions) region_files.push_back(read_regions(path));
+        std::vector<std::int64_t> region_hits(region_files.size(), 0);
         std::vector<Event> kept, skipped;
         std::int64_t n_low = 0, n_excluded = 0, n_chrom = 0, n_beyond = 0, n_small_shown = 0;
         for (Event& e : all) {
@@ -1553,7 +1581,13 @@ int main(int argc, char** argv) {
                 ++n_chrom;
                 continue;
             }
-            e.excluded = in_regions(regions, e.chrom1, e.pos1) || in_regions(regions, e.chrom2, e.pos2);
+            e.excluded = false;
+            for (std::size_t f = 0; f < region_files.size(); ++f) {
+                if (in_regions(region_files[f], e.chrom1, e.pos1) || in_regions(region_files[f], e.chrom2, e.pos2)) {
+                    e.excluded = true;
+                    ++region_hits[f];
+                }
+            }
             const bool high = e.layer != "read_only" ||
                               ((std::isnan(e.support) || e.support >= args.genome_min_support) &&
                                (std::isnan(e.partners_max) || e.partners_max <= args.genome_max_partners));
@@ -1748,7 +1782,7 @@ int main(int argc, char** argv) {
                     << (e.size ? std::to_string(*e.size) : "NA") << '\t' << layer_name(e) << '\t'
                     << (std::isnan(e.support) ? "NA" : std::to_string(static_cast<std::int64_t>(e.support))) << '\t'
                     << e.source << '\t' << e.status << '\t' << (e.genome ? "yes" : "no") << '\t'
-                    << (e.excluded ? "excluded_region" : (e.genome ? "NA" : "low_confidence")) << '\n';
+                    << (e.excluded ? "excluded_region" : ((e.genome && !e.low_conf) ? "NA" : "low_confidence")) << '\n';
             };
             for (const std::size_t i : selected) write(kept[i]);
             for (std::size_t i = 0; i < kept.size(); ++i) {
@@ -1758,12 +1792,21 @@ int main(int argc, char** argv) {
             if (!out) throw std::runtime_error("cannot write events.tsv");
         }
 
+        std::string region_detail;
+        if (!args.exclude_regions.empty()) {
+            region_detail = " (";
+            for (std::size_t f = 0; f < args.exclude_regions.size(); ++f) {
+                region_detail += (f ? ", " : "") + fs::path(args.exclude_regions[f]).filename().string() + ": " +
+                                 std::to_string(region_hits[f]);
+            }
+            region_detail += ")";
+        }
         const std::string caption =
             "Shown: " + std::to_string(shown.size() - static_cast<std::size_t>(n_small_shown)) + " events by priority" +
             (n_small_shown > 0 ? " and " + std::to_string(n_small_shown) + " small variants" : std::string()) +
             ". Hidden: " + std::to_string(n_low + n_excluded + n_beyond + n_chrom) + " (support < " +
             fmt_double(args.genome_min_support, "%g") + " or partners > " + fmt_double(args.genome_max_partners, "%g") +
-            ": " + std::to_string(n_low) + "; excluded regions: " + std::to_string(n_excluded) +
+            ": " + std::to_string(n_low) + "; excluded regions: " + std::to_string(n_excluded) + region_detail +
             "; beyond the limit of " + std::to_string(args.genome_max_events) + ": " + std::to_string(n_beyond) +
             "; chromosome not in the matrix: " + std::to_string(n_chrom) + ").";
         plot::JsonObject data;
@@ -1789,10 +1832,10 @@ int main(int argc, char** argv) {
                         rows.push_back(plot::json_strings({e.type_raw, fmt_int(static_cast<std::int64_t>(e.length)),
                                                            std::isnan(e.support) ? "NA" : fmt_int(static_cast<std::int64_t>(e.support)),
                                                            std::isnan(e.af) ? "NA" : fmt_double(e.af, "%.2f"),
-                                                           coordinate(e.chrom1, e.pos1)}));
+                                                           coordinate(e.chrom1, e.pos1), e.low_conf ? "low_confidence" : ""}));
                     }
                 }
-                t.add("small_header", plot::json_strings({"Type", "Length (bp)", "Molecules", "AF", "Coordinate"}));
+                t.add("small_header", plot::json_strings({"Type", "Length (bp)", "Molecules", "AF", "Coordinate", "Note"}));
                 t.add("small_rows", plot::json_list(rows));
                 t.add("small_total", plot::json_int(static_cast<std::int64_t>(total)));
                 t.add("small_min_support", plot::json_number(args.small_min_support));
@@ -1800,7 +1843,7 @@ int main(int argc, char** argv) {
             t.add("filter", plot::json_string("Genome wide pages: layers both and matrix_only, and read_only events with support >= " +
                                               fmt_double(args.genome_min_support, "%g") + " and partners <= " +
                                               fmt_double(args.genome_max_partners, "%g") + "; " +
-                                              (args.exclude_regions ? "regions of " + *args.exclude_regions + " excluded" : "no regions excluded")));
+                                              (args.exclude_regions.empty() ? std::string("no regions excluded") : "regions of " + std::to_string(args.exclude_regions.size()) + " BED file(s) excluded")));
             t.add("event_pages", plot::json_int(static_cast<std::int64_t>(selected.size())));
             t.add("skipped", plot::json_int(static_cast<std::int64_t>(skipped.size())));
             return t.str();
