@@ -58,10 +58,18 @@ for threads in 1 4; do
             --threads $threads --chunkSize $chunk 2> "$work/err.txt"
         expect "events threads=$threads chunk=$chunk equal the expected table" \
             cmp -s "$out.tsv" "$fixtures/expected_events.tsv"
+        expect "low confidence events threads=$threads chunk=$chunk equal the expected table" \
+            cmp -s "$out.low_confidence.tsv" "$fixtures/expected_low_confidence.tsv"
         expect "library table threads=$threads chunk=$chunk equals the expected table" \
             cmp -s "$out.library.tsv" "$fixtures/expected_library.tsv"
     done
 done
+
+"$tool" -b "$bam" -r "$ref" -o "$work/nolow.tsv" --library "$lib" --noLowConfidence 2> "$work/err.txt"
+expect "--noLowConfidence writes no low confidence file and the same confident events" \
+    bash -c "[ ! -e '$work/nolow.low_confidence.tsv' ] && cmp -s '$work/nolow.tsv' '$fixtures/expected_events.tsv'"
+expect "every low confidence event has one junction or anchors only, no library sequence" \
+    bash -c "! awk -F'\t' 'NR>2 && (\$5==\"pair\" || \$7!=\".\")' '$fixtures/expected_low_confidence.tsv' | grep -q ."
 
 # Every insertion of truth.tsv (name chrom pos right_pos tsd element strand ...) is an event
 # whose pos or right_pos is within 5 bp, with the element and strand of the truth.

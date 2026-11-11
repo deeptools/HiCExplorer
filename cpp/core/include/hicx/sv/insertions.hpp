@@ -60,6 +60,7 @@ struct InsertionOptions {
     std::int32_t min_junction_support = 2;  // distinct molecules of a junction (clip) cluster
     std::int32_t link_distance = 100000;  // an event without junction is linked to an event with junction within this distance
     std::int32_t max_event_reads = 400;   // sequences per event that enter the assembly
+    bool keep_low_confidence = true;      // collect the events that are neither paired nor have a library match
     bool multimap_unplaced = false;       // MAPQ 0 reads with a library hit and no XA tag are unplaced
     bool anchor_all_hits = false;         // every read with a library hit anchors its mate
     bool unplaced_pairs = false;          // evidence (iii)
@@ -104,7 +105,8 @@ struct LibraryRow {
 
 struct InsertionResult {
     std::map<std::string, std::int64_t> counters;  // name order, zero counters absent
-    std::vector<InsertionEvent> events;            // by chromosome name and position
+    std::vector<InsertionEvent> events;            // confident events (both junctions, or a library match), by chromosome name and position
+    std::vector<InsertionEvent> low_confidence;    // the others (one junction or anchors only, no library sequence); empty without keep_low_confidence
     std::vector<LibraryRow> library;
     // text with a header line each; coverage_text with library_tables, the others with detail_tables:
     std::string hit_reads_text;   // one line per read with a library hit
@@ -117,6 +119,8 @@ struct InsertionResult {
 
 // Header line and one tab separated line per event, preceded by the counters line.
 [[nodiscard]] std::string format_insertion_table(const InsertionResult& result);
+// Same format as format_insertion_table, for the low confidence events.
+[[nodiscard]] std::string format_low_confidence_table(const InsertionResult& result);
 [[nodiscard]] std::string format_library_table(const InsertionResult& result);
 
 }  // namespace hicx::sv
