@@ -275,6 +275,9 @@ hicexplorer.hicPlotMatrix	def	plotBigwig(pAxis, pNameOfBigwigList, pChromosomeSi
 hicexplorer.hicPlotMatrix	def	plotLongRangeContacts(pAxis, pNameOfLongRangeContactsFile, pLoopLargeRegionsOperation, pRegion, pChromosomeOrder)	42	pure Python	cpp/tools/hicPlotMatrix.cpp
 hicexplorer.hicPlotMatrix	def	plotTADs(pAxis, pNameOfLongRangeContactsFile, pHiCMatrix, pRegion, pChromosomeOrder)	31	pure Python	cpp/tools/hicPlotMatrix.cpp
 hicexplorer.hicPlotMatrix	def	main(args=None)	4	C++-backed (runs/reads the executable)	
+hicexplorer.hicPlotSV	module		13		cpp/tools/hicPlotSV.cpp
+hicexplorer.hicPlotSV	def	parse_arguments(args=None)	4	C++-backed (runs/reads the executable)	
+hicexplorer.hicPlotSV	def	main(args=None)	4	C++-backed (runs/reads the executable)	
 hicexplorer.hicPlotSVL	module		32		cpp/tools/hicPlotSVL.cpp
 hicexplorer.hicPlotSVL	def	parse_arguments(args=None)	4	C++-backed (runs/reads the executable)	
 hicexplorer.hicPlotSVL	def	compute_relation_short_long_range(pHiCMatrix, pChromosomes, pDistance, pIsCooler, pQueue)	2	C++-backed (hicexplorer._hicx)	

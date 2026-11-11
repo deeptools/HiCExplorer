@@ -1,0 +1,93 @@
+# hicPlotSV
+
+Figures and a PDF report of structural variants. New in HiCExplorer 4.2 (candidate).
+
+```text
+usage: hicPlotSV --matrix MATRIX --svs SVS --outFolder OUTFOLDER
+                 [--smallVariants SMALLVARIANTS] [--genomeMatrix GENOMEMATRIX]
+                 [--sampleName SAMPLENAME] [--maxEvents MAXEVENTS]
+                 [--minSupport MINSUPPORT] [--dpi DPI] [--threads THREADS]
+                 [--help] [--version]
+
+Draws the structural variants of a sample: one page per event with the contact matrix
+around its breakpoints, and genome wide circos, matrix, karyogram and summary pages,
+all collected in report.pdf. The table of hicMatrixSV is read by column name.
+
+Required arguments:
+  --matrix MATRIX, -m MATRIX
+                        Balanced mcool (or cool) file. Pixels are read as balanced
+                        values.
+  --svs SVS             Table of hicMatrixSV. Columns are read by name; missing
+                        resolution columns and extra columns are tolerated.
+  --outFolder OUTFOLDER, -o OUTFOLDER
+                        Folder for events/<id>.pdf, genome_circos.pdf,
+                        genome_matrix.pdf, karyogram.pdf, summary.pdf, report.pdf and
+                        events.tsv.
+
+Optional arguments:
+  --smallVariants SMALLVARIANTS
+                        Table of small variants (call_small_indels.py) with the
+                        columns chrom, pos (or start0), type, length, support and af.
+                        Drawn as events of the layer read_only.
+  --genomeMatrix GENOMEMATRIX
+                        Cool file for the genome wide matrix page, for example a 1 Mb
+                        cool. Default: the coarsest resolution of --matrix <= 1 Mb,
+                        aggregated to 1 Mb.
+  --sampleName SAMPLENAME
+                        Name of the sample, for the title page.
+  --maxEvents MAXEVENTS
+                        Largest number of event pages, taken in the order of the
+                        report (default: 200).
+  --minSupport MINSUPPORT
+                        Events with read support (unique molecules) below this value
+                        get no page. Events without read support (layer matrix_only)
+                        are not affected (default: 1).
+  --dpi DPI             Resolution of the raster parts of the figures (default: 200).
+  --threads THREADS, -t THREADS
+                        Accepted for compatibility; the output does not depend on it
+                        (default: 4).
+  --help, -h            show this help message and exit
+  --version             show program's version number and exit
+
+The figures are drawn with matplotlib, which needs a Python interpreter with
+matplotlib (HICX_PLOT_PYTHON selects it). The option --plotData FILE (new in
+HiCExplorer 4) writes the data of the figures as JSON to FILE instead of drawing
+them.
+```
+
+hicPlotSV draws the output of `hicMatrixSV` (`--svs`) on a balanced mcool. The C++ tool selects and orders the events, chooses the resolutions, reads the contact crops through the matrix layer and computes the genome wide data. The figures are drawn with matplotlib by `plot/hicexplorer_plot/hicPlotSV.py`, which does no computation beyond the layout.
+
+## Input
+
+- `--svs`: table of `hicMatrixSV`, read by column name. Extra columns and missing per-resolution columns are tolerated. Columns used: `id`, `chrom1`, `pos1`, `side1`, `chrom2`, `pos2`, `side2`, `type`, `size`, `support_dedup`, `partners1`, `partners2`, `layer`, `position_precision`, `nearest_read_junction` and `oe_pred_R`, `oe_adj_max_R`, `oe_opp_R`, `z_R`, `rho_R`, `status_R` for every resolution R present. Positions are 0-based. A cis event with `pos1 > pos2` is swapped (with its sides).
+- `--smallVariants` (optional): table with a header and the columns `chrom`, `pos` (or `start0`, as written by `call_small_indels.py`), `type`, `length`, `support`, `af`. A small variant is an event of the layer `read_only`; types containing `ITD` or `DUP` are ordered first among the small events.
+
+## Output
+
+| File | Content |
+|---|---|
+| `events/<id>.pdf` | one page per selected event |
+| `genome_circos.pdf` | chromosome arcs with Mb ticks; Bezier chords for interchromosomal and cis events of at least 1 Mb (colour by layer, width by log read support); ticks inside the ring for cis events below 1 Mb, coloured by type; small variants as labelled dots |
+| `genome_matrix.pdf` | genome wide balanced matrix at 1 Mb, chromosome borders, circles on interchromosomal and cis events of at least 1 Mb |
+| `karyogram.pdf` | one bar per chromosome with a tick per breakpoint (colour by type, height by size class) and the small variants labelled |
+| `summary.pdf` | counts by type and size class, one panel per layer |
+| `report.pdf` | title page (sample, matrix, version, counts by type, size class and layer), the four genome pages, then the event pages |
+| `events.tsv` | page number, id, file, coordinates, type, size, layer, support, source and status of every event; events without a page have page `NA` and the status `above_maxEvents`, `below_minSupport` or `chromosome_not_in_matrix` |
+
+Order of the event pages: layer `matrix_only`, `both`, `read_only`; within a layer interchromosomal events first (by read support), then cis events of at least 1 kb by size descending, then small events (below 1 kb, and the small variant table) with ITDs and duplications first. Pages 1 to 5 are the title, circos, genome matrix, karyogram and summary pages; event pages start at page 6.
+
+Size classes: interchromosomal, below 1 kb, 1 kb to 100 kb, 100 kb to 1 Mb, 1 Mb to 10 Mb, 10 Mb and larger.
+
+## Event page
+
+All matrix panels are 80 x 80 bins of log10 balanced contacts with one colour scale per event (2nd to 99.5th percentile of the two panels); bins that are masked or outside the chromosome are grey. Axes are in Mb.
+
+- Panel A: for interchromosomal events and cis events of at least 2 Mb, the resolution nearest to 25 kb, rows centred on `pos1` of `chrom1` and columns on `pos2` of `chrom2`. For cis events below 2 Mb and for small variants, a diagonal window centred on the event midpoint at the smallest available resolution of at least 5 kb whose window is at least 1.25 times the event size.
+- Panel B: the same centres at the resolution nearest to 100 kb.
+- The circle (radius 3 bins) is at the pixel of the breakpoint; the dashed rectangle is the predicted quadrant of 10 bins (resolution up to 25 kb) or 5 bins, drawn for events of at least 1 kb.
+- Panel C: coordinates, type, size, layer, read support, position precision and, for small variants, length, molecules and allele fraction; below the panels the matrix evidence per resolution.
+- Panel D (events below 1 kb): the event on the reference, to scale.
+
+## Notes
+
+`--genomeMatrix` takes a coarse cool file for the genome matrix page. Without it the coarsest resolution of `--matrix` that is at most 1 Mb is aggregated to 1 Mb by the mean of the balanced values of the valid bin pairs times the number of bins aggregated, which keeps the scale of a balanced 1 Mb matrix. Reading the matrix is serialised by the HDF5 library; `--threads` does not change the output. PDF creation dates are left out, so equal input gives equal files.

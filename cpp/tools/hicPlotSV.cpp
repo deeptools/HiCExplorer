@@ -66,6 +66,60 @@ const std::array<const char*, 6> kTypeClasses = {"interchromosomal", "deletion",
 const std::array<const char*, 6> kSizeClasses = {"interchromosomal", "< 1 kb", "1 kb - 100 kb",
                                                  "100 kb - 1 Mb", "1 Mb - 10 Mb", ">= 10 Mb"};
 
+const char* const kUsage =
+    "usage: hicPlotSV --matrix MATRIX --svs SVS --outFolder OUTFOLDER\n"
+    "                 [--smallVariants SMALLVARIANTS] [--genomeMatrix GENOMEMATRIX]\n"
+    "                 [--sampleName SAMPLENAME] [--maxEvents MAXEVENTS]\n"
+    "                 [--minSupport MINSUPPORT] [--dpi DPI] [--threads THREADS]\n"
+    "                 [--help] [--version]\n";
+
+const char* const kHelp =
+    "\n"
+    "Draws the structural variants of a sample: one page per event with the contact matrix\n"
+    "around its breakpoints, and genome wide circos, matrix, karyogram and summary pages,\n"
+    "all collected in report.pdf. The table of hicMatrixSV is read by column name.\n"
+    "\n"
+    "Required arguments:\n"
+    "  --matrix MATRIX, -m MATRIX\n"
+    "                        Balanced mcool (or cool) file. Pixels are read as balanced\n"
+    "                        values.\n"
+    "  --svs SVS             Table of hicMatrixSV. Columns are read by name; missing\n"
+    "                        resolution columns and extra columns are tolerated.\n"
+    "  --outFolder OUTFOLDER, -o OUTFOLDER\n"
+    "                        Folder for events/<id>.pdf, genome_circos.pdf,\n"
+    "                        genome_matrix.pdf, karyogram.pdf, summary.pdf, report.pdf and\n"
+    "                        events.tsv.\n"
+    "\n"
+    "Optional arguments:\n"
+    "  --smallVariants SMALLVARIANTS\n"
+    "                        Table of small variants (call_small_indels.py) with the\n"
+    "                        columns chrom, pos (or start0), type, length, support and af.\n"
+    "                        Drawn as events of the layer read_only.\n"
+    "  --genomeMatrix GENOMEMATRIX\n"
+    "                        Cool file for the genome wide matrix page, for example a 1 Mb\n"
+    "                        cool. Default: the coarsest resolution of --matrix <= 1 Mb,\n"
+    "                        aggregated to 1 Mb.\n"
+    "  --sampleName SAMPLENAME\n"
+    "                        Name of the sample, for the title page.\n"
+    "  --maxEvents MAXEVENTS\n"
+    "                        Largest number of event pages, taken in the order of the\n"
+    "                        report (default: 200).\n"
+    "  --minSupport MINSUPPORT\n"
+    "                        Events with read support (unique molecules) below this value\n"
+    "                        get no page. Events without read support (layer matrix_only)\n"
+    "                        are not affected (default: 1).\n"
+    "  --dpi DPI             Resolution of the raster parts of the figures (default: 200).\n"
+    "  --threads THREADS, -t THREADS\n"
+    "                        Accepted for compatibility; the output does not depend on it\n"
+    "                        (default: 4).\n"
+    "  --help, -h            show this help message and exit\n"
+    "  --version             show program's version number and exit\n"
+    "\n"
+    "The figures are drawn with matplotlib, which needs a Python interpreter with\n"
+    "matplotlib (HICX_PLOT_PYTHON selects it). The option --plotData FILE (new in\n"
+    "HiCExplorer 4) writes the data of the figures as JSON to FILE instead of drawing\n"
+    "them.\n";
+
 struct Arguments {
     std::string matrix;
     std::string svs;
@@ -86,7 +140,7 @@ Arguments parse_arguments(int argc, char** argv) {
                        "Figures and a PDF report of structural variants: one page per event with "
                        "the contact matrix around its breakpoints, genome wide circos, matrix, "
                        "karyogram and summary pages.");
-    parser.set_version_string(hicx::kVersion);
+    parser.set_usage(kUsage).set_help(kHelp).set_version_string(hicx::kVersion);
     cli::ArgumentGroup& required = parser.group("Required arguments");
     required.add({"--matrix", "-m"})
         .required()

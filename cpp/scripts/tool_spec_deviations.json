@@ -99,6 +99,17 @@
             "reason": "No Python counterpart: a tier 9 feature (cpp/PLAN.md 9.3), validated as class EX by cpp/scripts/stripe_calibration.py and the harness cases in cpp/scripts/cases/hicDetectStripes.json. tool_specs.py checks the structure of its spec only."
         }
     ],
+    "hicPlotSV": [
+        {
+            "where": "",
+            "dest": "",
+            "fields": [
+                "tool"
+            ],
+            "kind": "cpp_only_tool",
+            "reason": "No Python counterpart: figures and a PDF report of structural variants (HiCExplorer 4.2 candidate), checked by cpp/tests/test_plot_sv.cpp. tool_specs.py checks the structure of its spec only."
+        }
+    ],
     "hicArrowhead": [
         {
             "where": "",
