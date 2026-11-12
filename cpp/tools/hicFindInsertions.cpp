@@ -21,7 +21,7 @@ namespace {
 const char* const kUsage =
     "usage: hicFindInsertions --bam BAM --reference REFERENCE --outFileName OUTFILENAME\n"
     "                         [--library LIBRARY [LIBRARY ...]]\n"
-    "                         [--enzyme {arima,mboi,dpnii,nlaiii,hindiii,none}]\n"
+    "                         [--enzyme {arima,arima4,mboi,dpnii,nlaiii,hindiii,none}]\n"
     "                         [--regions REGIONS [REGIONS ...]] [--kmer KMER]\n"
     "                         [--minKmerHits MINKMERHITS] [--minClip MINCLIP]\n"
     "                         [--clipWindow CLIPWINDOW] [--minMapq MINMAPQ]\n"
@@ -68,7 +68,7 @@ const char* const kHelp =
     "                        FASTA files of the sequences to look for (every record is\n"
     "                        one library sequence). Without a library only the\n"
     "                        sequences of the events are reported.\n"
-    "  --enzyme {arima,mboi,dpnii,nlaiii,hindiii,none}\n"
+    "  --enzyme {arima,arima4,mboi,dpnii,nlaiii,hindiii,none}\n"
     "                        Restriction enzyme of the protocol. (Default: arima).\n"
     "  --regions REGIONS [REGIONS ...]\n"
     "                        Only reads overlapping these regions (chr or\n"
@@ -184,7 +184,7 @@ int main(int argc, char** argv) {
     cli::ArgumentGroup& optional = parser.group("Optional arguments");
     optional.add({"--library"}).nargs("+").input({"fasta"}).help("FASTA files of the sequences to look for.");
     optional.add({"--enzyme"})
-        .choices({"arima", "mboi", "dpnii", "nlaiii", "hindiii", "none"})
+        .choices({"arima", "arima4", "mboi", "dpnii", "nlaiii", "hindiii", "none"})
         .default_value("arima")
         .help("Restriction enzyme of the protocol.");
     optional.add({"--regions"}).nargs("+").help("Only reads overlapping these regions.");

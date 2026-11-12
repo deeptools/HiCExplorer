@@ -23,7 +23,7 @@ namespace {
 
 const char* const kUsage =
     "usage: hicFindJunctions --bam BAM --reference REFERENCE --outFileName OUTFILENAME\n"
-    "                        [--enzyme {arima,mboi,dpnii,nlaiii,hindiii,none}]\n"
+    "                        [--enzyme {arima,arima4,mboi,dpnii,nlaiii,hindiii,none}]\n"
     "                        [--regions REGIONS [REGIONS ...]]\n"
     "                        [--clipWindow CLIPWINDOW]\n"
     "                        [--clusterDistance CLUSTERDISTANCE]\n"
@@ -50,7 +50,7 @@ const char* const kHelp =
     "                        Output table (tab separated).\n"
     "\n"
     "Optional arguments:\n"
-    "  --enzyme {arima,mboi,dpnii,nlaiii,hindiii,none}\n"
+    "  --enzyme {arima,arima4,mboi,dpnii,nlaiii,hindiii,none}\n"
     "                        Restriction enzyme of the protocol. 'none' (Micro-C,\n"
     "                        Omni-C) switches both ligation tests off. (Default: arima).\n"
     "  --regions REGIONS [REGIONS ...]\n"
@@ -108,7 +108,7 @@ int main(int argc, char** argv) {
 
     cli::ArgumentGroup& optional = parser.group("Optional arguments");
     optional.add({"--enzyme"})
-        .choices({"arima", "mboi", "dpnii", "nlaiii", "hindiii", "none"})
+        .choices({"arima", "arima4", "mboi", "dpnii", "nlaiii", "hindiii", "none"})
         .default_value("arima")
         .help("Restriction enzyme of the protocol.");
     optional.add({"--regions"}).nargs("+").help("Only reads overlapping these regions.");

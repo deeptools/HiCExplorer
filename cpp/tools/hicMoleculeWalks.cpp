@@ -23,7 +23,7 @@ const char* const kUsage =
     "usage: hicMoleculeWalks (--hic MATE1 MATE2 | --bam BAM | --poreCTable TABLE [TABLE ...])\n"
     "                        --outFilePrefix OUTFILEPREFIX\n"
     "                        [--reference REFERENCE]\n"
-    "                        [--enzyme {arima,mboi,dpnii,nlaiii,hindiii,none}]\n"
+    "                        [--enzyme {arima,arima4,mboi,dpnii,nlaiii,hindiii,none}]\n"
     "                        [--readMotif] [--minMapq MINMAPQ] [--minLength MINLENGTH]\n"
     "                        [--minEvent MINEVENT] [--maxGap MAXGAP]\n"
     "                        [--siteTolerance SITETOLERANCE]\n"
@@ -69,7 +69,7 @@ const char* const kHelp =
     "Optional arguments:\n"
     "  --reference REFERENCE, -r REFERENCE\n"
     "                        Indexed reference FASTA for the restriction site tests.\n"
-    "  --enzyme {arima,mboi,dpnii,nlaiii,hindiii,none}\n"
+    "  --enzyme {arima,arima4,mboi,dpnii,nlaiii,hindiii,none}\n"
     "                        Restriction enzyme of the protocol. (Default: arima).\n"
     "  --readMotif           Also call ligations from the motif in the read (long reads;\n"
     "                        always on for --hic).\n"
@@ -138,7 +138,7 @@ int main(int argc, char** argv) {
     cli::ArgumentGroup& optional = parser.group("Optional arguments");
     optional.add({"--reference", "-r"}).input({"fasta"}).help("Indexed reference FASTA for the restriction site tests.");
     optional.add({"--enzyme"})
-        .choices({"arima", "mboi", "dpnii", "nlaiii", "hindiii", "none"})
+        .choices({"arima", "arima4", "mboi", "dpnii", "nlaiii", "hindiii", "none"})
         .default_value("arima")
         .help("Restriction enzyme of the protocol.");
     optional.add({"--readMotif"})

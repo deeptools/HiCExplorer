@@ -11,8 +11,13 @@ const std::vector<Enzyme>& table() {
     // ligated, so the four ligation products are GATCGATC, GANTGATC, GANTANTC
     // and GATCANTC. MboI and DpnII cut GATC and leave the same ends. NlaIII
     // cuts CATG. HindIII ligation after fill-in is AAGCTAGCTT.
+    // arima4 (four-enzyme cocktail, e.g. HPRC HG002 HiC_2): ^GATC, G^ANTC,
+    // C^TNAG, T^TAA. Left ends after fill-in GATC, GANT, CTNA, TTA joined to
+    // right ends GATC, ANTC, TNAG, TAA give 16 ligation products.
     static const std::vector<Enzyme> enzymes = {
         {"arima", {"GATCGATC", "GA.TGATC", "GA.TA.TC", "GATCA.TC"}, {"GATC", "GA.TC"}},
+        {"arima4", {"GATCGATC", "GATCA.TC", "GATCT.AG", "GATCTAA", "GA.TGATC", "GA.TA.TC", "GA.TT.AG", "GA.TTAA", "CT.AGATC", "CT.AA.TC", "CT.AT.AG", "CT.ATAA", "TTAGATC", "TTAA.TC", "TTAT.AG", "TTATAA"},
+         {"GATC", "GA.TC", "CT.AG", "TTAA"}},
         {"mboi", {"GATCGATC"}, {"GATC"}},
         {"dpnii", {"GATCGATC"}, {"GATC"}},
         {"nlaiii", {"CATGCATG"}, {"CATG"}},

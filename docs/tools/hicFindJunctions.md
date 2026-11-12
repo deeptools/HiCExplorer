@@ -4,7 +4,7 @@ Finds genomic junctions, the candidate breakpoints of structural variants, in th
 
 ```text
 usage: hicFindJunctions --bam BAM --reference REFERENCE --outFileName OUTFILENAME
-                        [--enzyme {arima,mboi,dpnii,nlaiii,hindiii,none}]
+                        [--enzyme {arima,arima4,mboi,dpnii,nlaiii,hindiii,none}]
                         [--regions REGIONS [REGIONS ...]]
                         [--clipWindow CLIPWINDOW]
                         [--clusterDistance CLUSTERDISTANCE]

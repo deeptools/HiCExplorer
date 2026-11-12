@@ -10,7 +10,7 @@
 // Patterns are written with '.' for any base, as in a regular expression, and
 // searched anywhere in the text.
 //
-// The enzymes arima, mboi, dpnii, nlaiii, hindiii and none (Micro-C / Omni-C:
+// The enzymes arima, arima4 (^GATC G^ANTC C^TNAG T^TAA), mboi, dpnii, nlaiii, hindiii and none (Micro-C / Omni-C:
 // no motif exists, both tests are off) are available.
 
 #ifndef HICX_SV_ENZYME_HPP

@@ -5,7 +5,7 @@ Finds non-reference insertions and integration sites (transposable elements, vec
 ```text
 usage: hicFindInsertions --bam BAM --reference REFERENCE --outFileName OUTFILENAME
                          [--library LIBRARY [LIBRARY ...]]
-                         [--enzyme {arima,mboi,dpnii,nlaiii,hindiii,none}]
+                         [--enzyme {arima,arima4,mboi,dpnii,nlaiii,hindiii,none}]
                          [--regions REGIONS [REGIONS ...]] [--kmer KMER]
                          [--minKmerHits MINKMERHITS] [--minClip MINCLIP]
                          [--clipWindow CLIPWINDOW] [--minMapq MINMAPQ]

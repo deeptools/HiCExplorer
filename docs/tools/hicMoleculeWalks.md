@@ -6,7 +6,7 @@ Reconstructs the multi-fragment walk of every ligation molecule from Hi-C read p
 usage: hicMoleculeWalks (--hic MATE1 MATE2 | --bam BAM | --poreCTable TABLE [TABLE ...])
                         --outFilePrefix OUTFILEPREFIX
                         [--reference REFERENCE]
-                        [--enzyme {arima,mboi,dpnii,nlaiii,hindiii,none}]
+                        [--enzyme {arima,arima4,mboi,dpnii,nlaiii,hindiii,none}]
                         [--readMotif] [--minMapq MINMAPQ] [--minLength MINLENGTH]
                         [--minEvent MINEVENT] [--maxGap MAXGAP]
                         [--siteTolerance SITETOLERANCE]

@@ -4,7 +4,7 @@ Finds small insertions, deletions and tandem duplications (ITDs) of about 3 bp t
 
 ```text
 usage: hicFindSmallVariants --bam BAM --reference REFERENCE --outFileName OUTFILENAME
-                            [--enzyme {arima,mboi,dpnii,nlaiii,hindiii,none}]
+                            [--enzyme {arima,arima4,mboi,dpnii,nlaiii,hindiii,none}]
                             [--regions REGIONS [REGIONS ...]]
                             [--minLength MINLENGTH] [--minSupport MINSUPPORT]
                             [--chunkSize CHUNKSIZE] [--threads THREADS]
