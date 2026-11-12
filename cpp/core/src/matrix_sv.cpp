@@ -22,6 +22,7 @@
 #include <vector>
 
 #include "hicx/cool_adapter.hpp"
+#include "hicx/matrix_cnv.hpp"
 #include "hicx/matrix_qc.hpp"
 #include "hicx/parallel.hpp"
 #include "hicx/read_bed.hpp"
@@ -186,6 +187,9 @@ struct Resolution {
     std::vector<double> trans_expected;  // chromosome a * nchrom + b
     int n = 5;
     int k = 1;  // the k x k pixels closest to the corner of a quadrant are left out of its statistics
+    // A rescued resolution uses the bins that the balancing masked but whose raw coverage is sufficient, with a weight
+    // that comes from the coverage; its pixels are read raw and balanced here (rescued: the correction is not used).
+    bool rescued = false;
 
     // The chromosomes are numbered as in the matrix of the first (finest) resolution; a chromosome
     // that this file lacks has no bins.
@@ -200,6 +204,26 @@ struct Config {
     Options opt;
     std::vector<Resolution> res;  // ascending bin size
     std::vector<std::string> chroms;
+    std::optional<matrixcnv::Profile> cn;  // copy-number segments; the chromosomes are numbered as in chroms
+
+    // log2 ratio of the segment on the kept (kept = true) or on the lost side of a breakend; `bins` copy-number bins away
+    // from it, which keeps a breakend that is a bin or two off the segment boundary on its side
+    [[nodiscard]] double cn_side(int chrom, int64_t pos, int side, bool kept, int bins = 2) const {
+        if (!cn.has_value() || chrom < 0 || static_cast<size_t>(chrom) >= cn->segments.size()) return std::numeric_limits<double>::quiet_NaN();
+        const int64_t shift = bins * cn->res;
+        const bool right = (side == kR) == kept;  // kept side R, or the lost side of a side L
+        return cn->log2_at_bp(static_cast<size_t>(chrom), std::clamp<int64_t>(right ? pos + shift : pos - shift, 0, cn->lengths[static_cast<size_t>(chrom)] - 1));
+    }
+    // both breakends keep a segment that is a local gain: at least cnv_gain_log2 (log2) above the genome and above the
+    // median level of its chromosome. A whole chromosome that is gained is not a local gain.
+    [[nodiscard]] bool amplified(int ca, int64_t pa, int sa, int cb, int64_t pb, int sb) const {
+        if (!cn.has_value()) return false;
+        const auto gained = [&](int chrom, int64_t pos, int side) {
+            const double kept = cn_side(chrom, pos, side, true);
+            return std::isfinite(kept) && kept >= opt.cnv_gain_log2 && kept - cn->chrom_log2[static_cast<size_t>(chrom)] >= opt.cnv_gain_log2;
+        };
+        return gained(ca, pa, sa) && gained(cb, pb, sb);
+    }
 };
 
 void load_resolution(Resolution& rd, const Options& opt, unsigned threads, const std::vector<std::string>& master) {
@@ -355,6 +379,35 @@ void load_resolution(Resolution& rd, const Options& opt, unsigned threads, const
     }
 }
 
+// The resolution with the bins that the balancing masked but whose coverage is at least `fraction` of the median
+// coverage taken back: their multiplier is alpha / coverage, with alpha the median of multiplier x coverage over the
+// bins of the balancing, which is what the balancing gives a bin of that coverage. The expected values stay those
+// of the balanced bins. A copy loss, which the balancing masks, then keeps its quadrants.
+Resolution make_rescued(const Resolution& rd, const std::vector<double>& coverage, double fraction) {
+    Resolution out = rd;
+    out.rescued = true;
+    std::vector<double> cov_valid, ratio;
+    for (size_t b = 0; b < coverage.size(); ++b) {
+        if (coverage[b] > 0) cov_valid.push_back(coverage[b]);
+        if (rd.valid[b] && coverage[b] > 0) ratio.push_back(rd.mult[b] * coverage[b]);
+    }
+    const auto median = [](std::vector<double>& v) {
+        if (v.empty()) return 0.0;
+        std::sort(v.begin(), v.end());
+        return v[v.size() / 2];
+    };
+    const double med_cov = median(cov_valid);
+    const double alpha = median(ratio);
+    if (!(alpha > 0) || !(med_cov > 0)) return out;
+    for (size_t b = 0; b < coverage.size(); ++b) {
+        if (!rd.valid[b] && coverage[b] >= fraction * med_cov) {
+            out.mult[b] = alpha / coverage[b];
+            out.valid[b] = 1;
+        }
+    }
+    return out;
+}
+
 // ---------------------------------------------------------------------------------------------
 // Pixel rows held in memory (CSR), so that many windows of the same rows need one read
 
@@ -379,17 +432,35 @@ struct RowCache {
     }
 };
 
+// f(row, column, raw, balanced) for the pixels of rows [r0, r1) with a column in [c0, c1), read through the cool layer.
+// A rescued resolution reads the raw pixels and balances them with its own multipliers; a pixel of a bin that it
+// still treats as masked is left out, as the balancing does.
+template <class F>
+void for_each_pixel(const Resolution& rd, int64_t r0, int64_t r1, int64_t c0, int64_t c1, F&& f) {
+    if (!rd.rescued) {
+        for_each_balanced_raw_pixel_chunk(*rd.cool, rd.correction, r0, r1, c0, c1, [&](const RawBalancedChunk& chunk) {
+            for (size_t k = 0; k < chunk.bin1.size(); ++k) f(chunk.bin1[k], chunk.bin2[k], chunk.raw[k], chunk.balanced[k]);
+        });
+        return;
+    }
+    for_each_balanced_raw_pixel_chunk(*rd.cool, std::nullopt, r0, r1, c0, c1, [&](const RawBalancedChunk& chunk) {
+        for (size_t k = 0; k < chunk.bin1.size(); ++k) {
+            const int64_t i = chunk.bin1[k], j = chunk.bin2[k];
+            if (!rd.valid[static_cast<size_t>(i)] || !rd.valid[static_cast<size_t>(j)]) continue;
+            f(i, j, chunk.raw[k], chunk.raw[k] * rd.mult[static_cast<size_t>(i)] * rd.mult[static_cast<size_t>(j)]);
+        }
+    });
+}
+
 // The pixels of rows [r0, r1) with a column in [c0, c1), read through the cool layer.
 RowCache load_rows(const Resolution& rd, int64_t r0, int64_t r1, int64_t c0, int64_t c1) {
     std::vector<int32_t> rr, cc;
     std::vector<double> rw, bl;
-    for_each_balanced_raw_pixel_chunk(*rd.cool, rd.correction, r0, r1, c0, c1, [&](const RawBalancedChunk& chunk) {
-        for (size_t k = 0; k < chunk.bin1.size(); ++k) {
-            rr.push_back(static_cast<int32_t>(chunk.bin1[k]));
-            cc.push_back(static_cast<int32_t>(chunk.bin2[k]));
-            rw.push_back(chunk.raw[k]);
-            bl.push_back(chunk.balanced[k]);
-        }
+    for_each_pixel(rd, r0, r1, c0, c1, [&](int64_t i, int64_t j, double raw, double balanced) {
+        rr.push_back(static_cast<int32_t>(i));
+        cc.push_back(static_cast<int32_t>(j));
+        rw.push_back(raw);
+        bl.push_back(balanced);
     });
     RowCache c;
     c.row0 = r0;
@@ -477,9 +548,7 @@ Block build_block(const Resolution& rd, int ca, int cb, int64_t r0, int64_t r1, 
     if (cache != nullptr) {
         cache->visit(r0, r1, c0, c1, add);
     } else {
-        for_each_balanced_raw_pixel_chunk(*rd.cool, rd.correction, r0, r1, c0, c1, [&](const RawBalancedChunk& chunk) {
-            for (size_t k = 0; k < chunk.bin1.size(); ++k) add(chunk.bin1[k], chunk.bin2[k], chunk.raw[k], chunk.balanced[k]);
-        });
+        for_each_pixel(rd, r0, r1, c0, c1, add);
     }
     if (keep_cells) b.cells.assign(static_cast<size_t>(b.nr * b.nc), Sums{});
     if (keep_oe) {
@@ -779,6 +848,7 @@ struct Item {
     Oriented o;
     Score sc;
     bool skip = false;  // unknown chromosome: nothing to compute
+    bool rescue = false;  // scored with the rescued resolution (coverage weights for the masked bins)
     int null_class = -1;  // sampled corners: the class they belong to
 };
 
@@ -826,13 +896,13 @@ void batch_rows(const Resolution& rd, const std::vector<RowRequest>& requests, u
 }
 
 // Scores all items at one resolution; the pixels come from batch_rows.
-void score_items(const Resolution& rd, std::vector<Item>& items, unsigned threads) {
+void score_items(const Resolution& rd, std::vector<Item>& items, unsigned threads, bool rescue_group = false) {
     const int n = rd.n;
     std::vector<RowRequest> requests;
     std::vector<size_t> request_item;
     for (size_t k = 0; k < items.size(); ++k) {
         Item& it = items[k];
-        if (it.skip) continue;
+        if (it.skip || it.rescue != rescue_group) continue;
         const Oriented& o = it.o;
         const int64_t bins_a = rd.chrom_bins(static_cast<size_t>(o.ca));
         const int64_t bins_b = rd.chrom_bins(static_cast<size_t>(o.cb));
@@ -934,6 +1004,11 @@ struct Candidate {
     double fine_rank = 0;   // the step x decay of the refined corner
     // refined breakends (bp), precision (bp)
     int64_t pos_a = 0, pos_b = 0, precision = 0;
+    int64_t disc_res = 0;     // the resolution of the discovery
+    bool cnv = false;         // proposed by the copy-number layer (and by no other scan)
+    bool rescued = false;     // refined and scored with the coverage weights of the masked bins
+    bool amplified = false;   // both breakends keep a copy-number gain: the quadrant need not decay
+    int refine_bins = 0;      // 0: the default search window of the refinement, else this many bins of disc_res
 };
 
 // Spearman rho of obs/exp against the distance from the corner, in the predicted quadrant of
@@ -1120,16 +1195,20 @@ void scan_corners(const CornerScan& sc, const Block& block, int64_t i_lo, int64_
                     // A junction decays away from its corner (rho < 0); a flank of a hot region, or a square that
                     // straddles two hot quadrants, does not.
                     const double rho = rho_from_cells(block, fa + i, fb + j, sa, sb, n, kc);
-                    if (!(rho < 0)) continue;
+                    // (a flat block of two gained segments has no decay: the corner is the edge of the block)
+                    const bool flat = cfg.amplified(ca, i * rd.res, sa, cb, j * rd.res, sb);
+                    if (!(rho < 0) && !flat) continue;
                     // the enrichment must be spread over the quadrant, not a hot pixel or a narrow stripe
                     c.spread = spread_of(block, fa + (sa == kL ? i - n : i), fb + (sb == kL ? j - n : j), n, kSpreadLevel, kc, sa, sb);
                     if (c.confident && c.spread < cfg.opt.min_spread) continue;
                     // ranking among the candidates of one hot region (not a test): the evidence, the step to the
                     // adjacent quadrants and the decay from the corner
                     const double step = c.oe > 1.0 ? 1.0 - std::clamp((c.oe / std::max(c.ratio, 1e-9) - 1.0) / (c.oe - 1.0), 0.0, 1.0) : 0.0;
-                    c.rank = c.t * step * -rho;
+                    const double decay = flat ? 1.0 : -rho;
+                    c.amplified = flat;
+                    c.rank = c.t * step * decay;
                     c.fine_rank = std::log(std::max(oe[sa * 2 + sb], kFloorOe)) - std::log(std::max(adj, kFloorOe));
-                    c.fine_rank = c.fine_rank > 0 ? c.fine_rank * -rho : 0.0;
+                    c.fine_rank = c.fine_rank > 0 ? c.fine_rank * decay : 0.0;
                     found.push_back(c);
                 }
             }
@@ -1249,11 +1328,12 @@ int64_t breakend_bp(const Resolution& rd, int chrom, int64_t boundary, int side)
 // windows of rows, so that no dense block of a whole chromosome is needed. The coarse bins smear a corner, so an
 // event with a weak signal at the coarse resolution is found here. Calibration, filters and suppression are those
 // of the coarse scan.
-std::vector<Candidate> discover_band(const Config& cfg, const Resolution& rd, unsigned threads) {
-    constexpr int64_t kWindow = 256;
+std::vector<Candidate> discover_band(const Config& cfg, const Resolution& rd, unsigned threads, int64_t max_distance, int64_t window, double proposal_z) {
+    const int64_t kWindow = window;
     const int n = rd.n;
     const int64_t min_gap = std::max<int64_t>(2 * n, (cfg.opt.min_cis_distance + rd.res - 1) / rd.res);
-    const int64_t max_gap = (cfg.opt.band_max_distance + rd.res - 1) / rd.res;
+    // max_distance 0: up to the end of the chromosome
+    const int64_t max_gap = max_distance > 0 ? (max_distance + rd.res - 1) / rd.res : std::numeric_limits<int64_t>::max() / 4;
     struct Task {
         int chrom;
         int64_t i0, i1;
@@ -1271,7 +1351,7 @@ std::vector<Candidate> discover_band(const Config& cfg, const Resolution& rd, un
         const int64_t j_hi = std::min<int64_t>(na - n, t.i1 + max_gap);
         if (j_hi < j_lo) return;
         const Block block = build_block(rd, t.chrom, t.chrom, fa + t.i0 - n, fa + t.i1 + n, fa + j_lo - n, fa + j_hi + n, false, table != nullptr, nullptr);
-        const CornerScan sc{cfg, rd, t.chrom, t.chrom, min_gap, hist, table, cfg.opt.band_proposal_z};
+        const CornerScan sc{cfg, rd, t.chrom, t.chrom, min_gap, hist, table, proposal_z};
         scan_corners(sc, block, t.i0, t.i1, j_lo, j_hi, found);
     };
     std::vector<Hist> hists(tasks.size());
@@ -1298,12 +1378,164 @@ std::vector<Candidate> discover_band(const Config& cfg, const Resolution& rd, un
         }
         for (Candidate c : suppress(std::move(chrom), static_cast<int>(a), static_cast<int>(a), n)) {
             c.band = true;
+            c.disc_res = rd.res;
             c.precision = rd.res;
             c.pos_a = breakend_bp(rd, c.ca, c.i, c.sa);
             c.pos_b = breakend_bp(rd, c.cb, c.j, c.sb);
             out.push_back(c);
         }
     }
+    return out;
+}
+
+// ---------------------------------------------------------------------------------------------
+// Copy-number layer: every boundary of the segmentation of the coverage is a candidate breakend. The corners of the
+// pairs of boundaries (on one chromosome from --minCisDistance on, and across chromosomes) are tested at the
+// resolution of the segmentation, in a window of a few bins around the two boundaries (the step of the coverage is a
+// bin or two off the junction), with the statistics of the corner scan. `rd` is the rescued resolution, so that the
+// masked bins of a lost segment are part of the quadrants.
+
+constexpr int kCnvWindow = 2;  // bins around a boundary
+
+struct Boundary {
+    int chrom;
+    int64_t bin;  // first bin of the segment to the right, within the chromosome
+};
+
+std::vector<Boundary> cnv_boundaries(const Config& cfg, const Resolution& rd) {
+    std::vector<Boundary> out;
+    if (!cfg.cn.has_value()) return out;
+    for (size_t c = 0; c < cfg.cn->segments.size() && c < rd.nchrom(); ++c) {
+        const auto& seg = cfg.cn->segments[c];
+        for (size_t k = 1; k < seg.size(); ++k) {
+            const int64_t b = seg[k].first_bin;
+            if (b < rd.n || b > rd.chrom_bins(c) - rd.n) continue;
+            // a step next to a gap or a centromere is the edge of the unmappable sequence, not a copy-number change
+            if (cfg.cn->low_near(c, b, kCnvWindow + 1)) continue;
+            out.push_back({static_cast<int>(c), b});
+        }
+    }
+    return out;
+}
+
+// The candidate of the corner (i, j) (bins within the chromosomes) for the sides (sa, sb) of a block, or false when the
+// quadrants do not pass the tests of a boundary pair: obs/exp, step to the adjacent quadrants, Poisson z of the raw
+// counts and decay (not asked between two gained segments).
+bool cnv_corner(const Config& cfg, const Resolution& rd, const Block& block, const std::array<Sums, 4>& q, int ca, int cb,
+                int64_t i, int64_t j, int sa, int sb, Candidate& out) {
+    const int n = rd.n;
+    const Decision d = decide(q, sa, sb, n, rd.k, false);
+    if (!d.testable || !(d.oe_pred >= cfg.opt.min_obs_exp) || !(d.oe_pred >= cfg.opt.min_ratio * d.oe_adj) || !(d.z >= cfg.opt.cnv_min_z)) return false;
+    const bool flat = cfg.amplified(ca, i * rd.res, sa, cb, j * rd.res, sb);
+    const double rho = rho_from_cells(block, rd.first(static_cast<size_t>(ca)) + i, rd.first(static_cast<size_t>(cb)) + j, sa, sb, n, rd.k);
+    if (!(rho < 0) && !flat) return false;
+    const double rank = d.lr * (flat ? 1.0 : -rho);
+    if (!(rank > 0)) return false;
+    Candidate c;
+    c.ca = ca;
+    c.cb = cb;
+    c.i = i;
+    c.j = j;
+    c.sa = sa;
+    c.sb = sb;
+    c.s = d.s;
+    c.oe = d.oe_pred;
+    c.ratio = d.oe_adj > 0 ? d.oe_pred / d.oe_adj : std::numeric_limits<double>::infinity();
+    c.rank = rank;
+    c.fine_rank = rank;
+    c.confident = false;
+    c.cnv = true;
+    c.rescued = true;
+    c.amplified = flat;
+    c.refine_bins = kCnvWindow + 1;
+    out = c;
+    return true;
+}
+
+std::vector<Candidate> cnv_candidates(const Config& cfg, const Resolution& rd, unsigned threads) {
+    const std::vector<Boundary> bounds = cnv_boundaries(cfg, rd);
+    const int n = rd.n;
+    const int w = kCnvWindow;
+    const int64_t min_gap = std::max<int64_t>(2 * (n + w), (cfg.opt.min_cis_distance + rd.res - 1) / rd.res);
+    std::vector<std::vector<Candidate>> per(bounds.size());
+    parallel_for(bounds.size(), threads, [&](size_t a) {
+        const Boundary& A = bounds[a];
+        const int64_t fa = rd.first(static_cast<size_t>(A.chrom));
+        const int64_t r0 = fa + A.bin - w - n, r1 = fa + A.bin + w + n;
+        const RowCache cache = load_rows(rd, r0, r1, 0, rd.layout.bins());
+        for (size_t b = a + 1; b < bounds.size(); ++b) {
+            const Boundary& B = bounds[b];
+            if (B.chrom == A.chrom && B.bin - A.bin < min_gap) continue;
+            const int64_t fb = rd.first(static_cast<size_t>(B.chrom));
+            const int64_t c0 = fb + B.bin - w - n, c1 = fb + B.bin + w + n;
+            const Block block = build_block(rd, A.chrom, B.chrom, r0, r1, c0, c1, false, true, &cache);
+            Candidate best[4];
+            double best_rank[4] = {0, 0, 0, 0};
+            for (int64_t i = A.bin - w; i <= A.bin + w; ++i) {
+                for (int64_t j = B.bin - w; j <= B.bin + w; ++j) {
+                    const std::array<Sums, 4> q = quadrants(block, fa + i, fb + j, n, true, rd.k);
+                    for (int sa = 0; sa < 2; ++sa) {
+                        for (int sb = 0; sb < 2; ++sb) {
+                            Candidate c;
+                            if (!cnv_corner(cfg, rd, block, q, A.chrom, B.chrom, i, j, sa, sb, c) || c.rank <= best_rank[sa * 2 + sb]) continue;
+                            best_rank[sa * 2 + sb] = c.rank;
+                            best[sa * 2 + sb] = c;
+                        }
+                    }
+                }
+            }
+            for (int k = 0; k < 4; ++k) {
+                if (best_rank[k] > 0) per[a].push_back(best[k]);
+            }
+        }
+        if (!cfg.opt.cnv_anchored) return;
+        // One breakend at the boundary, the other anywhere on the chromosome (from --minCisDistance on, up or downstream):
+        // the best corner of each orientation, and further ones that lie at least a quadrant away.
+        for (int direction = 0; direction < 2; ++direction) {
+            const int64_t nb = rd.chrom_bins(static_cast<size_t>(A.chrom));
+            // direction 0: the partner is downstream (columns), the boundary is the row; 1: upstream, the boundary is the column
+            const int64_t p_lo = direction == 0 ? A.bin - w + min_gap : n;
+            const int64_t p_hi = direction == 0 ? nb - n : A.bin + w - min_gap;
+            if (p_hi < p_lo) continue;
+            const int64_t a0 = fa + A.bin - w - n, a1 = fa + A.bin + w + n;
+            const int64_t p0 = fa + p_lo - n, p1 = fa + p_hi + n;
+            const Block block = direction == 0 ? build_block(rd, A.chrom, A.chrom, a0, a1, p0, p1, false, true, &cache)
+                                               : build_block(rd, A.chrom, A.chrom, p0, p1, a0, a1, false, true, nullptr);
+            std::vector<Candidate> hits[4];
+            for (int64_t t = A.bin - w; t <= A.bin + w; ++t) {
+                for (int64_t u = p_lo; u <= p_hi; ++u) {
+                    const int64_t i = direction == 0 ? t : u, j = direction == 0 ? u : t;
+                    if (j - i < min_gap) continue;
+                    const std::array<Sums, 4> q = quadrants(block, fa + i, fa + j, n, true, rd.k);
+                    for (int sa = 0; sa < 2; ++sa) {
+                        for (int sb = 0; sb < 2; ++sb) {
+                            Candidate c;
+                            if (cnv_corner(cfg, rd, block, q, A.chrom, A.chrom, i, j, sa, sb, c)) hits[sa * 2 + sb].push_back(c);
+                        }
+                    }
+                }
+            }
+            for (auto& h : hits) {
+                std::stable_sort(h.begin(), h.end(), [](const Candidate& x, const Candidate& y) {
+                    if (x.rank != y.rank) return x.rank > y.rank;
+                    return std::tie(x.i, x.j) < std::tie(y.i, y.j);
+                });
+                std::vector<Candidate> kept;
+                for (const Candidate& c : h) {
+                    bool near = false;
+                    for (const Candidate& k : kept) {
+                        const int64_t pc = direction == 0 ? c.j : c.i, pk = direction == 0 ? k.j : k.i;
+                        const int64_t ac = direction == 0 ? c.i : c.j, ak = direction == 0 ? k.i : k.j;
+                        if (std::llabs(pc - pk) < n && std::llabs(ac - ak) <= 2 * w) near = true;
+                    }
+                    if (!near && kept.size() < 3) kept.push_back(c);
+                }
+                per[a].insert(per[a].end(), kept.begin(), kept.end());
+            }
+        }
+    });
+    std::vector<Candidate> out;
+    for (auto& v : per) out.insert(out.end(), v.begin(), v.end());
     return out;
 }
 
@@ -1318,9 +1550,15 @@ std::pair<int64_t, int64_t> refine_window(const Resolution& coarse, const Resolu
     return {std::max<int64_t>(n, (boundary - bins) * coarse.res / fine.res), std::min(chrom_bins - n, (boundary + bins) * coarse.res / fine.res)};
 }
 
+int refine_bins_of(const Candidate& c, const Resolution& coarse) {
+    if (c.refine_bins > 0) return c.refine_bins;
+    return c.ca == c.cb ? coarse.n : 1;
+}
+
 void refine(const Resolution& coarse, const Resolution& fine, Candidate& c, const RowCache* cache) {
     const auto bp_of = breakend_bp;
     c.precision = coarse.res;
+    c.disc_res = coarse.res;
     c.pos_a = bp_of(coarse, c.ca, c.i, c.sa);
     c.pos_b = bp_of(coarse, c.cb, c.j, c.sb);
     if (fine.res >= coarse.res) return;
@@ -1329,8 +1567,8 @@ void refine(const Resolution& coarse, const Resolution& fine, Candidate& c, cons
     const int64_t fb = fine.first(static_cast<size_t>(c.cb));
     const int64_t na = fine.chrom_bins(static_cast<size_t>(c.ca));
     const int64_t nb = fine.chrom_bins(static_cast<size_t>(c.cb));
-    const auto [ia0, ia1] = refine_window(coarse, fine, c.i, na, c.ca == c.cb ? coarse.n : 1);
-    const auto [ib0, ib1] = refine_window(coarse, fine, c.j, nb, c.ca == c.cb ? coarse.n : 1);
+    const auto [ia0, ia1] = refine_window(coarse, fine, c.i, na, refine_bins_of(c, coarse));
+    const auto [ib0, ib1] = refine_window(coarse, fine, c.j, nb, refine_bins_of(c, coarse));
     if (ia1 < ia0 || ib1 < ib0) return;
     const Block block = build_block(fine, c.ca, c.cb, fa + ia0 - n, fa + ia1 + n, fb + ib0 - n, fb + ib1 + n, true, false, cache);
     double best = 0.0;
@@ -1342,7 +1580,7 @@ void refine(const Resolution& coarse, const Resolution& fine, Candidate& c, cons
             const Decision d = decide(q, c.sa, c.sb, n, fine.k, false);
             if (!(d.lr > 0)) continue;
             const double rho = rho_from_cells(block, fa + i, fb + j, c.sa, c.sb, n, fine.k);
-            const double rank = rho < 0 ? d.lr * -rho : 0.0;
+            const double rank = c.amplified ? d.lr : (rho < 0 ? d.lr * -rho : 0.0);
             if (rank > best) {
                 best = rank;
                 bi = i;
@@ -1374,9 +1612,10 @@ void merge_candidates(std::vector<Candidate>& candidates, int64_t radius_bp, int
     std::vector<Candidate> kept;
     for (const Candidate& c : candidates) {
         bool dup = false;
-        for (const Candidate& k : kept) {
+        for (Candidate& k : kept) {
             if (k.ca == c.ca && k.cb == c.cb && k.sa == c.sa && k.sb == c.sb && std::llabs(k.pos_a - c.pos_a) <= radius_bp &&
                 std::llabs(k.pos_b - c.pos_b) <= radius_bp) {
+                if (!c.cnv) k.cnv = false;  // a scan of the matrix found it as well
                 dup = true;
                 break;
             }
@@ -1398,7 +1637,7 @@ void refine_all(const Resolution& coarse, const Resolution& fine, std::vector<Ca
     std::vector<RowRequest> requests;
     for (Candidate& c : candidates) refine(coarse, coarse, c, nullptr);  // the coarse positions
     for (const Candidate& c : candidates) {
-        const auto w = refine_window(coarse, fine, c.i, fine.chrom_bins(static_cast<size_t>(c.ca)), c.ca == c.cb ? coarse.n : 1);
+        const auto w = refine_window(coarse, fine, c.i, fine.chrom_bins(static_cast<size_t>(c.ca)), refine_bins_of(c, coarse));
         requests.push_back({c.ca, w.first - fine.n, w.second + fine.n});
     }
     batch_rows(fine, requests, threads, [&](size_t k, const RowCache& cache) { refine(coarse, fine, candidates[k], &cache); });
@@ -1427,6 +1666,10 @@ struct Row {
     double score = kNaN;  // -log10 p of s at the finest resolution where the row is supported
     std::vector<std::string> extra;
     Oriented o;
+    bool rescued = false;    // scored with the coverage weights of the masked bins
+    bool cnv_only = false;   // proposed by the copy-number layer alone
+    bool amplified = false;  // both breakends keep a copy-number gain: no decay is asked
+    int64_t disc_res = 0;    // resolution of the discovery; 0: a read junction
 };
 
 std::string num(double v, const char* fmt) {
@@ -1447,7 +1690,7 @@ std::string derive_type(int c1, int64_t p1, int s1, int c2, int64_t p2, int s2) 
     return "inversion_like";
 }
 
-std::vector<std::pair<int64_t, std::string>> select_resolutions(const Options& opt) {
+std::vector<std::pair<int64_t, std::string>> all_resolutions(const Options& opt) {
     std::vector<std::pair<int64_t, std::string>> all;
     for (const std::string& path : opt.matrices) {
         if (path.find("::") != std::string::npos) {
@@ -1469,6 +1712,11 @@ std::vector<std::pair<int64_t, std::string>> select_resolutions(const Options& o
     for (size_t k = 1; k < all.size(); ++k) {
         if (all[k].first == all[k - 1].first) fail("two matrices have the resolution " + std::to_string(all[k].first));
     }
+    return all;
+}
+
+std::vector<std::pair<int64_t, std::string>> select_resolutions(const Options& opt) {
+    const std::vector<std::pair<int64_t, std::string>> all = all_resolutions(opt);
     std::vector<std::pair<int64_t, std::string>> chosen;
     if (!opt.resolutions.empty()) {
         for (const int64_t want : opt.resolutions) {
@@ -1540,6 +1788,81 @@ Result run(const Options& options) {
     const Resolution& fine = cfg.res.front();
 
     Result result;
+    const auto set_defaults = [&](Resolution& rd) {
+        rd.n = options.quadrant_bins > 0 ? static_cast<int>(options.quadrant_bins) : 10;
+        rd.k = options.exclude_corner_bp <= 0 ? 0
+               : static_cast<int>(std::clamp<int64_t>((options.exclude_corner_bp + rd.res - 1) / rd.res, 1, rd.n / 2));
+    };
+    // The copy-number layer: the coverage of the resolution closest to --cnvResolution, its segments, and the rescued
+    // resolutions (every scored resolution and the one of the segmentation).
+    std::optional<Resolution> cn_rescued;
+    std::vector<Resolution> rescued;
+    if (options.cnv) {
+        const auto all = all_resolutions(options);
+        const auto* pick = &all.front();
+        for (const auto& e : all) {
+            if (std::llabs(e.first - options.cnv_resolution) < std::llabs(pick->first - options.cnv_resolution)) pick = &e;
+        }
+        Resolution cn_rd;
+        cn_rd.uri = pick->second;
+        load_resolution(cn_rd, options, threads, cfg.chroms);
+        set_defaults(cn_rd);
+        const std::vector<double> cov = matrixcnv::raw_marginals(*cn_rd.cool, threads);
+        matrixcnv::Options co;
+        co.penalty = options.cnv_penalty;
+        co.min_step = options.cnv_min_step;
+        co.min_bins = options.cnv_min_bins;
+        matrixcnv::Profile prof = matrixcnv::segment_coverage(cov, cn_rd.layout.names, cn_rd.layout.lengths, cn_rd.layout.first_bin,
+                                                              cn_rd.res, co, threads);
+        result.copy_ratio = matrixcnv::to_bedgraph(prof);
+        // renumber as the chromosomes of the first resolution
+        matrixcnv::Profile master = prof;
+        master.names = cfg.chroms;
+        master.lengths.assign(cfg.chroms.size(), 0);
+        master.segments.assign(cfg.chroms.size(), {});
+        master.low.assign(cfg.chroms.size(), {});
+        for (size_t m = 0; m < cfg.chroms.size(); ++m) {
+            for (size_t c = 0; c < prof.names.size(); ++c) {
+                if (prof.names[c] == cfg.chroms[m]) {
+                    master.lengths[m] = prof.lengths[c];
+                    master.segments[m] = prof.segments[c];
+                    master.low[m] = prof.low[c];
+                }
+            }
+        }
+        cfg.cn = std::move(master);
+        size_t segments = 0;
+        for (const auto& v : cfg.cn->segments) segments += v.size();
+        log("copy number at " + std::to_string(cn_rd.res) + " bp: " + std::to_string(segments) + " segments, noise " + num(cfg.cn->sigma, "%.3f") + " log2");
+        cn_rescued = make_rescued(cn_rd, cov, options.cnv_rescue_coverage);
+        for (const Resolution& rd : cfg.res) {
+            rescued.push_back(make_rescued(rd, matrixcnv::raw_marginals(*rd.cool, threads), options.cnv_rescue_coverage));
+        }
+        log("coverage of the scored resolutions");
+    }
+
+    // Extra resolutions of the cis discovery
+    std::vector<Resolution> extra;
+    if (options.detect) {
+        const auto all = all_resolutions(options);
+        for (const int64_t want : options.discovery_resolutions) {
+            if (want <= 0 || want == coarse.res || want == fine.res) continue;
+            const auto it = std::find_if(all.begin(), all.end(), [&](const auto& e) { return e.first == want; });
+            if (it == all.end() || it->first <= fine.res) continue;
+            Resolution rd;
+            rd.uri = it->second;
+            load_resolution(rd, options, threads, cfg.chroms);
+            set_defaults(rd);
+            // the quadrants of the extra resolutions are about as wide as 250 kb, so that the events of a cluster stay apart
+            if (options.quadrant_bins <= 0) {
+                rd.n = static_cast<int>(std::max<int64_t>(5, 250000 / rd.res));
+                rd.k = options.exclude_corner_bp <= 0 ? 0
+                       : static_cast<int>(std::clamp<int64_t>((options.exclude_corner_bp + rd.res - 1) / rd.res, 1, rd.n / 2));
+            }
+            log("expected values of resolution " + std::to_string(rd.res));
+            extra.push_back(std::move(rd));
+        }
+    }
     JunctionTable table;
     if (!options.junctions.empty()) table = read_junctions(options.junctions, options.junction_format);
 
@@ -1576,6 +1899,7 @@ Result run(const Options& options) {
         r.scores.assign(cfg.res.size(), Score{});
         if (r.c1 >= 0 && r.c2 >= 0) {
             r.o = orient(r.c1, j.pos1, j.side1, r.c2, j.pos2, j.side2);
+            r.amplified = cfg.amplified(r.o.ca, r.o.pa, r.o.sa, r.o.cb, r.o.pb, r.o.sb);
         } else {
             for (Score& s : r.scores) s.status = "unknown_chromosome";
         }
@@ -1600,10 +1924,23 @@ Result run(const Options& options) {
         }
         log("refined");
         if (options.band_max_distance > 0 && fine.res < coarse.res) {
-            std::vector<Candidate> band = discover_band(cfg, fine, threads);
+            std::vector<Candidate> band = discover_band(cfg, fine, threads, options.band_max_distance, 256, options.band_proposal_z);
             log("cis band at " + std::to_string(fine.res) + " bp: " + std::to_string(band.size()) + " candidates");
             candidates.insert(candidates.end(), band.begin(), band.end());
         }
+        for (const Resolution& rd : extra) {
+            std::vector<Candidate> found = discover_band(cfg, rd, threads, 0, 128, options.discovery_proposal_z);
+            log("cis scan at " + std::to_string(rd.res) + " bp: " + std::to_string(found.size()) + " candidates");
+            refine_all(rd, fine, found, threads);
+            candidates.insert(candidates.end(), found.begin(), found.end());
+        }
+        if (cn_rescued.has_value() && !rescued.empty()) {
+            std::vector<Candidate> found = cnv_candidates(cfg, *cn_rescued, threads);
+            log("copy-number boundaries: " + std::to_string(found.size()) + " candidate corners");
+            refine_all(*cn_rescued, rescued.front(), found, threads);
+            candidates.insert(candidates.end(), found.begin(), found.end());
+        }
+        // (candidates that no scan of the matrix and no copy-number layer reached keep their flags)
         merge_candidates(candidates, coarse.res, static_cast<int64_t>(coarse.n) * coarse.res, 2 * fine.res);
     }
 
@@ -1642,9 +1979,13 @@ Result run(const Options& options) {
         r.side2 = c.sb;
         r.type = derive_type(c.ca, c.pos_a, c.sa, c.cb, c.pos_b, c.sb);
         r.layer = "matrix_only";
-        r.proposal = !c.confident && !c.band;
+        r.proposal = !c.confident && !c.band && !c.cnv;
+        r.rescued = c.rescued;
+        r.cnv_only = c.cnv;
+        r.disc_res = c.disc_res;
         r.precision = std::to_string(c.precision);
         r.o = {c.ca, c.cb, c.pos_a, c.pos_b, c.sa, c.sb};
+        r.amplified = cfg.amplified(c.ca, c.pos_a, c.sa, c.cb, c.pos_b, c.sb);
         r.scores.assign(cfg.res.size(), Score{});
         if (best_read >= 0) {
             const Junction& j = *reads[static_cast<size_t>(best_read)].j;
@@ -1696,6 +2037,7 @@ Result run(const Options& options) {
             Item it;
             it.o = r.o;
             it.skip = r.scores[k].status == "unknown_chromosome";
+            it.rescue = r.rescued && !rescued.empty();
             items.push_back(it);
         }
         const size_t row_items = items.size();
@@ -1708,6 +2050,7 @@ Result run(const Options& options) {
         const std::vector<Item> samples = sample_corners(rd, trans_pairs);
         items.insert(items.end(), samples.begin(), samples.end());
         score_items(rd, items, threads);
+        if (!rescued.empty()) score_items(rescued[k], items, threads, true);
         log("scored " + std::to_string(row_items) + " rows and " + std::to_string(samples.size()) + " sampled corners at " + std::to_string(rd.res));
         const int nchrom = static_cast<int>(rd.nchrom());
         const auto class_of = [&](const Item& it) {
@@ -1760,8 +2103,8 @@ Result run(const Options& options) {
                 sc.status = "blacklisted";
                 continue;
             }
-            const bool strong = sc.oe_pred >= options.min_obs_exp && sc.oe_pred >= options.min_ratio * sc.oe_adj && sc.rho < 0 &&
-                                sc.spread >= options.min_spread;
+            const bool strong = sc.oe_pred >= options.min_obs_exp && sc.oe_pred >= options.min_ratio * sc.oe_adj &&
+                                (sc.rho < 0 || rows[m].amplified) && sc.spread >= options.min_spread;
             sc.status = strong && std::isfinite(sc.q) && sc.q <= options.score_fdr ? "supported" : "not_supported";
         }
     }
@@ -1771,7 +2114,7 @@ Result run(const Options& options) {
     // (obs/exp, ratio, decay and q); the spread of a corner that the coarse bins smear is not asked there.
     const auto coarse_step = [&](const Row& r) {
         const Score& sc = r.scores.back();
-        return sc.oe_pred >= options.min_obs_exp && sc.oe_pred >= options.min_ratio * sc.oe_adj && sc.rho < 0 &&
+        return sc.oe_pred >= options.min_obs_exp && sc.oe_pred >= options.min_ratio * sc.oe_adj && (sc.rho < 0 || r.amplified) &&
                std::isfinite(sc.q) && sc.q <= options.score_fdr;
     };
     rows.erase(std::remove_if(rows.begin(), rows.end(),
@@ -1851,8 +2194,12 @@ Result run(const Options& options) {
             if (x.layer != "matrix_secondary") primaries.push_back(m);
         }
     }
+    for (Row& r : rows) {
+        if (r.layer == "matrix_only" && r.cnv_only) r.layer = "matrix_cnv";
+    }
     for (const Row& r : rows) {
         if (r.layer == "both") ++result.both;
+        else if (r.layer == "matrix_cnv") ++result.matrix_cnv;
         else if (r.layer == "read_only") ++result.read_only;
         else if (r.layer == "matrix_only") ++result.matrix_only;
         else if (r.layer == "matrix_secondary") ++result.matrix_secondary;
@@ -1906,16 +2253,19 @@ Result run(const Options& options) {
     out += "\n# resolutions:";
     for (const Resolution& rd : cfg.res) out += " " + std::to_string(rd.res) + "(n=" + std::to_string(rd.n) + ")";
     out += "\n";
-    char thr[560];
+    char thr[900];
     std::snprintf(thr, sizeof thr,
                   "# thresholds: minObsExp=%g minRatio=%g minSpread=%g scoreFDR=%g detectFDR=%g excludeCornerBp=%lld minSupport=%lld "
-                  "minCisDistance=%lld matchTolerance=%lld minEndDistance=%lld secondaryWindow=%lld proposalZ=%g bandMaxDistance=%lld detect=%s\n",
+                  "minCisDistance=%lld matchTolerance=%lld minEndDistance=%lld secondaryWindow=%lld proposalZ=%g bandMaxDistance=%lld detect=%s "
+                  "cnv=%s cnvResolution=%lld cnvPenalty=%g cnvMinStep=%g cnvMinBins=%lld cnvGainLog2=%g\n",
                   options.min_obs_exp, options.min_ratio, options.min_spread, options.score_fdr, options.detect_fdr,
                   static_cast<long long>(options.exclude_corner_bp),
                   static_cast<long long>(options.min_support), static_cast<long long>(options.min_cis_distance),
                   static_cast<long long>(options.match_tolerance), static_cast<long long>(options.min_end_distance),
                   static_cast<long long>(options.secondary_window), options.proposal_z,
-                  static_cast<long long>(options.band_max_distance), options.detect ? "yes" : "no");
+                  static_cast<long long>(options.band_max_distance), options.detect ? "yes" : "no", options.cnv ? "yes" : "no",
+                  static_cast<long long>(cfg.cn.has_value() ? cfg.cn->res : 0), options.cnv_penalty, options.cnv_min_step,
+                  static_cast<long long>(options.cnv_min_bins), options.cnv_gain_log2);
     out += thr;
     std::vector<std::string> header = {"id",   "chrom1", "pos1",     "side1",   "chrom2",     "pos2",
                                        "side2", "type",   "size",     "support_dedup", "partners1",
@@ -1930,6 +2280,7 @@ Result run(const Options& options) {
     header.push_back("artefact_blacklist");
     header.push_back("end_distance");
     header.push_back("secondary_of");
+    for (const char* name : {"discovery_resolution", "cn_ratio1", "cn_ratio2", "cn_step1", "cn_step2"}) header.push_back(name);
     const std::set<std::string> taken(header.begin(), header.end());
     for (const std::string& name : table.extra_names) {
         header.push_back(taken.count(name) ? "input_" + name : name);
@@ -1966,11 +2317,24 @@ Result run(const Options& options) {
             std::snprintf(sec, sizeof sec, "SV%05zu", id_of[r.secondary_uid]);
             line += std::string("\t") + sec;
         }
+        line += "\t" + (r.disc_res > 0 ? std::to_string(r.disc_res) : std::string("NA"));
+        {
+            const bool known = cfg.cn.has_value() && r.c1 < static_cast<int>(cfg.chroms.size()) && r.c2 < static_cast<int>(cfg.chroms.size());
+            double kept[2] = {kNaN, kNaN}, lost[2] = {kNaN, kNaN};
+            if (known) {
+                kept[0] = cfg.cn_side(r.c1, r.pos1, r.side1, true);
+                lost[0] = cfg.cn_side(r.c1, r.pos1, r.side1, false);
+                kept[1] = cfg.cn_side(r.c2, r.pos2, r.side2, true);
+                lost[1] = cfg.cn_side(r.c2, r.pos2, r.side2, false);
+            }
+            for (int e = 0; e < 2; ++e) line += "\t" + num(std::exp2(kept[e]), "%.3f");
+            for (int e = 0; e < 2; ++e) line += "\t" + num(kept[e] - lost[e], "%.3f");
+        }
         for (size_t k = 0; k < table.extra_names.size(); ++k) {
             line += "\t" + (k < r.extra.size() ? r.extra[k] : std::string("NA"));
         }
         out += line + "\n";
-        if (r.layer == "matrix_only") ranked.emplace_back(std::isfinite(r.score) ? r.score : -1.0, line + "\n");
+        if (r.layer == "matrix_only" || r.layer == "matrix_cnv") ranked.emplace_back(std::isfinite(r.score) ? r.score : -1.0, line + "\n");
         bedpe += n1 + "\t" + std::to_string(r.pos1) + "\t" + std::to_string(r.pos1 + 1) + "\t" + n2 + "\t" +
                  std::to_string(r.pos2) + "\t" + std::to_string(r.pos2 + 1) + "\t" + idbuf + "\t" +
                  (r.support == "NA" ? "0" : r.support) + "\t" + (r.side1 == kL ? "+" : "-") + "\t" +

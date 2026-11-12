@@ -13,6 +13,10 @@
 #include <string>
 #include <vector>
 
+#include <cmath>
+#include <random>
+
+#include "hicx/matrix_cnv.hpp"
 #include "hicx/matrix_sv.hpp"
 #include "sv_fixture.hpp"
 
@@ -454,4 +458,83 @@ TEST_CASE("hicMatrixSV does not call a block of telomere contacts") {
     o.min_end_distance = 0;
     const hicx::matrixsv::Result off = hicx::matrixsv::run(o);
     CHECK(off.matrix_only >= 1);
+}
+
+// ---------------------------------------------------------------------------------------------
+// Copy-number layer
+
+TEST_CASE("the coverage segmentation finds a loss, a gain and a gained chromosome") {
+    // chrom 1: 400 bins, loss (one copy of two) in bins 100 to 159, gain (three copies) in bins 250 to 329, bins 200 to 203 masked;
+    // chrom 2: 200 bins, all gained
+    std::mt19937_64 rng(5);
+    std::normal_distribution<double> noise(0.0, 0.1);
+    std::vector<double> cov;
+    for (int b = 0; b < 400; ++b) {
+        double level = 0.0;
+        if (b >= 100 && b < 160) level = -1.0;
+        if (b >= 250 && b < 330) level = std::log2(1.5);
+        cov.push_back(b >= 200 && b < 204 ? 0.0 : 1000.0 * std::exp2(level + noise(rng)));
+    }
+    for (int b = 0; b < 200; ++b) cov.push_back(1000.0 * std::exp2(std::log2(1.5) + noise(rng)));
+    const std::vector<std::string> names = {"c1", "c2"};
+    const std::vector<std::int64_t> lengths = {400 * 50000, 200 * 50000};
+    const std::vector<std::int64_t> first = {0, 400, 600};
+    const hicx::matrixcnv::Options options;
+    const hicx::matrixcnv::Profile p = hicx::matrixcnv::segment_coverage(cov, names, lengths, first, 50000, options, 1);
+    REQUIRE(p.segments[0].size() == 5);
+    const std::int64_t expected_edges[] = {100, 160, 250, 330};
+    const double expected_level[] = {0.0, -1.0, 0.0, std::log2(1.5), 0.0};
+    for (std::size_t k = 0; k < 5; ++k) {
+        CHECK(std::fabs(p.segments[0][k].log2 - expected_level[k]) < 0.1);
+        if (k > 0) CHECK(std::llabs(p.segments[0][k].first_bin - expected_edges[k - 1]) <= 1);
+    }
+    // the gained chromosome is one segment, 0.585 above the baseline of the genome
+    REQUIRE(p.segments[1].size() == 1);
+    CHECK(std::fabs(p.segments[1][0].log2 - std::log2(1.5)) < 0.1);
+    CHECK(p.segments[0].front().first_bin == 0);
+    CHECK(p.segments[0].back().end_bin == 400);
+    // the same for any number of threads
+    CHECK(hicx::matrixcnv::to_bedgraph(p) == hicx::matrixcnv::to_bedgraph(hicx::matrixcnv::segment_coverage(cov, names, lengths, first, 50000, options, 8)));
+    const std::string bedgraph = hicx::matrixcnv::to_bedgraph(p);
+    CHECK(bedgraph.find("c1\t5000000\t8000000\t") != std::string::npos);
+}
+
+TEST_CASE("hicMatrixSV reports the copy-number segments and the steps at the breakends") {
+    svfixture::write_pair(kDir + "/sv_cnv", true, 31, false, 3);
+    hicx::matrixsv::Options o = base_options(kDir + "/sv_cnv");
+    const hicx::matrixsv::Result r = hicx::matrixsv::run(o);
+    // chrA 28 to 33 Mb: one copy of two; chrC 20 to 25 Mb: four copies of two
+    const auto ratio_of = [&](const std::string& chrom, std::int64_t pos) {
+        std::istringstream in(r.copy_ratio);
+        std::string line;
+        while (std::getline(in, line)) {
+            std::istringstream ls(line);
+            std::string c;
+            std::int64_t a = 0, b = 0;
+            double v = 0;
+            if (ls >> c >> a >> b >> v && c == chrom && pos >= a && pos < b) return v;
+        }
+        return -1.0;
+    };
+    CHECK(std::fabs(ratio_of("chrA", 30500000) - 0.5) < 0.12);
+    CHECK(ratio_of("chrC", 22500000) > 1.4);
+    CHECK(ratio_of("chrC", 22500000) < 2.2);
+    CHECK(std::fabs(ratio_of("chrA", 10000000) - 1.0) < 0.15);
+    // the deletion del5Mb: the sequence kept on both breakends has twice the coverage of the sequence it removes
+    const Table t = parse(r.tsv);
+    bool seen = false;
+    for (const auto& row : t.rows) {
+        if (row.at("chrom1") == "chrA" && row.at("chrom2") == "chrA" && row.at("side1") == "L" && row.at("side2") == "R" &&
+            std::llabs(std::stoll(row.at("pos1")) - 27999999) <= 100000 && std::llabs(std::stoll(row.at("pos2")) - 33000000) <= 100000) {
+            seen = true;
+            CHECK(std::fabs(std::stod(row.at("cn_step1")) - 1.0) < 0.3);
+            CHECK(std::fabs(std::stod(row.at("cn_step2")) - 1.0) < 0.3);
+            CHECK(row.at("discovery_resolution") != "NA");
+        }
+    }
+    CHECK(seen);
+    // switched off: no segments and NA steps
+    o.cnv = false;
+    const hicx::matrixsv::Result off = hicx::matrixsv::run(o);
+    CHECK(off.copy_ratio.empty());
 }

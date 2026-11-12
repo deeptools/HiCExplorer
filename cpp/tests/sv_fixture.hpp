@@ -69,7 +69,8 @@ inline std::int64_t chrom_start(int chrom) {
 // Writes <prefix>.50000.cool and <prefix>.250000.cool.
 // `artefacts` adds an isolated hot pixel (chrA 100 x chrC 400) and a narrow stripe (chrB bin 300 against
 // chrC bins 200 to 259) that are not structural variants.
-// `scenario` 1 inserts the segment of insertion_events() instead of events(); 2 adds a flat telomere-telomere contact block.
+// `scenario` 1 inserts the segment of insertion_events() instead of events(); 2 adds a flat telomere-telomere contact block;
+// 3 adds a copy-number loss and a gain (bins that scale all their contacts).
 inline void write_pair(const std::string& prefix, bool with_events, std::uint64_t seed, bool artefacts = false, int scenario = 0) {
     const std::int64_t nf = chrom_start(3);
     std::vector<int> chrom_of(static_cast<std::size_t>(nf));
@@ -104,6 +105,20 @@ inline void write_pair(const std::string& prefix, bool with_events, std::uint64_
                     double& m = at(i, j);
                     m = std::max(m, Ae / static_cast<double>(da + db + 1));
                 }
+            }
+        }
+    }
+    if (scenario == 3) {
+        // a heterozygous loss of chrA bins 560 to 659 (the segment that del5Mb removes from one copy) and a gain of one
+        // copies (4 instead of 2) of chrC bins 400 to 499: all contacts of the bins scale with their copy number
+        const std::int64_t d0 = chrom_start(0) + 560, d1 = chrom_start(0) + 660;
+        const std::int64_t g0 = chrom_start(2) + 400, g1 = chrom_start(2) + 500;
+        const auto copies = [&](std::int64_t b) { return (b >= d0 && b < d1) ? 0.5 : ((b >= g0 && b < g1) ? 2.0 : 1.0); };
+        for (std::int64_t i = 0; i < nf; ++i) {
+            for (std::int64_t j = i; j < nf; ++j) {
+                // cis contacts of a segment scale with its copy number (they join sequence of one homologue), trans with both
+                const bool cis = chrom_of[static_cast<std::size_t>(i)] == chrom_of[static_cast<std::size_t>(j)];
+                at(i, j) *= cis ? std::sqrt(copies(i) * copies(j)) : copies(i) * copies(j);
             }
         }
     }

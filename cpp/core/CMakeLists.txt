@@ -122,6 +122,7 @@ add_library(hicx4core
     src/qc_html.cpp
     src/matrix_qc.cpp
     src/matrix_qc_report.cpp
+    src/matrix_cnv.cpp
     src/matrix_sv.cpp
     src/qc_report_api.cpp
     src/plot_bridge.cpp
