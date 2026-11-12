@@ -554,7 +554,8 @@ std::vector<Event> read_sv_events(const std::string& path) {
         }
         const std::string layer = table.get(row, "layer");
         if (layer == "matrix_secondary" || layer == "matrix_subtelomeric") continue;  // not events
-        e.layer = (layer == "both" || layer == "matrix_only") ? layer : "read_only";
+        // matrix_cnv rows (proposed by the copy-number layer) are matrix-only events
+        e.layer = (layer == "both" || layer == "matrix_only") ? layer : (layer == "matrix_cnv" ? "matrix_only" : "read_only");
         e.precision = table.get(row, "position_precision");
         e.low_confidence = table.get(row, "confidence") == "low";
         e.nearest = table.get(row, "nearest_read_junction");

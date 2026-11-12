@@ -25,7 +25,11 @@ const char* const kUsage =
     "                   [--outBedpe FILE] [--outRanked FILE]\n"
     "                   [--excludeJunctions BEDPE] [--excludeCornerBp BP]\n"
     "                   [--minEndDistance BP] [--secondaryWindow BP]\n"
-    "                   [--minSpread X] [--proposalZ Z] [--bandMaxDistance BP] [--bandProposalZ Z] [--threads INT] [--help] [--version]\n";
+    "                   [--minSpread X] [--proposalZ Z] [--bandMaxDistance BP] [--bandProposalZ Z]\n"
+    "                   [--discoveryResolutions N [N ...]] [--discoveryProposalZ Z]\n"
+    "                   [--cnv] [--cnvResolution BP] [--cnvPenalty X] [--cnvMinStep X] [--cnvMinBins N]\n"
+    "                   [--cnvMinZ Z] [--cnvGainLog2 X] [--cnvRescueCoverage X] [--cnvAnchored]\n"
+    "                   [--outCopyRatio FILE] [--threads INT] [--help] [--version]\n";
 
 const char* const kHelp =
     "\n"
@@ -118,6 +122,36 @@ const char* const kHelp =
     "  --minSpread X         A detected candidate needs this fraction of the rows and\n"
     "                        of the columns of its predicted quadrant above obs/exp\n"
     "                        1.5. (Default: 0.5).\n"
+    "  --discoveryResolutions N [N ...]\n"
+    "                        Extra resolutions of the cis discovery: a scan of all corners of\n"
+    "                        every chromosome, calibrated as the coarse scan, with quadrants of\n"
+    "                        about 250 kb; the candidates are refined at the finest\n"
+    "                        resolution. Resolutions that the matrix lacks are left out.\n"
+    "                        0: none. (Default: 25000 50000).\n"
+    "  --discoveryProposalZ Z\n"
+    "                        Like --proposalZ for these scans; the finest resolution decides.\n"
+    "                        (Default: 4, 0 calibrated corners only).\n"
+    "  --cnv                 Switch the copy-number layer on (off by default; on heavily\n"
+    "                        rearranged genomes it proposes many false corners).\n"
+    "  --cnvResolution BP    Resolution of the coverage segmentation (the closest available).\n"
+    "                        The raw row sums of the matrix, masked bins included, are\n"
+    "                        segmented per chromosome by penalised least squares; the boundaries\n"
+    "                        of the segments are candidate breakends whose pairs are tested as\n"
+    "                        corners (layer matrix_cnv). (Default: 50000).\n"
+    "  --cnvPenalty X        Penalty of a segment in units of sigma^2 ln(n). (Default: 6).\n"
+    "  --cnvMinStep X        Smallest step (log2) between neighbouring segments. (Default: 0.5).\n"
+    "  --cnvMinBins N        Shortest segment in bins. (Default: 5).\n"
+    "  --cnvMinZ Z           Smallest Poisson z of the raw counts of the predicted quadrant of a\n"
+    "                        pair of boundaries. (Default: 8).\n"
+    "  --cnvGainLog2 X       A breakend that keeps a segment this far (log2) above the genome and\n"
+    "                        above the median of its chromosome is a local gain; a candidate\n"
+    "                        with two of them needs no decay of the quadrant. (Default: 0.3).\n"
+    "  --cnvRescueCoverage X Masked bins with this fraction of the median coverage are used by\n"
+    "                        the copy-number layer, weighted by their coverage. (Default: 0.15).\n"
+    "  --cnvAnchored         Also test the corners with one boundary and the other breakend\n"
+    "                        anywhere on the chromosome (cis).\n"
+    "  --outCopyRatio FILE   Write the copy-number segments as BEDGRAPH (copy ratio relative to\n"
+    "                        the genome median).\n"
     "  --threads INT, -p INT\n"
     "                        Number of threads. The output does not depend on it.\n"
     "                        (Default: 4).\n"
@@ -166,6 +200,18 @@ int main(int argc, char** argv) {
     optional.add({"--bandProposalZ"}).type("float").default_value(0.0).help("Like --proposalZ for the band scan.");
     optional.add({"--proposalZ"}).type("float").default_value(3.0).help("Coarse corners above this null z are proposed to the finest resolution, which decides (0: off).");
     optional.add({"--minSpread"}).type("float").default_value(0.5).help("Smallest fraction of rows and columns of the predicted quadrant above obs/exp 1.5.");
+    optional.add({"--discoveryResolutions"}).nargs("+").type("int").help("Extra resolutions of the cis discovery (0: none).");
+    optional.add({"--discoveryProposalZ"}).type("float").default_value(4.0).help("Like --proposalZ for the scans of the extra discovery resolutions.");
+    optional.add({"--cnvAnchored"}).action(cli::Action::StoreTrue).help("Also test the corners with one copy-number boundary and the other breakend anywhere on the chromosome (cis).");
+    optional.add({"--cnv"}).action(cli::Action::StoreTrue).help("Switch the copy-number layer on (off by default; on heavily rearranged genomes it proposes many false corners).");
+    optional.add({"--cnvResolution"}).type("int").default_value(std::int64_t{50000}).help("Resolution of the coverage segmentation (the closest available).");
+    optional.add({"--cnvPenalty"}).type("float").default_value(6.0).help("Penalty of a segment in units of sigma^2 ln(n).");
+    optional.add({"--cnvMinStep"}).type("float").default_value(0.5).help("Smallest step (log2) between neighbouring segments.");
+    optional.add({"--cnvMinBins"}).type("int").default_value(std::int64_t{5}).help("Shortest segment in bins.");
+    optional.add({"--cnvGainLog2"}).type("float").default_value(0.3).help("Log2 ratio from which a segment is a gain (no decay of the quadrant is asked between two gains).");
+    optional.add({"--cnvMinZ"}).type("float").default_value(8.0).help("Smallest Poisson z of the raw counts of the predicted quadrant of a pair of copy-number boundaries.");
+    optional.add({"--cnvRescueCoverage"}).type("float").default_value(0.15).help("Masked bins with this fraction of the median coverage are used with coverage weights by the copy-number layer.");
+    optional.add({"--outCopyRatio"}).output({"bedgraph"}).help("Write the copy-number segments as BEDGRAPH.");
     optional.add({"--threads", "-p"}).type("int").metavar("INT").default_value(std::int64_t{4}).help("Number of threads.");
     optional.add({"--help", "-h"}).action(cli::Action::Help).help("Show this help message and exit.");
     optional.add({"--version"}).version(std::string("%(prog)s ") + hicx::kVersion);
@@ -194,6 +240,17 @@ int main(int argc, char** argv) {
     o.detect_fdr = ns.real("detectFDR");
     o.match_tolerance = ns.integer("matchTolerance");
     o.weight_column = ns.str("weightColumn");
+    if (ns.given("discoveryResolutions")) o.discovery_resolutions = ns.integers("discoveryResolutions");
+    o.cnv = ns.flag("cnv");
+    o.cnv_anchored = ns.flag("cnvAnchored");
+    o.discovery_proposal_z = ns.real("discoveryProposalZ");
+    o.cnv_resolution = ns.integer("cnvResolution");
+    o.cnv_penalty = ns.real("cnvPenalty");
+    o.cnv_min_step = ns.real("cnvMinStep");
+    o.cnv_min_bins = ns.integer("cnvMinBins");
+    o.cnv_gain_log2 = ns.real("cnvGainLog2");
+    o.cnv_min_z = ns.real("cnvMinZ");
+    o.cnv_rescue_coverage = ns.real("cnvRescueCoverage");
     const std::int64_t threads = ns.integer("threads");
     if (threads < 1) {
         std::fputs(kUsage, stderr);
@@ -206,8 +263,9 @@ int main(int argc, char** argv) {
         write_file(ns.str("outFileName"), result.tsv);
         if (ns.given("outBedpe")) write_file(ns.str("outBedpe"), result.bedpe);
         if (ns.given("outRanked")) write_file(ns.str("outRanked"), result.ranked);
-        std::fprintf(stderr, "hicMatrixSV: %zu read junctions (%zu below --minSupport); both %zu, read_only %zu, matrix_only %zu, matrix_secondary %zu, matrix_subtelomeric %zu\n",
-                     result.read_junctions, result.skipped_junctions, result.both, result.read_only, result.matrix_only,
+        if (ns.given("outCopyRatio")) write_file(ns.str("outCopyRatio"), result.copy_ratio);
+        std::fprintf(stderr, "hicMatrixSV: %zu read junctions (%zu below --minSupport); both %zu, read_only %zu, matrix_only %zu, matrix_cnv %zu, matrix_secondary %zu, matrix_subtelomeric %zu\n",
+                     result.read_junctions, result.skipped_junctions, result.both, result.read_only, result.matrix_only, result.matrix_cnv,
                      result.matrix_secondary, result.matrix_subtelomeric);
     } catch (const std::exception& error) {
         std::fprintf(stderr, "hicMatrixSV: %s\n", error.what());

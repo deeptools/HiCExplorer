@@ -12,7 +12,11 @@ usage: hicMatrixSV --matrix MATRIX [MATRIX ...] --outFileName OUTFILENAME
                    [--outBedpe FILE] [--outRanked FILE] [--minSpread X]
                    [--excludeJunctions BEDPE] [--excludeCornerBp BP]
                    [--minEndDistance BP] [--secondaryWindow BP]
-                   [--proposalZ Z] [--bandMaxDistance BP] [--bandProposalZ Z] [--threads INT] [--help] [--version]
+                   [--proposalZ Z] [--bandMaxDistance BP] [--bandProposalZ Z]
+                   [--discoveryResolutions N [N ...]] [--discoveryProposalZ Z]
+                   [--cnv] [--cnvResolution BP] [--cnvPenalty X] [--cnvMinStep X] [--cnvMinBins N]
+                   [--cnvMinZ Z] [--cnvGainLog2 X] [--cnvRescueCoverage X] [--cnvAnchored]
+                   [--outCopyRatio FILE] [--threads INT] [--help] [--version]
 ```
 
 `hicMatrixSV` scores junctions from read-level calling against the balanced contact matrix and detects structural
@@ -47,6 +51,16 @@ The output does not depend on `--threads`.
 | `--bandMaxDistance BP` | Also scans the cis corners between `--minCisDistance` and BP at the finest resolution, in windows of rows (default: 0, off). On the three test matrices it found further events and many more calls (see Detection of cis events). |
 | `--bandProposalZ Z` | As `--proposalZ` for the band scan (default: 0). |
 | `--minSpread X` | A detected candidate needs this fraction of the rows and of the columns of its predicted quadrant above obs/exp 1.5 (default: 0.5). |
+| `--discoveryResolutions N [N ...]` | Extra resolutions of the cis discovery (default: 25000 50000; resolutions that the matrix lacks are left out; 0: none). They are not scored, so they add no columns. |
+| `--discoveryProposalZ Z` | As `--proposalZ` for the scans of the extra resolutions (default: 4; 0: calibrated corners only). |
+| `--cnv` | Switch the copy-number layer on (off by default; on heavily rearranged genomes it proposes many false corners). |
+| `--cnvResolution BP` | Resolution of the coverage segmentation, the closest available (default: 50000). |
+| `--cnvPenalty X`, `--cnvMinStep X`, `--cnvMinBins N` | Penalty of a segment in units of sigma^2 ln(n), smallest step between neighbouring segments (log2) and shortest segment in bins (defaults 6, 0.5, 5). |
+| `--cnvMinZ Z` | Smallest Poisson z of the raw counts of the predicted quadrant of a pair of boundaries (default: 8). |
+| `--cnvGainLog2 X` | A segment is a local gain when it is at least this log2 above the genome and above the median level of its chromosome (default: 0.3). |
+| `--cnvRescueCoverage X` | Bins that the balancing masked are used by the copy-number layer when their coverage is at least this fraction of the median (default: 0.15). |
+| `--cnvAnchored` | Also test the corners with one boundary and the other breakend anywhere on the chromosome (cis). Off by default (see Copy-number layer). |
+| `--outCopyRatio FILE` | Write the copy-number segments as BEDGRAPH (copy ratio relative to the genome median). |
 | `--threads INT, -p` | Number of threads (default: 4). |
 
 ## Junction input
@@ -153,9 +167,68 @@ Sources of false positives: the plaid pattern of compartments is symmetric and i
 stripes are closer than `--minCisDistance` or narrow (spread); centromere and satellite edges are masked bins; copy
 number changes shift the trans expectation of whole chromosomes, which the per-class null absorbs only in part.
 
+### Extra resolutions of the cis discovery
+
+Besides the coarse scan, a windowed scan of every corner of each chromosome runs at 25 kb and 50 kb (`--discoveryResolutions`).
+It is the band scan of `--bandMaxDistance` with the distance limit lifted, at resolutions where a corner has more
+contacts than at 10 kb and is sharper than at 100 kb. Quadrants are about 250 kb wide (10 bins at 25 kb, 5 at 50 kb),
+so that the events of a cluster stay apart. The calibration is that of the coarse scan, per resolution and class of
+distance. A corner below the calibration whose null z is above `--discoveryProposalZ` is passed on; its candidates are
+refined at the finest resolution exactly as those of the coarse scan, and the finest resolution decides. Trans
+corners are not searched at these resolutions: the dense block of a chromosome pair would need more than 8e7 pixels
+at 25 kb. The resolution that proposed a row is in `discovery_resolution`.
+
+### Copy-number layer
+
+A copy loss, which the balancing masks, takes the quadrant of its junction with it; a gain gives the flat
+blocks in which the decay of a junction is lost. The layer reads the copy number from the matrix itself and proposes
+breakends from it.
+
+1. Coverage. The raw row sums of the matrix at `--cnvResolution`, including the bins that the balancing masked,
+   read from the raw pixels of the cool layer. Bins with less than 0.2 of the median coverage (gaps, centromeres)
+   are left out of the series, and a boundary within three bins of such a bin is dropped (it is the edge of
+   unmappable sequence).
+2. Segmentation. log2 of the coverage relative to the genome median, per chromosome, by penalised least squares
+   (optimal partitioning; segments of at least `--cnvMinBins` valid bins; the penalty of a segment is
+   `--cnvPenalty` x sigma^2 x ln n with sigma from the median absolute deviation of the differences of neighbouring
+   bins, which steps do not affect). Neighbouring segments whose means differ by less than `--cnvMinStep` are merged,
+   smallest difference first. The level of a segment is the median of its bins; the zero of the scale is the median
+   of the segment levels weighted by their bins, which assumes that most of the genome is at the ploidy of the
+   sample. The ratios are relative to that level and are not absolute copy numbers. `--outCopyRatio` writes
+   the segments (chromosome, start, end, copy ratio). The coverage carries the biases of Hi-C (restriction site
+   density, GC, mappability) at the scale of a few bins. The layer does not correct for them, because the
+   matrix holds no sequence; the step threshold and the minimal length keep them from becoming boundaries, at the price
+   of events with a small step. A boundary is a candidate, not a call.
+3. Rescue of masked bins. The balancing masks the bins of a copy loss. For the corners of this layer a masked bin
+   with at least `--cnvRescueCoverage` of the median coverage is taken back with the multiplier alpha / coverage, with
+   alpha the median of multiplier x coverage over the bins of the balancing, and its pixels are read raw. The expected
+   values are those of the balanced bins, and z is computed on the raw counts. Rows that the layer proposed are also
+   scored with the rescued bins, at every resolution. Other rows are scored as before.
+4. Corners. Every pair of boundaries is tested: two boundaries of one chromosome at least `--minCisDistance` apart,
+   and boundaries of two chromosomes. The corners within two bins of both boundaries are evaluated at the resolution
+   of the segmentation, in the four orientations, with n = 10 bins per quadrant side at 50 kb. A corner is kept
+   when obs/exp, the ratio to the adjacent quadrants and the decay are those of a candidate and the Poisson z of the
+   raw counts of the predicted quadrant is at least `--cnvMinZ`. The candidates are refined within three bins at the
+   finest resolution (with the rescued bins) and merged with those of the other scans. They need the same support
+   at the finest resolution (q, ratio, spread, decay) as every matrix candidate, but not the step at the coarsest
+   resolution, which smears them. With `--cnvAnchored` the corners with one boundary and the other breakend anywhere on the
+   chromosome are tested as well; on U-937 this found no further validated event and lowered the precision.
+5. Flat blocks. When the segment kept at each of the two breakends is a local gain (at least `--cnvGainLog2` above the
+   genome and above the median level of its chromosome) the decay of the quadrant is not asked: two amplified
+   segments joined at a junction give a block of uniform enrichment whose edge is the corner (rho near 0). This applies
+   to every row, read junctions included, and to the choice of the refined corner (the sharpest step of the block).
+   A chromosome that is gained as a whole is not a local gain, so that +8 or +13 does not relax the test.
+
+Every row reports the copy number at its breakends: `cn_ratio1` and `cn_ratio2` are the copy ratios of the segment on
+the kept side of the breakend (two bins away from it, so that a breakend a bin off the boundary is not missed), and
+`cn_step1`, `cn_step2` the log2 of that segment relative to the segment on the lost side. A deletion has a
+positive step at both breakends, a duplication a negative one at both.
+
 ### Layers of the matrix-only candidates
 
 - `matrix_only`: the primary candidates.
+- `matrix_cnv`: a primary candidate that only the copy-number layer proposed (no scan of the matrix found it).
+  Counted and ranked with `matrix_only` (`--outRanked`).
 - `matrix_secondary`: a weaker candidate inside the derivative block of a stronger `both` or `matrix_only` event.
   An inserted segment contacts the whole receiving chromosome arm with distance decay, so many bin boundaries of the
   enriched block look like corners. The events are ordered by `score`, then `read support`, then position, so the
@@ -179,7 +252,9 @@ A header line and `#` comment lines (version, matrices, resolutions, thresholds)
 `side1`, `chrom2`, `pos2`, `side2`, `type`, `size` (NA in trans), `support_dedup`, `partners1`, `partners2`, `layer`,
 `position_precision` (`bp` or the bin size), then per resolution `oe_pred_R`, `oe_adj_max_R`, `oe_opp_R`, `ratio_R`, `spread_R`, `z_R`, `p_R`, `q_R` (of s), `rho_R`, `status_R`, then `nearest_read_junction`,
 `nearby_junctions` (the number of other rows within two coarse bins at both breakends, to explain a neighbour that
-enriches an adjacent quadrant), `score`, `artefact_blacklist`, `end_distance`, `secondary_of` and the pass-through columns of the input. The rows are sorted by
+enriches an adjacent quadrant), `score`, `artefact_blacklist`, `end_distance`, `secondary_of`, `discovery_resolution`
+(the resolution of the scan that proposed a matrix candidate; NA for read junctions), `cn_ratio1`, `cn_ratio2`,
+`cn_step1`, `cn_step2` (NA without the layer) and the pass-through columns of the input. The rows are sorted by
 the chromosome order of the matrix and the position. The type of a matrix-only event is `interchromosomal`,
 `deletion_like` (L-R with A < B), `duplication_like` (R-L) or `inversion_like` (L-L, R-R).
 
@@ -201,3 +276,19 @@ in which the coarse bins give several orientations similar statistics. Three thi
   and a corner of the other orientation whose predicted quadrant overlaps it is a flank.
 - Band scan (`--bandMaxDistance`): off by default, because its calls are not specific enough.
 
+
+## Copy-number layer and extra resolutions: measured
+
+U-937 (hg19, Arima, nanopore reads as truth, calls scored by reads that span both breakends, padding 100 kb):
+without the layers 7 of 20 `matrix_only` calls are supported and the combined `both` + `matrix_only` calls recover
+23 of 46 validated junctions; with the defaults 8 of 22 `matrix_only` and 4 of 9 `matrix_cnv` calls are supported
+and the combined calls recover 27 of 48. At the default proposal threshold of 4 the 25 kb and 50 kb scans add no validated
+junction to the copy-number layer (27 of 47 without them). At 3 an earlier configuration reached 31 of 49, with twice
+as many `matrix_only` calls (65 instead of 31). The junction chr1:88.85 Mb -
+chr5:132.50 Mb, which the 10 kb decay test rejected, is called by the layer at chr1:88.85 Mb and chr5:132.51 Mb. On a
+simple karyotype (MOLM-13) the layer reports the gain of chromosome 8 (copy ratio 2.2) and of chromosome 13
+(1.2 with a loss of the short arm), and the calls that touch these chromosomes are unchanged. On the heavily
+rearranged K562 genome the layer proposes several hundred boundary pairs and none of them matches the truth list:
+the coverage of such a genome has many steps, and the corner test at 10 kb does not separate them. The layer is
+therefore off by default and switched on with `--cnv`; the numbers above for U-937 and MOLM-13 are with `--cnv`. The layers do not recover the chr15 cluster of U-937, whose breakends are not
+steps of the coverage.

@@ -41,13 +41,30 @@ struct Options {
     std::int64_t secondary_window = 10000000;  // derivative block of an event: its predicted quadrant up to this far; 0 off
     std::string exclude_junctions;  // BEDPE panel of normals: matching events are artefacts
     std::string weight_column = "weight";
+    // Extra resolutions of the cis discovery (a windowed scan of all corners of a chromosome, calibrated like the coarse
+    // scan); their candidates are refined at the finest resolution. Those that the matrix lacks are left out. 0 entries: none.
+    std::vector<std::int64_t> discovery_resolutions = {25000, 50000};
+    double discovery_proposal_z = 4;  // like proposalZ for the scans of the extra resolutions (0: calibrated corners only)
+    // Copy-number layer: the raw coverage at cnv_resolution (the available resolution closest to it) is segmented and every
+    // segment boundary is a candidate breakend.
+    bool cnv = true;
+    std::int64_t cnv_resolution = 50000;
+    double cnv_penalty = 6.0;      // penalty of a segment in units of sigma^2 ln(n)
+    double cnv_min_step = 0.5;     // smallest step (log2) between neighbouring segments
+    std::int64_t cnv_min_bins = 5;
+    bool cnv_anchored = false;     // also the corners with one breakend at a boundary and the other anywhere on the chromosome (cis)
+    double cnv_min_z = 8.0;        // Poisson z of the raw counts of the predicted quadrant of a boundary pair
+    double cnv_gain_log2 = 0.3;    // a breakend that keeps a segment this far (log2) above the genome and above its chromosome is a local gain; two of them need no decay
+    double cnv_rescue_coverage = 0.15;  // masked bins with this fraction of the median coverage are used with coverage weights
     unsigned threads = 4;
 };
 
 struct Result {
     std::string tsv;
     std::string bedpe;
-    std::string ranked;  // the matrix_only rows, by score
+    std::string ranked;  // the matrix_only and matrix_cnv rows, by score
+    std::string copy_ratio;  // BEDGRAPH of the copy-number segments; empty without the layer
+    std::size_t matrix_cnv = 0;           // candidates that only the copy-number layer proposed
     std::size_t read_junctions = 0;      // scored read junctions
     std::size_t skipped_junctions = 0;   // below min support or unknown chromosome handled in the table
     std::size_t both = 0;
