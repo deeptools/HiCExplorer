@@ -82,10 +82,17 @@ struct DedupKey {
 // Dedup key of a split read from its segments in read order (non-empty).
 [[nodiscard]] DedupKey molecule_ends(const std::vector<Segment>& segments);
 
+// Evidence on how unambiguous the read is placed, filled only when the caller is
+// asked for it (hicFindJunctions --uniqueness): the smaller MAPQ of the two pieces,
+// the number of alternative placements (XA tag) of the primary record, and the
+// DUST score of the more repetitive piece times three (saturating at 255).
 struct JunctionObservation {
     BreakendPair junction;
     DedupKey dedup;
     std::int32_t gap = 0;
+    std::uint8_t mapq_min = 0;
+    std::uint8_t xa_count = 0;
+    std::uint8_t dust3 = 0;
 };
 
 struct JunctionCluster {
@@ -95,6 +102,12 @@ struct JunctionCluster {
     std::int32_t gap = 0;             // most frequent gap
     std::int32_t partners_first = 0;  // clusters sharing the breakend's 50 bp bin
     std::int32_t partners_second = 0;
+    // Uniqueness evidence of the members (observations, duplicates included); zero
+    // unless the observations carry it.
+    std::int32_t mapq_best = 0;       // largest per-read minimum MAPQ of the two pieces
+    std::int32_t xa_reads = 0;        // members whose primary record has XA alternatives
+    std::int32_t dust3_sum = 0;       // sum of the per-read DUST scores times three
+    std::int32_t unique_reads = 0;    // members without XA alternatives and with minimum MAPQ >= unique_mapq
 };
 
 // Groups observations of one chromosome pair and one pair of sides whose two
@@ -103,7 +116,8 @@ struct JunctionCluster {
 // first occurrence of their (chrom, side, chrom, side) key in `observations`,
 // inside a key from the lowest position. Partner counts are not filled.
 [[nodiscard]] std::vector<JunctionCluster> cluster_junctions(
-    const std::vector<JunctionObservation>& observations, std::int32_t tolerance);
+    const std::vector<JunctionObservation>& observations, std::int32_t tolerance,
+    std::int32_t unique_mapq = 30);
 
 // Clusters with their members, for tools that need to know which observations
 // formed a call (hicMoleculeWalks).

@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <atomic>
+#include <cmath>
 #include <cstdlib>
 #include <memory>
 #include <stdexcept>
@@ -11,6 +12,7 @@
 #include "hicx/sv/alignment.hpp"
 #include "hicx/sv/clip_realign.hpp"
 #include "hicx/sv/enzyme.hpp"
+#include "hicx/sv/junction_annotation.hpp"
 #include "hicx/sv/reference.hpp"
 
 namespace hicx::sv {
@@ -113,6 +115,27 @@ void primary_of(Worker& w, const Context& ctx, PrimaryAlignment& primary, std::s
     sa = text != nullptr ? std::string_view(text) : std::string_view();
 }
 
+std::uint8_t xa_alternatives(const BamRecord& record) {
+    const char* xa = record.tag_z("XA");
+    if (xa == nullptr) {
+        return 0;
+    }
+    int n = 0;
+    for (const char* p = xa; *p != '\0'; ++p) {
+        n += *p == ';';
+    }
+    return static_cast<std::uint8_t>(std::min(n, 255));
+}
+
+// DUST score times three of the read piece, 0 when the piece is not inside the sequence.
+std::uint8_t piece_dust3(const std::string& seq, const Segment& s) {
+    if (s.qs < 0 || s.qe > static_cast<std::int32_t>(seq.size()) || s.qe <= s.qs) {
+        return 0;
+    }
+    const double score = dust_score(seq.data() + s.qs, static_cast<std::size_t>(s.qe - s.qs));
+    return static_cast<std::uint8_t>(std::min(255.0, std::floor(score * 3.0 + 0.5)));
+}
+
 void run_split_task(const Context& ctx, const Task& task, TaskOutput& out) {
     Worker& w = worker_for(ctx);
     const Region& region = ctx.regions[task.region];
@@ -161,8 +184,13 @@ void run_split_task(const Context& ctx, const Task& task, TaskOutput& out) {
                 ++cnt.junction_trivial;
                 continue;
             }
-            out.observations.push_back(JunctionObservation{canonical_pair(be_a, be_b),
-                                                           molecule_ends(ps), b.qs - a.qe});
+            JunctionObservation observation{canonical_pair(be_a, be_b), molecule_ends(ps), b.qs - a.qe};
+            if (ctx.options->annotation.uniqueness) {
+                observation.mapq_min = static_cast<std::uint8_t>(std::min<std::int32_t>(255, std::min(a.mapq, b.mapq)));
+                observation.xa_count = xa_alternatives(w.record);
+                observation.dust3 = std::max(piece_dust3(w.seq, a), piece_dust3(w.seq, b));
+            }
+            out.observations.push_back(observation);
             ++cnt.junction_genomic;
         }
     }
@@ -357,7 +385,7 @@ JunctionCallResult call_junctions(const JunctionCallOptions& options) {
         }
     }
 
-    std::vector<JunctionCluster> clusters = cluster_junctions(observations, options.cluster_distance);
+    std::vector<JunctionCluster> clusters = cluster_junctions(observations, options.cluster_distance, options.annotation.unique_mapq);
     count_partners(clusters);
     result.clusters = clusters.size();
     for (const JunctionCluster& c : clusters) {
@@ -369,6 +397,27 @@ JunctionCallResult call_junctions(const JunctionCallOptions& options) {
                      [](const JunctionCluster& a, const JunctionCluster& b) {
                          return a.support_dedup > b.support_dedup;
                      });
+    if (options.annotation.any()) {
+        const JunctionAnnotator annotator(options.annotation);
+        result.extra_columns = annotator.columns();
+        for (const JunctionCluster& c : result.calls) {
+            CallView view;
+            view.chrom1 = result.chroms->name(c.junction.first.chrom);
+            view.chrom2 = result.chroms->name(c.junction.second.chrom);
+            view.pos1 = c.junction.first.pos;
+            view.pos2 = c.junction.second.pos;
+            view.side1 = c.junction.first.side;
+            view.side2 = c.junction.second.side;
+            view.support = c.support_dedup;
+            view.support_reads = c.support_reads;
+            view.has_uniqueness = options.annotation.uniqueness;
+            view.mapq_best = c.mapq_best;
+            view.xa_reads = c.xa_reads;
+            view.unique_reads = c.unique_reads;
+            view.dust3_sum = c.dust3_sum;
+            result.extra_values.push_back(annotator.annotate(view));
+        }
+    }
     // The calling thread took part in the work and keeps a thread_local worker;
     // drop its file handles now that the run is over.
     Worker& caller = thread_worker();
@@ -389,14 +438,26 @@ std::string format_junction_table(const JunctionCallResult& result) {
         out += name + "=" + std::to_string(value);
     }
     out += "\nchrom1\tpos1\tside1\tchrom2\tpos2\tside2\ttype\tsupport_dedup\tsupport_reads\tgap\t"
-           "partners1\tpartners2\n";
+           "partners1\tpartners2";
+    for (const std::string& name : result.extra_columns) {
+        out += '\t' + name;
+    }
+    out += '\n';
+    std::size_t row = 0;
     for (const JunctionCluster& c : result.calls) {
         out += result.chroms->name(c.junction.first.chrom) + '\t' + std::to_string(c.junction.first.pos) +
                '\t' + c.junction.first.side + '\t' + result.chroms->name(c.junction.second.chrom) + '\t' +
                std::to_string(c.junction.second.pos) + '\t' + c.junction.second.side + '\t' +
                junction_type_name(classify(c.junction)) + '\t' + std::to_string(c.support_dedup) + '\t' +
                std::to_string(c.support_reads) + '\t' + std::to_string(c.gap) + '\t' +
-               std::to_string(c.partners_first) + '\t' + std::to_string(c.partners_second) + '\n';
+               std::to_string(c.partners_first) + '\t' + std::to_string(c.partners_second);
+        if (row < result.extra_values.size()) {
+            for (const std::string& value : result.extra_values[row]) {
+                out += '\t' + value;
+            }
+        }
+        out += '\n';
+        ++row;
     }
     return out;
 }
