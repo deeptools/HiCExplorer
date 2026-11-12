@@ -156,7 +156,7 @@ const std::string kSvHeader =
     "id\tchrom1\tpos1\tside1\tchrom2\tpos2\tside2\ttype\tsize\tsupport_dedup\tpartners1\tpartners2\tlayer\t"
     "position_precision\toe_pred_25000\toe_adj_max_25000\toe_opp_25000\tz_25000\trho_25000\tstatus_25000\t"
     "oe_pred_100000\toe_adj_max_100000\toe_opp_100000\tz_100000\trho_100000\tstatus_100000\t"
-    "nearest_read_junction\tcomment\n";
+    "nearest_read_junction\tcomment\tconfidence\n";
 
 void write_tables(const std::string& dir) {
     std::ofstream sv(dir + "/svs.tsv");
@@ -164,21 +164,21 @@ void write_tables(const std::string& dir) {
     const std::string stats = "4.1\t1.0\t0.9\t22.5\t-0.4\tsupported\t3.2\t1.1\t1.0\t12.0\t-0.3\tsupported\t";
     const std::string none = "NA\tNA\tNA\tNA\tNA\tNA\tNA\tNA\tNA\tNA\tNA\tNA\t";
     sv << "t_long_name_ins_11_9\tchr1\t3000000\tL\tchr2\t2000000\tR\tinterchromosomal\tNA\t40\t5\t7\tboth\tbp\t"
-       << stats << "NA\tx\n";
+       << stats << "NA\tx\thigh\n";
     sv << "m_only\tchr2\t3500000\tR\tchr3\t1000000\tL\tinterchromosomal\tNA\tNA\tNA\tNA\tmatrix_only\t100000\t"
-       << stats << "NA\tchr2:3500100:R-chr3:999900:L:2\n";
+       << stats << "NA\tchr2:3500100:R-chr3:999900:L:2\t.\n";
     sv << "del3M\tchr1\t1500000\tL\tchr1\t4500000\tR\tdeletion-like\t3000000\t25\t3\t3\tboth\tbp\t" << stats
-       << "NA\ty\n";
+       << "NA\ty\thigh\n";
     sv << "del300k\tchr3\t1000000\tL\tchr3\t1300000\tR\tdeletion-like\t300000\t12\t2\t2\tread_only\tbp\t" << none
-       << "NA\tz\n";
+       << "NA\tz\thigh\n";
     sv << "del500bp\tchr3\t3000000\tL\tchr3\t3000500\tR\tdeletion-like\t500\t14\t1\t1\tread_only\tbp\t" << none
-       << "NA\tw\n";
+       << "NA\tw\tlow\n";
     sv << "elsewhere\tchrZ\t100\tL\tchr1\t200\tR\tinterchromosomal\tNA\t9\t1\t1\tread_only\tbp\t" << none
-       << "NA\tv\n";
+       << "NA\tv\thigh\n";
     sv << "excl\tchr2\t4000000\tL\tchr3\t3500000\tR\tinterchromosomal\tNA\t30\t1\t1\tread_only\tbp\t" << none
-       << "NA\tu\n";
+       << "NA\tu\thigh\n";
     sv << "manypartners\tchr1\t5000000\tL\tchr3\t3900000\tR\tinterchromosomal\tNA\t30\t9\t9\tread_only\tbp\t"
-       << none << "NA\tt\n";
+       << none << "NA\tt\thigh\n";
     std::ofstream bed(dir + "/exclude.bed");
     bed << "chr2\t3999000\t4001000\n";
     std::ofstream small(dir + "/small.tsv");
@@ -288,6 +288,19 @@ TEST_CASE("hicPlotSV draws the events of a synthetic matrix in the order of the 
     CHECK(by_id.at("manypartners")[14] == "excluded_region");  // by the second BED file
     CHECK(by_id.at("manypartners")[16] == "excluded_region");
     CHECK(rows[1][15] == "yes");
+    // --hideLowConfidence takes the read junction flagged 'low' out of the pages (only del500bp is)
+    const std::string out_low = dir + "/out_low";
+    fs::remove_all(out_low);
+    REQUIRE(run_tool(dir, out_low, 2, "--hideLowConfidence") == 0);
+    const auto rows_low = read_tsv(out_low + "/events.tsv");
+    bool seen_low = false;
+    for (const auto& row : rows_low) {
+        if (row.size() > 14 && row[1] == "del500bp") {
+            seen_low = true;
+            CHECK(row[14] == "below_filter");
+        }
+    }
+    CHECK(seen_low);
     fs::path itd_file;
     for (const auto& entry : fs::directory_iterator(out1 + "/events")) {
         if (entry.path().filename().string().rfind("small_", 0) == 0) itd_file = entry.path();
