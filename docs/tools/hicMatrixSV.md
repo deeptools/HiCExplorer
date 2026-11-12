@@ -276,3 +276,18 @@ in which the coarse bins give several orientations similar statistics. Three thi
   and a corner of the other orientation whose predicted quadrant overlaps it is a flank.
 - Band scan (`--bandMaxDistance`): off by default, because its calls are not specific enough.
 
+
+## Copy-number layer and extra resolutions: measured
+
+U-937 (hg19, Arima, nanopore reads as truth, calls scored by reads that span both breakends, padding 100 kb):
+without the layers 7 of 20 `matrix_only` calls are supported and the combined `both` + `matrix_only` calls recover
+23 of 46 validated junctions; with the defaults 8 of 22 `matrix_only` and 4 of 9 `matrix_cnv` calls are supported
+and the combined calls recover 27 of 48. The 25 kb and 50 kb scans alone add one supported call at the proposal
+threshold of 4 (31 of 49 at 3, which doubles the number of `matrix_only` calls). The junction chr1:88.85 Mb -
+chr5:132.50 Mb, which the 10 kb decay test rejected, is called by the layer at chr1:88.85 Mb and chr5:132.51 Mb. On a
+simple karyotype (MOLM-13) the layer reports the gain of chromosome 8 (copy ratio 2.2) and of chromosome 13
+(1.2 with a loss of the short arm), and the calls that touch these chromosomes are unchanged. On the heavily
+rearranged K562 genome the layer proposes several hundred boundary pairs and none of them matches the truth list:
+the coverage of such a genome has many steps, and the corner test at 10 kb does not separate them. Use
+`--noCnv` for samples like that. The layers do not recover the chr15 cluster of U-937, whose breakends are not
+steps of the coverage.
