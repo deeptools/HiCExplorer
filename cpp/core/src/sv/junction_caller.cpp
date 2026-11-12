@@ -411,6 +411,7 @@ JunctionCallResult call_junctions(const JunctionCallOptions& options) {
             view.support = c.support_dedup;
             view.support_reads = c.support_reads;
             view.has_uniqueness = options.annotation.uniqueness;
+            view.has_anchor_evidence = options.annotation.uniqueness;
             view.mapq_best = c.mapq_best;
             view.xa_reads = c.xa_reads;
             view.unique_reads = c.unique_reads;

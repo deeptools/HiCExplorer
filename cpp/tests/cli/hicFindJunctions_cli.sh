@@ -63,7 +63,7 @@ common=(-b "$bam" -r "$ref" --enzyme arima --clipWindow 20000 --minSupport 1 --l
 for threads in 1 4; do
     "$tool" "${common[@]}" -o "$work/ann_t$threads.tsv" --threads $threads --chunkSize 3000 \
         --uniqueness --repeatBed "$work/rmsk.bed" --panelOfNormals "$work/panel.tsv" \
-        --repeatBothMinSupport 10 2> "$work/err.txt"
+        --anchorReads 1000 --ponLowConfidence 2> "$work/err.txt"
 done
 expect "annotated output is byte identical for 1 and 4 threads" cmp -s "$work/ann_t1.tsv" "$work/ann_t4.tsv"
 header=$(sed -n 2p "$work/ann_t1.tsv" | cut -f13- | tr '\t' ' ')
@@ -79,13 +79,14 @@ values() {
 expect "repeat-repeat call is low confidence" test "$(values "$work/ann_t1.tsv" 19999 20500 17 18 19 22 23)" = "Alu L1 both low repeat_both"
 expect "a panel match within the tolerance is pon_recurrent" test "$(values "$work/ann_t1.tsv" 18390 18786 20 21 22 23)" = "1 yes low pon"
 expect "a panel call 2 kb away does not match" test "$(values "$work/ann_t1.tsv" 20300 20872 21)" = "no"
-"$tool" "${common[@]}" -o "$work/ann_rescue.tsv" --threads 2 --repeatBed "$work/rmsk.bed" --repeatBothMinSupport 8 2> "$work/err.txt"
+"$tool" "${common[@]}" -o "$work/ann_rescue.tsv" --threads 2 --repeatBed "$work/rmsk.bed" --rescueSupport 8 2> "$work/err.txt"
 expect "enough molecules rescue a repeat-repeat call" test "$(values "$work/ann_rescue.tsv" 19999 20500 16 17)" = "high ."
 "$tool" --annotateTable "$work/ann_rescue.tsv.none" -o "$work/x.tsv" --repeatBed "$work/rmsk.bed" 2> "$work/err.txt"
 expect "a missing table is refused" test $? -ne 0
-"$tool" "${common[@]}" -o "$work/ann_noU.tsv" --threads 2 --repeatBed "$work/rmsk.bed" --panelOfNormals "$work/panel.tsv" --repeatBothMinSupport 10 2> "$work/err.txt"
+"$tool" "${common[@]}" -o "$work/ann_noU.tsv" --threads 2 --repeatBed "$work/rmsk.bed" --panelOfNormals "$work/panel.tsv" --anchorReads 1000 2> "$work/err.txt"
 "$tool" "${common[@]}" -o "$work/plain.tsv" --threads 2 2> "$work/err.txt"
-"$tool" --annotateTable "$work/plain.tsv" -o "$work/ann_table.tsv" --repeatBed "$work/rmsk.bed" --panelOfNormals "$work/panel.tsv" --largeEvent 300 --repeatBothMinSupport 10 2> "$work/err.txt"
+"$tool" --annotateTable "$work/plain.tsv" -o "$work/ann_table.tsv" --repeatBed "$work/rmsk.bed" --panelOfNormals "$work/panel.tsv" --largeEvent 300 --anchorReads 1000 2> "$work/err.txt"
+expect "pon_recurrent alone is a flag, not a filter" test "$(values "$work/ann_noU.tsv" 18390 18786 16 17 18)" = "1 yes high"
 expect "table-only mode equals the BAM mode" cmp -s "$work/ann_noU.tsv" "$work/ann_table.tsv"
 
 cp "$bam" "$work/noindex.bam"

@@ -34,7 +34,8 @@ const char* const kUsage =
     "                        [--repeatBed BED] [--repeatClasses CLASS [CLASS ...]]\n"
     "                        [--repeatWindow BP] [--panelOfNormals TSV [TSV ...]]\n"
     "                        [--ponTolerance BP] [--ponMinSupport N] [--largeEvent BP]\n"
-    "                        [--repeatBothMinSupport N] [--repeatBothMinUnique N]\n"
+    "                        [--anchorMapq MAPQ] [--anchorReads N] [--rescueSupport N]\n"
+    "                        [--ponMinLibraries N] [--ponLowConfidence]\n"
     "                        [--help] [--version]\n";
 
 const char* const kHelp =
@@ -108,11 +109,15 @@ const char* const kHelp =
     "                        (Default: 2).\n"
     "  --largeEvent BP       Confidence is given to interchromosomal calls and to calls\n"
     "                        at least this far apart; others get '.'. (Default: 1000000).\n"
-    "  --repeatBothMinSupport N\n"
-    "                        A call with repeats at both breakends is low confidence\n"
-    "                        unless it has at least N molecules ...\n"
-    "  --repeatBothMinUnique N\n"
-    "                        ... or (with --uniqueness) at least N unambiguous reads.\n"
+    "  --anchorMapq MAPQ, --anchorReads N\n"
+    "                        A call with a repeat at one or both breakends is low\n"
+    "                        confidence unless it has unique anchors: mapq_best >=\n"
+    "                        MAPQ and unique_reads >= N (needs --uniqueness, or a table\n"
+    "                        with these columns). (Default: 50 and 5).\n"
+    "  --rescueSupport N     Also keep a repeat call with at least N molecules (0: off).\n"
+    "  --ponMinLibraries N   Panel libraries needed for pon_recurrent. (Default: 1).\n"
+    "  --ponLowConfidence    pon_recurrent calls are low confidence (reason pon). By\n"
+    "                        default pon_recurrent is a flag only.\n"
     "  --help, -h            show this help message and exit\n"
     "  --version             show program's version number and exit\n"
     "\n"
@@ -123,7 +128,7 @@ const char* const kHelp =
     "or two for a genomic breakend, many for ligation and repeat hubs). The first line\n"
     "lists the read counts of the filters. With --repeatBed, --panelOfNormals or\n"
     "--uniqueness the columns named above follow, then confidence (high or low for large\n"
-    "events, '.' otherwise) and filter_reason (pon, repeat_both). The columns of the\n"
+    "events, '.' otherwise; with --repeatBed or --panelOfNormals) and filter_reason (repeat_one, repeat_both, pon). The columns of the\n"
     "table without these options are unchanged.\n";
 
 }  // namespace
@@ -157,8 +162,11 @@ int main(int argc, char** argv) {
     optional.add({"--ponTolerance"}).type("int").default_value(1000).help("Breakend distance for a panel match.");
     optional.add({"--ponMinSupport"}).type("int").default_value(2).help("Minimum support of a panel call.");
     optional.add({"--largeEvent"}).type("int").default_value(1000000).help("Minimum distance of a large event.");
-    optional.add({"--repeatBothMinSupport"}).type("int").default_value(1000000).help("Molecules that rescue a repeat-repeat call.");
-    optional.add({"--repeatBothMinUnique"}).type("int").default_value(1000000).help("Unambiguous reads that rescue a repeat-repeat call.");
+    optional.add({"--anchorMapq"}).type("int").default_value(50).help("Unique anchors: minimum mapq_best.");
+    optional.add({"--anchorReads"}).type("int").default_value(5).help("Unique anchors: minimum unique_reads.");
+    optional.add({"--rescueSupport"}).type("int").default_value(0).help("Molecules that rescue a repeat call; 0 is off.");
+    optional.add({"--ponMinLibraries"}).type("int").default_value(1).help("Panel libraries needed for pon_recurrent.");
+    optional.add({"--ponLowConfidence"}).action(cli::Action::StoreTrue).help("pon_recurrent calls are low confidence.");
     optional.add({"--enzyme"})
         .choices({"arima", "mboi", "dpnii", "nlaiii", "hindiii", "none"})
         .default_value("arima")
@@ -196,10 +204,13 @@ int main(int argc, char** argv) {
     an.pon_tolerance = static_cast<std::int32_t>(ns.integer("ponTolerance"));
     an.pon_min_support = static_cast<std::int32_t>(ns.integer("ponMinSupport"));
     an.large_bp = ns.integer("largeEvent");
-    an.both_min_support = static_cast<std::int32_t>(ns.integer("repeatBothMinSupport"));
-    an.both_min_unique = static_cast<std::int32_t>(ns.integer("repeatBothMinUnique"));
+    an.anchor_mapq = static_cast<std::int32_t>(ns.integer("anchorMapq"));
+    an.anchor_reads = static_cast<std::int32_t>(ns.integer("anchorReads"));
+    an.rescue_support = static_cast<std::int32_t>(ns.integer("rescueSupport"));
+    an.pon_min_libraries = static_cast<std::int32_t>(ns.integer("ponMinLibraries"));
+    an.pon_low = ns.flag("ponLowConfidence");
     if (ns.given("annotateTable")) {
-        if (an.uniqueness || !an.any()) {
+        if (an.uniqueness || (an.repeat_bed.empty() && an.panel.empty())) {
             std::fprintf(stderr, "hicFindJunctions: --annotateTable needs --repeatBed and/or --panelOfNormals and cannot add --uniqueness\n");
             return 2;
         }

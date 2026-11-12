@@ -16,11 +16,17 @@
 //                within `pon_tolerance` bp of a call of the panel, on the same sides,
 //                is pon_recurrent.
 //
-// confidence (only for large events: interchromosomal or at least `large_bp`
-// apart, "." otherwise) is "low" when the call is pon_recurrent, or when both
-// breakends lie in repeats and the junction is neither supported by at least
-// `both_min_support` molecules nor by at least `both_min_unique` reads with
-// unambiguous placement; "high" otherwise. filter_reason names the rule.
+// confidence (given with --repeatBed or --panelOfNormals, only for large events:
+// interchromosomal or at least `large_bp` apart, "." otherwise) is "low" when
+//   * a breakend lies in a repeat (repeat_context one or both) and the call has no
+//     unique anchors, i.e. not both mapq_best >= anchor_mapq and unique_reads >=
+//     anchor_reads (reason repeat_one / repeat_both), unless it has at least
+//     rescue_support molecules (off by default), or
+//   * pon_low is set and the call is pon_recurrent in at least pon_min_libraries
+//     panel libraries (reason pon),
+// and "high" otherwise. Without the uniqueness evidence (a table annotated without
+// the BAM and without mapq_best/unique_reads columns) a repeat call has no unique
+// anchors. The default thresholds were chosen on U-937 against nanopore reads.
 
 #ifndef HICX_SV_JUNCTION_ANNOTATION_HPP
 #define HICX_SV_JUNCTION_ANNOTATION_HPP
@@ -42,8 +48,11 @@ struct AnnotationOptions {
     bool uniqueness = false;                          // the caller fills the uniqueness evidence
     std::int32_t unique_mapq = 30;
     std::int64_t large_bp = 1'000'000;
-    std::int32_t both_min_support = 1'000'000;        // repeat-repeat calls need this many molecules ...
-    std::int32_t both_min_unique = 1'000'000;         // ... or this many unambiguous reads
+    std::int32_t anchor_mapq = 50;                    // unique anchors: best per-read minimum MAPQ ...
+    std::int32_t anchor_reads = 5;                    // ... and this many unambiguous reads
+    std::int32_t rescue_support = 0;                  // molecules that rescue a repeat call; 0: off
+    bool pon_low = false;                             // pon_recurrent calls are low confidence
+    std::int32_t pon_min_libraries = 1;
     [[nodiscard]] bool any() const { return !repeat_bed.empty() || !panel.empty() || uniqueness; }
 };
 
@@ -56,6 +65,7 @@ struct CallView {
     bool has_uniqueness = false;
     std::int32_t support_reads = 0;
     std::int32_t mapq_best = 0, xa_reads = 0, unique_reads = 0, dust3_sum = 0;
+    bool has_anchor_evidence = false;  // mapq_best and unique_reads are known (table: columns present)
 };
 
 class JunctionAnnotator {
@@ -79,10 +89,11 @@ class JunctionAnnotator {
     Impl* impl_;
 };
 
-// Annotates an existing junction table (the output of hicFindJunctions, without
-// annotation columns): the comment and header lines are kept, the columns of the
-// annotator are appended to the header and to every call. The uniqueness columns
-// are not available here (they need the reads). Throws std::runtime_error.
+// Annotates an existing junction table (the output of hicFindJunctions, with or
+// without the uniqueness columns): the comment and header lines are kept, the
+// repeat, panel and confidence columns are appended to the header and to every
+// call. mapq_best and unique_reads of the table are used for the confidence.
+// Throws std::runtime_error.
 [[nodiscard]] std::string annotate_junction_table(const std::string& path, const AnnotationOptions& options);
 
 // DUST score of a sequence (sum over triplets of c(c-1)/2 divided by the number of

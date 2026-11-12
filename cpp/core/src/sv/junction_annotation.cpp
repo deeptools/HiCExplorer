@@ -241,7 +241,9 @@ std::vector<std::string> JunctionAnnotator::columns() const {
     if (!o.panel.empty()) {
         out.insert(out.end(), {"pon_libs", "pon_recurrent"});
     }
-    out.insert(out.end(), {"confidence", "filter_reason"});
+    if (!o.repeat_bed.empty() || !o.panel.empty()) {
+        out.insert(out.end(), {"confidence", "filter_reason"});
+    }
     return out;
 }
 
@@ -271,9 +273,12 @@ std::vector<std::string> JunctionAnnotator::annotate(const CallView& c) const {
     bool recurrent = false;
     if (!o.panel.empty()) {
         const std::size_t libs = impl_->panel_libraries(c);
-        recurrent = libs > 0;
+        recurrent = libs >= static_cast<std::size_t>(std::max(1, o.pon_min_libraries));
         out.push_back(std::to_string(libs));
         out.push_back(recurrent ? "yes" : "no");
+    }
+    if (o.repeat_bed.empty() && o.panel.empty()) {
+        return out;
     }
     const bool large = c.chrom1 != c.chrom2 || std::llabs(c.pos2 - c.pos1) >= o.large_bp;
     if (!large) {
@@ -281,12 +286,16 @@ std::vector<std::string> JunctionAnnotator::annotate(const CallView& c) const {
         return out;
     }
     std::string reason;
-    if (recurrent) {
+    if (o.pon_low && recurrent) {
         reason = "pon";
     }
-    if (repeat_count == 2 && c.support < o.both_min_support &&
-        !(c.has_uniqueness && c.unique_reads >= o.both_min_unique)) {
-        reason += reason.empty() ? "repeat_both" : ";repeat_both";
+    if (repeat_count > 0) {
+        const bool anchors = c.has_anchor_evidence && c.mapq_best >= o.anchor_mapq && c.unique_reads >= o.anchor_reads;
+        const bool rescued = o.rescue_support > 0 && c.support >= o.rescue_support;
+        if (!anchors && !rescued) {
+            const char* name = repeat_count == 2 ? "repeat_both" : "repeat_one";
+            reason += reason.empty() ? name : std::string(";") + name;
+        }
     }
     out.push_back(reason.empty() ? "high" : "low");
     out.push_back(reason.empty() ? "." : reason);
@@ -300,6 +309,7 @@ std::string annotate_junction_table(const std::string& path, const AnnotationOpt
     text::LineReader reader(path);
     std::string line, out;
     bool header_seen = false;
+    int col_mapq = -1, col_unique = -1;
     while (reader.next(line)) {
         if (line.empty()) {
             continue;
@@ -312,6 +322,10 @@ std::string annotate_junction_table(const std::string& path, const AnnotationOpt
         if (!header_seen) {
             if (f[0] != "chrom1") {
                 throw std::runtime_error(path + ": the header line (chrom1, pos1, ...) is missing");
+            }
+            for (std::size_t k = 0; k < f.size(); ++k) {
+                if (f[k] == "mapq_best") col_mapq = static_cast<int>(k);
+                if (f[k] == "unique_reads") col_unique = static_cast<int>(k);
             }
             if (std::find(f.begin(), f.end(), "confidence") != f.end()) {
                 throw std::runtime_error(path + " is annotated already");
@@ -335,6 +349,12 @@ std::string annotate_junction_table(const std::string& path, const AnnotationOpt
         c.pos2 = std::atoll(f[4].c_str());
         c.side2 = f[5][0];
         c.support = std::atoi(f[7].c_str());
+        if (col_mapq >= 0 && col_unique >= 0 && f.size() > static_cast<std::size_t>(std::max(col_mapq, col_unique)) &&
+            f[static_cast<std::size_t>(col_mapq)] != "NA") {
+            c.has_anchor_evidence = true;
+            c.mapq_best = std::atoi(f[static_cast<std::size_t>(col_mapq)].c_str());
+            c.unique_reads = std::atoi(f[static_cast<std::size_t>(col_unique)].c_str());
+        }
         out += line;
         for (const std::string& value : annotator.annotate(c)) {
             out += '\t' + value;
