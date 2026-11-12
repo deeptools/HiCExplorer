@@ -14,7 +14,7 @@ usage: hicMatrixSV --matrix MATRIX [MATRIX ...] --outFileName OUTFILENAME
                    [--minEndDistance BP] [--secondaryWindow BP]
                    [--proposalZ Z] [--bandMaxDistance BP] [--bandProposalZ Z]
                    [--discoveryResolutions N [N ...]] [--discoveryProposalZ Z]
-                   [--noCnv] [--cnvResolution BP] [--cnvPenalty X] [--cnvMinStep X] [--cnvMinBins N]
+                   [--cnv] [--cnvResolution BP] [--cnvPenalty X] [--cnvMinStep X] [--cnvMinBins N]
                    [--cnvMinZ Z] [--cnvGainLog2 X] [--cnvRescueCoverage X] [--cnvAnchored]
                    [--outCopyRatio FILE] [--threads INT] [--help] [--version]
 ```
@@ -53,7 +53,7 @@ The output does not depend on `--threads`.
 | `--minSpread X` | A detected candidate needs this fraction of the rows and of the columns of its predicted quadrant above obs/exp 1.5 (default: 0.5). |
 | `--discoveryResolutions N [N ...]` | Extra resolutions of the cis discovery (default: 25000 50000; resolutions that the matrix lacks are left out; 0: none). They are not scored, so they add no columns. |
 | `--discoveryProposalZ Z` | As `--proposalZ` for the scans of the extra resolutions (default: 4; 0: calibrated corners only). |
-| `--noCnv` | Switch the copy-number layer off. |
+| `--cnv` | Switch the copy-number layer on (off by default; on heavily rearranged genomes it proposes many false corners). |
 | `--cnvResolution BP` | Resolution of the coverage segmentation, the closest available (default: 50000). |
 | `--cnvPenalty X`, `--cnvMinStep X`, `--cnvMinBins N` | Penalty of a segment in units of sigma^2 ln(n), smallest step between neighbouring segments (log2) and shortest segment in bins (defaults 6, 0.5, 5). |
 | `--cnvMinZ Z` | Smallest Poisson z of the raw counts of the predicted quadrant of a pair of boundaries (default: 8). |
@@ -289,6 +289,6 @@ chr5:132.50 Mb, which the 10 kb decay test rejected, is called by the layer at c
 simple karyotype (MOLM-13) the layer reports the gain of chromosome 8 (copy ratio 2.2) and of chromosome 13
 (1.2 with a loss of the short arm), and the calls that touch these chromosomes are unchanged. On the heavily
 rearranged K562 genome the layer proposes several hundred boundary pairs and none of them matches the truth list:
-the coverage of such a genome has many steps, and the corner test at 10 kb does not separate them. Use
-`--noCnv` for samples like that. The layers do not recover the chr15 cluster of U-937, whose breakends are not
+the coverage of such a genome has many steps, and the corner test at 10 kb does not separate them. The layer is
+therefore off by default and switched on with `--cnv`; the numbers above for U-937 and MOLM-13 are with `--cnv`. The layers do not recover the chr15 cluster of U-937, whose breakends are not
 steps of the coverage.

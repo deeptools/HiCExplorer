@@ -27,7 +27,7 @@ const char* const kUsage =
     "                   [--minEndDistance BP] [--secondaryWindow BP]\n"
     "                   [--minSpread X] [--proposalZ Z] [--bandMaxDistance BP] [--bandProposalZ Z]\n"
     "                   [--discoveryResolutions N [N ...]] [--discoveryProposalZ Z]\n"
-    "                   [--noCnv] [--cnvResolution BP] [--cnvPenalty X] [--cnvMinStep X] [--cnvMinBins N]\n"
+    "                   [--cnv] [--cnvResolution BP] [--cnvPenalty X] [--cnvMinStep X] [--cnvMinBins N]\n"
     "                   [--cnvMinZ Z] [--cnvGainLog2 X] [--cnvRescueCoverage X] [--cnvAnchored]\n"
     "                   [--outCopyRatio FILE] [--threads INT] [--help] [--version]\n";
 
@@ -131,7 +131,8 @@ const char* const kHelp =
     "  --discoveryProposalZ Z\n"
     "                        Like --proposalZ for these scans; the finest resolution decides.\n"
     "                        (Default: 4, 0 calibrated corners only).\n"
-    "  --noCnv               Switch the copy-number layer off.\n"
+    "  --cnv                 Switch the copy-number layer on (off by default; on heavily\n"
+    "                        rearranged genomes it proposes many false corners).\n"
     "  --cnvResolution BP    Resolution of the coverage segmentation (the closest available).\n"
     "                        The raw row sums of the matrix, masked bins included, are\n"
     "                        segmented per chromosome by penalised least squares; the boundaries\n"
@@ -202,7 +203,7 @@ int main(int argc, char** argv) {
     optional.add({"--discoveryResolutions"}).nargs("+").type("int").help("Extra resolutions of the cis discovery (0: none).");
     optional.add({"--discoveryProposalZ"}).type("float").default_value(4.0).help("Like --proposalZ for the scans of the extra discovery resolutions.");
     optional.add({"--cnvAnchored"}).action(cli::Action::StoreTrue).help("Also test the corners with one copy-number boundary and the other breakend anywhere on the chromosome (cis).");
-    optional.add({"--noCnv"}).action(cli::Action::StoreTrue).help("Switch the copy-number layer off.");
+    optional.add({"--cnv"}).action(cli::Action::StoreTrue).help("Switch the copy-number layer on (off by default; on heavily rearranged genomes it proposes many false corners).");
     optional.add({"--cnvResolution"}).type("int").default_value(std::int64_t{50000}).help("Resolution of the coverage segmentation (the closest available).");
     optional.add({"--cnvPenalty"}).type("float").default_value(6.0).help("Penalty of a segment in units of sigma^2 ln(n).");
     optional.add({"--cnvMinStep"}).type("float").default_value(0.5).help("Smallest step (log2) between neighbouring segments.");
@@ -240,7 +241,7 @@ int main(int argc, char** argv) {
     o.match_tolerance = ns.integer("matchTolerance");
     o.weight_column = ns.str("weightColumn");
     if (ns.given("discoveryResolutions")) o.discovery_resolutions = ns.integers("discoveryResolutions");
-    o.cnv = !ns.flag("noCnv");
+    o.cnv = ns.flag("cnv");
     o.cnv_anchored = ns.flag("cnvAnchored");
     o.discovery_proposal_z = ns.real("discoveryProposalZ");
     o.cnv_resolution = ns.integer("cnvResolution");
