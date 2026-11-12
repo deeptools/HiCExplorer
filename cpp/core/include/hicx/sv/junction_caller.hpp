@@ -25,6 +25,7 @@
 
 #include "hicx/sv/chrom_table.hpp"
 #include "hicx/sv/junction.hpp"
+#include "hicx/sv/junction_annotation.hpp"
 
 namespace hicx::sv {
 
@@ -38,6 +39,9 @@ struct JunctionCallOptions {
     std::int32_t min_support = 2;         // distinct molecules
     unsigned int threads = 4;
     std::int64_t chunk_bp = 8'000'000;
+    // Extra columns (repeat context, uniqueness, panel of normals, confidence); off by
+    // default, the table then has the twelve columns of the prototype.
+    AnnotationOptions annotation;
 };
 
 struct JunctionCallResult {
@@ -45,6 +49,8 @@ struct JunctionCallResult {
     std::map<std::string, std::int64_t> counters;  // name order, zero counters absent
     std::vector<JunctionCluster> calls;            // support filter applied, by decreasing support
     std::size_t clusters = 0;                      // before the support filter
+    std::vector<std::string> extra_columns;        // names of the annotation columns
+    std::vector<std::vector<std::string>> extra_values;  // per call, in the order of calls
 };
 
 [[nodiscard]] JunctionCallResult call_junctions(const JunctionCallOptions& options);

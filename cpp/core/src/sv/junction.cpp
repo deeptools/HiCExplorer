@@ -75,6 +75,7 @@ struct Entry {
     DedupKey dedup;
     std::int32_t gap;
     std::int32_t index = 0;  // position in the observations (single linkage order)
+    std::uint8_t mapq_min = 0, xa_count = 0, dust3 = 0;
     // (group, p1, p2, dedup, gap): the sort order of the items of a group.
     friend bool operator<(const Entry& a, const Entry& b) {
         return std::tie(a.group, a.p1, a.p2, a.dedup, a.gap) <
@@ -110,7 +111,7 @@ std::int32_t most_common(const std::vector<const Entry*>& group, Get get) {
 }  // namespace
 
 std::vector<JunctionCluster> cluster_junctions(const std::vector<JunctionObservation>& observations,
-                                               std::int32_t tolerance) {
+                                               std::int32_t tolerance, std::int32_t unique_mapq) {
     std::unordered_map<GroupKey, std::int32_t, GroupKeyHash> group_of;
     std::vector<GroupKey> keys;
     std::vector<Entry> entries;
@@ -123,10 +124,15 @@ std::vector<JunctionCluster> cluster_junctions(const std::vector<JunctionObserva
             found = group_of.emplace(key, static_cast<std::int32_t>(keys.size())).first;
             keys.push_back(key);
         }
-        entries.push_back(Entry{found->second, o.junction.first.pos, o.junction.second.pos, o.dedup, o.gap});
+        Entry entry{found->second, o.junction.first.pos, o.junction.second.pos, o.dedup, o.gap};
+        entry.mapq_min = o.mapq_min;
+        entry.xa_count = o.xa_count;
+        entry.dust3 = o.dust3;
+        entries.push_back(entry);
     }
     // Items equal in every compared field are interchangeable, so an unstable
-    // sort gives the same clusters.
+    // sort gives the same clusters (the uniqueness fields are summed over the
+    // members, so the order of members does not matter either).
     std::sort(entries.begin(), entries.end());
 
     std::vector<JunctionCluster> out;
@@ -178,6 +184,12 @@ std::vector<JunctionCluster> cluster_junctions(const std::vector<JunctionObserva
             c.support_dedup = static_cast<std::int32_t>(unique_end - molecules.begin());
             c.support_reads = static_cast<std::int32_t>(members.size());
             c.gap = most_common(members, [](const Entry& e) { return e.gap; });
+            for (const Entry* e : members) {
+                c.mapq_best = std::max<std::int32_t>(c.mapq_best, e->mapq_min);
+                c.xa_reads += e->xa_count > 0 ? 1 : 0;
+                c.dust3_sum += e->dust3;
+                c.unique_reads += (e->xa_count == 0 && e->mapq_min >= unique_mapq) ? 1 : 0;
+            }
             out.push_back(c);
         }
         begin = end;

@@ -71,7 +71,7 @@ const char* const kUsage =
     "                 [--smallVariants SMALLVARIANTS] [--genomeMatrix GENOMEMATRIX]\n"
     "                 [--sampleName SAMPLENAME] [--maxEvents MAXEVENTS]\n"
     "                 [--minSupport MINSUPPORT] [--genomeMinSupport N]\n"
-    "                 [--genomeMaxPartners N] [--genomeMaxEvents N]\n"
+    "                 [--genomeMaxPartners N] [--genomeMaxEvents N] [--hideLowConfidence]\n"
     "                 [--maxSmallEvents N] [--smallMinSupport N]\n"
     "                 [--itdMinLength N] [--excludeRegions BED [BED ...]]\n"
     "                 [--dpi DPI] [--threads THREADS]\n"
@@ -118,6 +118,8 @@ const char* const kHelp =
     "  --genomeMaxPartners N\n"
     "                        Genome wide pages show read_only events with at most this\n"
     "                        number of partners at either breakend (default: 3).\n"
+    "  --hideLowConfidence   Do not show read_only events whose confidence column (hicFindJunctions\n"
+    "                        --repeatBed) is 'low': repeat junctions without unique anchors.\n"
     "  --genomeMaxEvents N   Largest number of events drawn on the genome wide pages, by\n"
     "                        priority: layer both (by q and score, then support),\n"
     "                        matrix_only (by score, else o/e), read_only (by support).\n"
@@ -156,6 +158,7 @@ struct Arguments {
     std::int64_t max_events = 200;
     std::optional<double> min_support;
     double genome_min_support = 10;
+    bool hide_low_confidence = false;
     double genome_max_partners = 3;
     std::vector<std::string> exclude_regions;
     std::int64_t itd_min_length = 15;
@@ -203,6 +206,8 @@ Arguments parse_arguments(int argc, char** argv) {
     optional.add({"--minSupport"}).type("float").help(
         "Event pages for every event with at least this read support (unique molecules), "
         "layers both and matrix_only always. Default: the pages follow the genome page filter.");
+    optional.add({"--hideLowConfidence"}).action(cli::Action::StoreTrue).help(
+        "Do not show read_only events with confidence 'low' (repeat junctions without unique anchors).");
     optional.add({"--genomeMinSupport"}).type("float").default_value(10.0).help(
         "Genome wide pages (and, by default, event pages) show read_only events with at least this "
         "read support. Layers both and matrix_only are always included.");
@@ -249,6 +254,7 @@ Arguments parse_arguments(int argc, char** argv) {
     a.max_events = ns.integer("maxEvents");
     a.min_support = ns.opt_real("minSupport");
     a.genome_min_support = ns.real("genomeMinSupport");
+    a.hide_low_confidence = ns.flag("hideLowConfidence");
     a.genome_max_partners = ns.real("genomeMaxPartners");
     if (ns.given("excludeRegions")) a.exclude_regions = ns.strs("excludeRegions");
     a.itd_min_length = ns.integer("itdMinLength");
@@ -404,6 +410,7 @@ struct Event {
     std::string partners1, partners2;
     std::string layer = "read_only";
     std::string precision;
+    bool low_confidence = false;  // read junction flagged low by hicFindJunctions
     std::string nearest;
     std::vector<Stat> stats;
     bool small_table = false;  // from the small variant table
@@ -549,6 +556,7 @@ std::vector<Event> read_sv_events(const std::string& path) {
         if (layer == "matrix_secondary" || layer == "matrix_subtelomeric") continue;  // not events
         e.layer = (layer == "both" || layer == "matrix_only") ? layer : "read_only";
         e.precision = table.get(row, "position_precision");
+        e.low_confidence = table.get(row, "confidence") == "low";
         e.nearest = table.get(row, "nearest_read_junction");
         for (const auto& [res, shape] : stats_shape) {
             Stat s;
@@ -1590,7 +1598,8 @@ int main(int argc, char** argv) {
                 }
             }
             const bool high = e.layer != "read_only" ||
-                              ((std::isnan(e.support) || e.support >= args.genome_min_support) &&
+                              (!(args.hide_low_confidence && e.low_confidence) &&
+                               (std::isnan(e.support) || e.support >= args.genome_min_support) &&
                                (std::isnan(e.partners_max) || e.partners_max <= args.genome_max_partners));
             const bool small_ok = !e.small_table || std::isnan(e.support) || e.support >= args.small_min_support;
             e.genome = (e.small_table ? small_ok : high) && !e.excluded;

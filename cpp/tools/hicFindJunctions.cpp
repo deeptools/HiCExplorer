@@ -23,12 +23,19 @@ namespace {
 
 const char* const kUsage =
     "usage: hicFindJunctions --bam BAM --reference REFERENCE --outFileName OUTFILENAME\n"
+    "                        | --annotateTable TSV --outFileName OUTFILENAME\n"
     "                        [--enzyme {arima,arima4,mboi,dpnii,nlaiii,hindiii,none}]\n"
     "                        [--regions REGIONS [REGIONS ...]]\n"
     "                        [--clipWindow CLIPWINDOW]\n"
     "                        [--clusterDistance CLUSTERDISTANCE]\n"
     "                        [--minSupport MINSUPPORT] [--chunkSize CHUNKSIZE]\n"
     "                        [--threads THREADS]\n"
+    "                        [--uniqueness] [--uniqueMapq MAPQ]\n"
+    "                        [--repeatBed BED] [--repeatClasses CLASS [CLASS ...]]\n"
+    "                        [--repeatWindow BP] [--panelOfNormals TSV [TSV ...]]\n"
+    "                        [--ponTolerance BP] [--ponMinSupport N] [--largeEvent BP]\n"
+    "                        [--anchorMapq MAPQ] [--anchorReads N] [--rescueSupport N]\n"
+    "                        [--ponMinLibraries N] [--ponLowConfidence]\n"
     "                        [--help] [--version]\n";
 
 const char* const kHelp =
@@ -74,6 +81,43 @@ const char* const kHelp =
     "                        one task. The output does not depend on it. (Default: 8000000).\n"
     "  --threads THREADS, -t THREADS\n"
     "                        Number of threads to use. (Default: 4).\n"
+    "  --annotateTable TSV   Do not read a BAM: add the repeat and panel of normals columns\n"
+    "                        to an existing table of this tool (--bam and --reference\n"
+    "                        are not needed; --uniqueness is not available).\n"
+    "  --uniqueness          Add mapq_best (largest per-read minimum MAPQ of the two\n"
+    "                        pieces), xa_frac (fraction of reads whose primary record\n"
+    "                        has alternative placements, XA tag), unique_reads (reads\n"
+    "                        without alternatives and with minimum MAPQ >= --uniqueMapq)\n"
+    "                        and dust (low-complexity score of the more repetitive piece,\n"
+    "                        mean over reads; high is repetitive).\n"
+    "  --uniqueMapq MAPQ     MAPQ for unique_reads. (Default: 30).\n"
+    "  --repeatBed BED       Repeat annotation (rmsk BED, gz ok; chrom, start, end, name,\n"
+    "                        class, family). Adds repeat1, repeat2 (the selected class of\n"
+    "                        the nearest element within --repeatWindow of the breakend,\n"
+    "                        or '.') and repeat_context (none, one, both).\n"
+    "  --repeatClasses CLASS [CLASS ...]\n"
+    "                        Repeat families or classes (column 5 or 6 of the BED) that\n"
+    "                        count. (Default: L1 Alu SVA LTR Satellite).\n"
+    "  --repeatWindow BP     Distance of a breakend from an element. (Default: 300).\n"
+    "  --panelOfNormals TSV [TSV ...]\n"
+    "                        Junction tables of other, unrelated libraries. Adds pon_libs\n"
+    "                        (libraries with a call whose two breakends lie within\n"
+    "                        --ponTolerance, same chromosomes and sides) and\n"
+    "                        pon_recurrent (yes/no).\n"
+    "  --ponTolerance BP     (Default: 1000).\n"
+    "  --ponMinSupport N     Only panel calls with at least this many molecules count.\n"
+    "                        (Default: 2).\n"
+    "  --largeEvent BP       Confidence is given to interchromosomal calls and to calls\n"
+    "                        at least this far apart; others get '.'. (Default: 1000000).\n"
+    "  --anchorMapq MAPQ, --anchorReads N\n"
+    "                        A call with a repeat at one or both breakends is low\n"
+    "                        confidence unless it has unique anchors: mapq_best >=\n"
+    "                        MAPQ and unique_reads >= N (needs --uniqueness, or a table\n"
+    "                        with these columns). (Default: 50 and 5).\n"
+    "  --rescueSupport N     Also keep a repeat call with at least N molecules (0: off).\n"
+    "  --ponMinLibraries N   Panel libraries needed for pon_recurrent. (Default: 1).\n"
+    "  --ponLowConfidence    pon_recurrent calls are low confidence (reason pon). By\n"
+    "                        default pon_recurrent is a flag only.\n"
     "  --help, -h            show this help message and exit\n"
     "  --version             show program's version number and exit\n"
     "\n"
@@ -82,7 +126,10 @@ const char* const kHelp =
     "(distinct molecules), support_reads, gap (positive: inserted bases, negative:\n"
     "microhomology), partners1, partners2 (calls sharing the breakend's 50 bp bin; one\n"
     "or two for a genomic breakend, many for ligation and repeat hubs). The first line\n"
-    "lists the read counts of the filters.\n";
+    "lists the read counts of the filters. With --repeatBed, --panelOfNormals or\n"
+    "--uniqueness the columns named above follow, then confidence (high or low for large\n"
+    "events, '.' otherwise; with --repeatBed or --panelOfNormals) and filter_reason (repeat_one, repeat_both, pon). The columns of the\n"
+    "table without these options are unchanged.\n";
 
 }  // namespace
 
@@ -94,11 +141,9 @@ int main(int argc, char** argv) {
 
     cli::ArgumentGroup& required = parser.group("Required arguments");
     required.add({"--bam", "-b"})
-        .required()
         .input({"bam"})
         .help("Coordinate sorted and indexed BAM file of the Hi-C reads.");
     required.add({"--reference", "-r"})
-        .required()
         .input({"fasta"})
         .help("Indexed reference FASTA the reads were aligned to.");
     required.add({"--outFileName", "-o"})
@@ -107,6 +152,21 @@ int main(int argc, char** argv) {
         .help("Output table (tab separated).");
 
     cli::ArgumentGroup& optional = parser.group("Optional arguments");
+    optional.add({"--annotateTable"}).input({"tsv"}).help("Annotate an existing table instead of reading a BAM.");
+    optional.add({"--uniqueness"}).action(cli::Action::StoreTrue).help("Add the uniqueness columns.");
+    optional.add({"--uniqueMapq"}).type("int").default_value(30).help("MAPQ for unique_reads.");
+    optional.add({"--repeatBed"}).input({"bed"}).help("Repeat annotation (rmsk BED).");
+    optional.add({"--repeatClasses"}).nargs("+").help("Repeat families or classes that count.");
+    optional.add({"--repeatWindow"}).type("int").default_value(300).help("Distance of a breakend from a repeat.");
+    optional.add({"--panelOfNormals"}).nargs("+").input({"tsv"}).help("Junction tables of unrelated libraries.");
+    optional.add({"--ponTolerance"}).type("int").default_value(1000).help("Breakend distance for a panel match.");
+    optional.add({"--ponMinSupport"}).type("int").default_value(2).help("Minimum support of a panel call.");
+    optional.add({"--largeEvent"}).type("int").default_value(1000000).help("Minimum distance of a large event.");
+    optional.add({"--anchorMapq"}).type("int").default_value(50).help("Unique anchors: minimum mapq_best.");
+    optional.add({"--anchorReads"}).type("int").default_value(5).help("Unique anchors: minimum unique_reads.");
+    optional.add({"--rescueSupport"}).type("int").default_value(0).help("Molecules that rescue a repeat call; 0 is off.");
+    optional.add({"--ponMinLibraries"}).type("int").default_value(1).help("Panel libraries needed for pon_recurrent.");
+    optional.add({"--ponLowConfidence"}).action(cli::Action::StoreTrue).help("pon_recurrent calls are low confidence.");
     optional.add({"--enzyme"})
         .choices({"arima", "arima4", "mboi", "dpnii", "nlaiii", "hindiii", "none"})
         .default_value("arima")
@@ -134,6 +194,44 @@ int main(int argc, char** argv) {
 
     const cli::Namespace ns = parser.parse(argc, argv);
     hicx::sv::JunctionCallOptions options;
+    hicx::sv::AnnotationOptions& an = options.annotation;
+    an.uniqueness = ns.flag("uniqueness");
+    an.unique_mapq = static_cast<std::int32_t>(ns.integer("uniqueMapq"));
+    if (ns.given("repeatBed")) an.repeat_bed = ns.str("repeatBed");
+    if (ns.given("repeatClasses")) an.repeat_classes = ns.strs("repeatClasses");
+    an.repeat_window = static_cast<std::int32_t>(ns.integer("repeatWindow"));
+    if (ns.given("panelOfNormals")) an.panel = ns.strs("panelOfNormals");
+    an.pon_tolerance = static_cast<std::int32_t>(ns.integer("ponTolerance"));
+    an.pon_min_support = static_cast<std::int32_t>(ns.integer("ponMinSupport"));
+    an.large_bp = ns.integer("largeEvent");
+    an.anchor_mapq = static_cast<std::int32_t>(ns.integer("anchorMapq"));
+    an.anchor_reads = static_cast<std::int32_t>(ns.integer("anchorReads"));
+    an.rescue_support = static_cast<std::int32_t>(ns.integer("rescueSupport"));
+    an.pon_min_libraries = static_cast<std::int32_t>(ns.integer("ponMinLibraries"));
+    an.pon_low = ns.flag("ponLowConfidence");
+    if (ns.given("annotateTable")) {
+        if (an.uniqueness || (an.repeat_bed.empty() && an.panel.empty())) {
+            std::fprintf(stderr, "hicFindJunctions: --annotateTable needs --repeatBed and/or --panelOfNormals and cannot add --uniqueness\n");
+            return 2;
+        }
+        try {
+            const std::string text = hicx::sv::annotate_junction_table(ns.str("annotateTable"), an);
+            std::ofstream out(ns.str("outFileName"), std::ios::binary | std::ios::trunc);
+            out << text;
+            if (!out) {
+                std::fprintf(stderr, "hicFindJunctions: cannot write '%s'\n", ns.str("outFileName").c_str());
+                return 1;
+            }
+        } catch (const std::exception& error) {
+            std::fprintf(stderr, "hicFindJunctions: %s\n", error.what());
+            return 1;
+        }
+        return 0;
+    }
+    if (!ns.given("bam") || !ns.given("reference")) {
+        std::fprintf(stderr, "hicFindJunctions: --bam and --reference are required (or --annotateTable)\n");
+        return 2;
+    }
     options.bam = ns.str("bam");
     options.reference = ns.str("reference");
     options.enzyme = ns.str("enzyme");
