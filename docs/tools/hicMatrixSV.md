@@ -282,8 +282,9 @@ in which the coarse bins give several orientations similar statistics. Three thi
 U-937 (hg19, Arima, nanopore reads as truth, calls scored by reads that span both breakends, padding 100 kb):
 without the layers 7 of 20 `matrix_only` calls are supported and the combined `both` + `matrix_only` calls recover
 23 of 46 validated junctions; with the defaults 8 of 22 `matrix_only` and 4 of 9 `matrix_cnv` calls are supported
-and the combined calls recover 27 of 48. The 25 kb and 50 kb scans alone add one supported call at the proposal
-threshold of 4 (31 of 49 at 3, which doubles the number of `matrix_only` calls). The junction chr1:88.85 Mb -
+and the combined calls recover 27 of 48. At the default proposal threshold of 4 the 25 kb and 50 kb scans add no validated
+junction to the copy-number layer (27 of 47 without them). At 3 an earlier configuration reached 31 of 49, with twice
+as many `matrix_only` calls (65 instead of 31). The junction chr1:88.85 Mb -
 chr5:132.50 Mb, which the 10 kb decay test rejected, is called by the layer at chr1:88.85 Mb and chr5:132.51 Mb. On a
 simple karyotype (MOLM-13) the layer reports the gain of chromosome 8 (copy ratio 2.2) and of chromosome 13
 (1.2 with a loss of the short arm), and the calls that touch these chromosomes are unchanged. On the heavily
