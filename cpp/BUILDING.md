@@ -28,7 +28,7 @@ host (build time):
 | `libboost-headers` | >=1.85,<1.86 | Boost.Math special functions (`erfc`, `lgamma`, `digamma`, `ibeta`, `gamma_q`, `gamma_p_inv`) |
 | `libbigwig` (bioconda) | 0.4.8 | bigWig reading and writing |
 | `pybind11` | 2.13.6 | the Python extensions (`-DHICX_BUILD_PYTHON=ON`) |
-| `python` | >=3.10 | the Python extensions |
+| `python` | >=3.11,<3.13 | the Python extensions |
 | `doctest` | 2.4.11 | unit tests (`-DHICX_BUILD_TESTS=ON`, the default) |
 
 run:

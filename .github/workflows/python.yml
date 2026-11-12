@@ -26,7 +26,7 @@ jobs:
       fail-fast: false
       matrix:
         os: [ubuntu-24.04, ubuntu-24.04-arm, macos-15, macos-latest]
-        python: ['3.10', '3.11', '3.12']
+        python: ['3.11', '3.12']
     defaults:
       run:
         shell: bash -el {0}
