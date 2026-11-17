@@ -3,9 +3,11 @@
 #include <algorithm>
 #include <atomic>
 #include <cmath>
+#include <cstdio>
 #include <cstdlib>
 #include <memory>
 #include <stdexcept>
+#include <unordered_set>
 
 #include "hicx/bam_file.hpp"
 #include "hicx/parallel.hpp"
@@ -13,6 +15,7 @@
 #include "hicx/sv/clip_realign.hpp"
 #include "hicx/sv/enzyme.hpp"
 #include "hicx/sv/junction_annotation.hpp"
+#include "hicx/sv/microc.hpp"
 #include "hicx/sv/reference.hpp"
 
 namespace hicx::sv {
@@ -32,6 +35,7 @@ struct Counters {
     std::int64_t clip_ref_site = 0;
     std::int64_t clip_trivial = 0;
     std::int64_t junction_clip = 0;
+    std::int64_t records_primary = 0;  // --assay microc only
 };
 
 struct Region {
@@ -51,6 +55,9 @@ struct Task {
 struct TaskOutput {
     Counters counters;
     std::vector<JunctionObservation> observations;
+    std::vector<MicrocExtra> extras;   // --assay microc: parallel to observations
+    std::vector<ReadJoints> reads;     // --assay microc: split reads with at least one joint
+    std::vector<MateHit> hits;         // --assay microc, second pass
 };
 
 struct Context {
@@ -59,6 +66,8 @@ struct Context {
     const ChromTable* chroms;
     std::vector<Region> regions;
     std::uint64_t run_id;
+    bool microc = false;
+    const std::unordered_set<std::uint64_t>* mate_names = nullptr;
 };
 
 // Per thread handles, rebuilt when a new run starts.
@@ -136,6 +145,129 @@ std::uint8_t piece_dust3(const std::string& seq, const Segment& s) {
     return static_cast<std::uint8_t>(std::min(255.0, std::floor(score * 3.0 + 0.5)));
 }
 
+
+// A joint passes when both pieces are long enough and confidently placed.
+bool passes_quality(const Segment& a, const Segment& b) {
+    return a.query_length() >= kMinPieceLength && b.query_length() >= kMinPieceLength &&
+           a.mapq >= kMinMappingQuality && b.mapq >= kMinMappingQuality;
+}
+
+std::uint8_t count_joints(const std::vector<Segment>& ps) {
+    int joints = 0;
+    for (std::size_t i = 0; i + 1 < ps.size(); ++i) {
+        joints += passes_quality(ps[i], ps[i + 1]) ? 1 : 0;
+    }
+    return static_cast<std::uint8_t>(std::min(joints, 255));
+}
+
+std::int64_t breakend_pos_a(const Segment& a, std::int64_t cut) {
+    return a.same_strand ? a.re - 1 - (a.qe - cut) : a.rs + (a.qe - cut);
+}
+std::int64_t breakend_pos_b(const Segment& b, std::int64_t cut) {
+    return b.same_strand ? b.rs - (b.qs - cut) : b.re - 1 + (b.qs - cut);
+}
+
+char complement_base(char c) {
+    switch (c) {
+        case 'A': return 'T';
+        case 'C': return 'G';
+        case 'G': return 'C';
+        case 'T': return 'A';
+        default: return 'N';
+    }
+}
+
+// Left normalisation of a microhomology. When the two pieces abut or overlap, every cut point
+// between the largest and the smallest one for which the read bases agree with both
+// reference placements describes the same junction. The cut points are extended from the
+// aligned ones over the bases that match; of the two extreme placements the one with
+// the smaller breakend pair (the order of canonical_pair) is returned, which does not depend
+// on the orientation of the read. A junction with inserted bases between the pieces is kept.
+void normalise_microhomology(Worker& w, const Context& ctx, const Segment& a, const Segment& b, Breakend& be_a,
+                             Breakend& be_b) {
+    constexpr std::int64_t kMaxShift = 50;
+    constexpr std::int64_t kKeep = 15;  // bases that stay with a piece
+    if (a.qe < b.qs || w.seq.empty() || w.seq == "*") {
+        return;
+    }
+    std::int64_t lo = b.qs;
+    std::int64_t hi = a.qe;
+    const std::int64_t seq_len = static_cast<std::int64_t>(w.seq.size());
+    // base of the reference at pos of the chromosome, from a window fetched once per side
+    std::string window;
+    std::int64_t window_start = 0;
+    const auto fetch_window = [&](std::int32_t chrom, std::int64_t from, std::int64_t to) {
+        window_start = std::max<std::int64_t>(0, from);
+        w.reference->fetch_upper(ctx.chroms->name(chrom), window_start, std::max(window_start, to), window);
+    };
+    const auto ref_base = [&](std::int64_t pos) -> char {
+        const std::int64_t i = pos - window_start;
+        return i >= 0 && i < static_cast<std::int64_t>(window.size()) ? window[static_cast<std::size_t>(i)] : 'N';
+    };
+    // extend the cut to the left: bases move from piece a to piece b
+    {
+        const std::int64_t span = std::min<std::int64_t>(kMaxShift, std::max<std::int64_t>(0, lo - a.qs - kKeep));
+        if (span > 0) {
+            if (b.same_strand) {
+                fetch_window(b.chrom, b.rs - span, b.rs);
+            } else {
+                fetch_window(b.chrom, b.re, b.re + span);
+            }
+        }
+        for (std::int64_t t = 1; t <= span; ++t) {
+            const std::int64_t q = lo - 1;
+            const std::int64_t ref_pos = b.same_strand ? b.rs - (b.qs - q) : b.re - 1 + (b.qs - q);
+            if (ref_pos < 0 || q < 0 || q >= seq_len) {
+                break;
+            }
+            const char r = ref_base(ref_pos);
+            const char expected = b.same_strand ? r : complement_base(r);
+            if (expected == 'N' || expected != w.seq[static_cast<std::size_t>(q)]) {
+                break;
+            }
+            --lo;
+        }
+    }
+    // extend the cut to the right: bases move from piece b to piece a
+    {
+        const std::int64_t span = std::min<std::int64_t>(kMaxShift, std::max<std::int64_t>(0, b.qe - hi - kKeep));
+        if (span > 0) {
+            if (a.same_strand) {
+                fetch_window(a.chrom, a.re, a.re + span);
+            } else {
+                fetch_window(a.chrom, a.rs - span, a.rs);
+            }
+        }
+        for (std::int64_t t = 1; t <= span; ++t) {
+            const std::int64_t q = hi;
+            const std::int64_t ref_pos = a.same_strand ? a.re + (q - a.qe) : a.rs - 1 - (q - a.qe);
+            if (ref_pos < 0 || q >= seq_len) {
+                break;
+            }
+            const char r = ref_base(ref_pos);
+            const char expected = a.same_strand ? r : complement_base(r);
+            if (expected == 'N' || expected != w.seq[static_cast<std::size_t>(q)]) {
+                break;
+            }
+            ++hi;
+        }
+    }
+    const auto breakends_at = [&](std::int64_t cut) {
+        const Breakend ea{a.chrom, static_cast<std::int32_t>(breakend_pos_a(a, cut)), a.same_strand ? 'L' : 'R'};
+        const Breakend eb{b.chrom, static_cast<std::int32_t>(breakend_pos_b(b, cut)), b.same_strand ? 'R' : 'L'};
+        return std::pair<Breakend, Breakend>(ea, eb);
+    };
+    const auto at_lo = breakends_at(lo);
+    const auto at_hi = breakends_at(hi);
+    const BreakendPair p_lo = canonical_pair(at_lo.first, at_lo.second);
+    const BreakendPair p_hi = canonical_pair(at_hi.first, at_hi.second);
+    const bool choose_lo = std::tie(p_lo.first, p_lo.second) < std::tie(p_hi.first, p_hi.second);
+    be_a = choose_lo ? at_lo.first : at_hi.first;
+    be_b = choose_lo ? at_lo.second : at_hi.second;
+}
+
+std::uint64_t piece_locus(const Segment& s) { return locus_id(s.chrom, s.rs); }
+
 void run_split_task(const Context& ctx, const Task& task, TaskOutput& out) {
     Worker& w = worker_for(ctx);
     const Region& region = ctx.regions[task.region];
@@ -144,6 +276,9 @@ void run_split_task(const Context& ctx, const Task& task, TaskOutput& out) {
     Counters& cnt = out.counters;
     while (w.bam->read(w.record)) {
         const std::uint16_t flag = w.record.flag();
+        if (ctx.microc && (flag & kSplitExclude) == 0 && (task.first_chunk || w.record.pos() >= task.beg)) {
+            ++cnt.records_primary;
+        }
         if ((flag & kSplitExclude) != 0 || w.record.mapq() < kMinMappingQuality) {
             continue;
         }
@@ -160,6 +295,15 @@ void run_split_task(const Context& ctx, const Task& task, TaskOutput& out) {
         read_segments(primary, sa, *ctx.chroms, w.segments, w.sa_scratch, w.cigar_scratch);
         ++cnt.reads_with_SA;
         const std::vector<Segment>& ps = w.segments;
+        std::uint8_t read_joints = 0;
+        std::uint64_t name_hash = 0;
+        if (ctx.microc) {
+            read_joints = count_joints(ps);
+            name_hash = read_name_hash(w.record.qname_cstr());
+            if (read_joints > 0) {
+                out.reads.push_back(ReadJoints{name_hash, read_joints});
+            }
+        }
         for (std::size_t i = 0; i + 1 < ps.size(); ++i) {
             const Segment& a = ps[i];
             const Segment& b = ps[i + 1];
@@ -173,8 +317,11 @@ void run_split_task(const Context& ctx, const Task& task, TaskOutput& out) {
                 ++cnt.junction_ligation_motif;
                 continue;
             }
-            const Breakend be_a = leaving_breakend(a);
-            const Breakend be_b = entering_breakend(b);
+            Breakend be_a = leaving_breakend(a);
+            Breakend be_b = entering_breakend(b);
+            if (ctx.microc) {
+                normalise_microhomology(w, ctx, a, b, be_a, be_b);
+            }
             if (site.enabled() && site.near(ctx.chroms->name(be_a.chrom), be_a.pos) &&
                 site.near(ctx.chroms->name(be_b.chrom), be_b.pos)) {
                 ++cnt.junction_ref_site;
@@ -191,8 +338,66 @@ void run_split_task(const Context& ctx, const Task& task, TaskOutput& out) {
                 observation.dust3 = std::max(piece_dust3(w.seq, a), piece_dust3(w.seq, b));
             }
             out.observations.push_back(observation);
+            if (ctx.microc) {
+                MicrocExtra extra;
+                extra.name_hash = name_hash;
+                extra.own_chrom = primary.chrom;
+                extra.own_pos = static_cast<std::int32_t>(primary.pos);
+                extra.own_reverse = primary.reverse ? 1 : 0;
+                extra.joints = read_joints;
+                std::size_t slot = 0;
+                for (std::size_t j = 0; j < ps.size() && slot < extra.other.size(); ++j) {
+                    if (j != i && j != i + 1) {
+                        extra.other[slot++] = piece_locus(ps[j]);
+                    }
+                }
+                out.extras.push_back(extra);
+            }
             ++cnt.junction_genomic;
         }
+    }
+}
+
+// Second pass of --assay microc: the records of the molecules of the called junctions (the mates).
+void run_mate_task(const Context& ctx, const Task& task, TaskOutput& out) {
+    Worker& w = worker_for(ctx);
+    const Region& region = ctx.regions[task.region];
+    w.bam->fetch(region.tid, task.beg, task.end);
+    while (w.bam->read(w.record)) {
+        if ((w.record.flag() & kSplitExclude) != 0) {
+            continue;
+        }
+        if (!task.first_chunk && w.record.pos() < task.beg) {
+            continue;
+        }
+        const std::uint64_t hash = read_name_hash(w.record.qname_cstr());
+        if (ctx.mate_names->find(hash) == ctx.mate_names->end()) {
+            continue;
+        }
+        MateHit hit;
+        hit.name_hash = hash;
+        hit.chrom = ctx.chroms->id_of_tid(w.record.tid());
+        hit.pos = static_cast<std::int32_t>(w.record.pos());
+        hit.reverse = (w.record.flag() & 0x10) != 0 ? 1 : 0;
+        hit.loci[0] = locus_id(hit.chrom, hit.pos);
+        if (w.record.has_tag("SA")) {
+            PrimaryAlignment primary;
+            std::string_view sa;
+            bool has_sa = false;
+            primary_of(w, ctx, primary, sa, has_sa);
+            read_segments(primary, sa, *ctx.chroms, w.segments, w.sa_scratch, w.cigar_scratch);
+            hit.joints = count_joints(w.segments);
+            std::size_t slot = 1;
+            for (const Segment& s : w.segments) {
+                const std::uint64_t locus = piece_locus(s);
+                if (slot < hit.loci.size() &&
+                    std::find(hit.loci.begin(), hit.loci.begin() + static_cast<std::ptrdiff_t>(slot), locus) ==
+                        hit.loci.begin() + static_cast<std::ptrdiff_t>(slot)) {
+                    hit.loci[slot++] = locus;
+                }
+            }
+        }
+        out.hits.push_back(hit);
     }
 }
 
@@ -280,15 +485,182 @@ void run_clip_task(const Context& ctx, const Task& task, TaskOutput& out) {
             out.observations.push_back(JunctionObservation{
                 canonical_pair(pair.first, pair.second),
                 DedupKey{chrom, pos + 1, clip_id, static_cast<std::int64_t>(flag & 16)}, 0});
+            if (ctx.microc) {
+                MicrocExtra extra;
+                extra.name_hash = read_name_hash(w.record.qname_cstr());
+                extra.own_chrom = chrom;
+                extra.own_pos = static_cast<std::int32_t>(pos);
+                extra.own_reverse = (flag & 16) != 0 ? 1 : 0;
+                out.extras.push_back(extra);
+            }
             ++cnt.junction_clip;
         }
     }
 }
 
+
+std::string format_number(const char* format, double value) {
+    char buf[64];
+    std::snprintf(buf, sizeof buf, format, value);
+    return buf;
+}
+
+// The part of the run that follows the read scan in --assay microc: exact recurrence
+// test, second pass over the mates of the reported calls, library summary.
+void run_microc_assay(const JunctionCallOptions& options, Context& ctx, const BamReader& header,
+                      const std::vector<JunctionObservation>& observations,
+                      const std::vector<MicrocExtra>& extras, std::vector<ReadJoints>& reads,
+                      JunctionCallResult& result) {
+    MicrocOptions mo;
+    mo.min_exact = options.min_exact_molecules;
+    mo.fdr = options.assay_fdr;
+    mo.window = options.null_window;
+    mo.heldout = options.null_heldout;
+    mo.keep_ligation = options.keep_ligation;
+    mo.min_support = options.min_support;
+    mo.cluster_distance = options.cluster_distance;
+    MicrocStage1 stage = microc_stage1(observations, extras, mo);
+
+    // second pass: the records of the molecules of the reported calls (their mates), over the whole BAM
+    const std::vector<std::uint64_t> names = microc_mate_names(stage, extras, mo);
+    if (!names.empty()) {
+        const std::unordered_set<std::uint64_t> name_set(names.begin(), names.end());
+        ctx.mate_names = &name_set;
+        ctx.regions.clear();
+        for (std::size_t tid = 0; tid < header.references().size(); ++tid) {
+            ctx.regions.push_back(Region{static_cast<std::int32_t>(tid), 0, header.lengths()[tid]});
+        }
+        std::vector<Task> tasks;
+        const std::int64_t chunk = std::max<std::int64_t>(1, options.chunk_bp);
+        for (std::size_t r = 0; r < ctx.regions.size(); ++r) {
+            bool first = true;
+            std::int64_t beg = ctx.regions[r].beg;
+            do {
+                const std::int64_t end = std::min(ctx.regions[r].end, beg + chunk);
+                tasks.push_back(Task{r, beg, end, first, false});
+                first = false;
+                beg = end;
+            } while (beg < ctx.regions[r].end);
+        }
+        std::vector<TaskOutput> outputs(tasks.size());
+        parallel_for(tasks.size(), std::max(1U, options.threads),
+                     [&](std::size_t i) { run_mate_task(ctx, tasks[i], outputs[i]); });
+        std::vector<MateHit> hits;
+        for (TaskOutput& o : outputs) {
+            hits.insert(hits.end(), o.hits.begin(), o.hits.end());
+            std::vector<MateHit>().swap(o.hits);
+        }
+        std::sort(hits.begin(), hits.end(), [](const MateHit& a, const MateHit& b) {
+            return std::tie(a.name_hash, a.chrom, a.pos, a.reverse) < std::tie(b.name_hash, b.chrom, b.pos, b.reverse);
+        });
+        microc_stage2(stage, observations, extras, hits, mo);
+        ctx.mate_names = nullptr;
+    }
+
+    // library level multi-joint rate outside the genomic calls
+    std::vector<std::uint64_t> excluded;
+    std::int64_t n_genomic = 0, n_uncertain = 0, n_ligation = 0;
+    for (const MicrocCall& c : stage.calls) {
+        if (c.klass == AssayClass::Genomic) {
+            ++n_genomic;
+            for (std::uint32_t i : c.point_members) {
+                excluded.push_back(extras[i].name_hash);
+            }
+        } else if (c.klass == AssayClass::Uncertain) {
+            ++n_uncertain;
+        } else {
+            ++n_ligation;
+        }
+    }
+    std::sort(excluded.begin(), excluded.end());
+    excluded.erase(std::unique(excluded.begin(), excluded.end()), excluded.end());
+    const MultiJointRate rate = multi_joint_rate(std::move(reads), excluded);
+
+    result.counters["assay_clusters"] = stage.clusters;
+    result.counters["assay_points"] = stage.points;
+    result.counters["assay_tested"] = stage.exact2_clusters;
+    result.counters["assay_genomic"] = n_genomic;
+    result.counters["assay_uncertain"] = n_uncertain;
+    result.counters["split_pairs"] = rate.split_pairs;
+    result.counters["multi_joint_pairs"] = rate.multi_pairs;
+    for (auto it = result.counters.begin(); it != result.counters.end();) {
+        it = it->second == 0 ? result.counters.erase(it) : std::next(it);
+    }
+
+    std::vector<const MicrocCall*> reported;
+    for (const MicrocCall& c : stage.calls) {
+        if (c.cluster.support_dedup >= options.min_support &&
+            (c.klass != AssayClass::Ligation || options.keep_ligation)) {
+            reported.push_back(&c);
+            result.calls.push_back(c.cluster);
+        }
+    }
+    result.clusters = static_cast<std::size_t>(stage.clusters);
+    if (options.annotation.any()) {
+        const JunctionAnnotator annotator(options.annotation);
+        result.extra_columns = annotator.columns();
+        for (const JunctionCluster& c : result.calls) {
+            CallView view;
+            view.chrom1 = result.chroms->name(c.junction.first.chrom);
+            view.chrom2 = result.chroms->name(c.junction.second.chrom);
+            view.pos1 = c.junction.first.pos;
+            view.pos2 = c.junction.second.pos;
+            view.side1 = c.junction.first.side;
+            view.side2 = c.junction.second.side;
+            view.support = c.support_dedup;
+            view.support_reads = c.support_reads;
+            view.has_uniqueness = false;
+            view.has_anchor_evidence = false;
+            result.extra_values.push_back(annotator.annotate(view));
+        }
+    }
+    for (const char* name : {"exact_molecules", "position_spread", "partner_loci", "multi_joint_molecules",
+                             "ligation_expected", "p_recurrence", "q_recurrence", "assay_class"}) {
+        result.extra_columns.emplace_back(name);
+    }
+    result.extra_values.resize(reported.size());
+    for (std::size_t i = 0; i < reported.size(); ++i) {
+        const MicrocCall& c = *reported[i];
+        std::vector<std::string>& row = result.extra_values[i];
+        row.push_back(std::to_string(c.exact_molecules));
+        row.push_back(format_number("%.1f", c.position_spread));
+        row.push_back(std::to_string(c.partner_loci));
+        row.push_back(std::to_string(c.multi_joint_molecules));
+        row.push_back(format_number("%.4g", c.expected));
+        row.push_back(format_number("%.4g", c.p));
+        row.push_back(format_number("%.4g", c.q));
+        row.push_back(assay_class_name(c.klass));
+    }
+
+    result.null_curve_text = format_null_curve(stage.null_curve);
+    const auto ratio = [](std::int64_t a, std::int64_t b) { return b > 0 ? static_cast<double>(a) / static_cast<double>(b) : 0.0; };
+    std::string& text = result.summary_text;
+    text += "assay=microc\n";
+    text += "primary_records=" + std::to_string(result.counters.count("records_primary") ? result.counters["records_primary"] : 0) + "\n";
+    text += "junction_observations=" + std::to_string(observations.size()) + "\n";
+    text += "clusters=" + std::to_string(stage.clusters) + "\n";
+    text += "exact_positions=" + std::to_string(stage.points) + "\n";
+    text += "tested_clusters_exact2=" + std::to_string(stage.exact2_clusters) + "\n";
+    text += "calls_genomic=" + std::to_string(n_genomic) + "\n";
+    text += "calls_uncertain=" + std::to_string(n_uncertain) + "\n";
+    text += "calls_ligation_retained=" + std::to_string(n_ligation) + "\n";
+    text += "split_pairs=" + std::to_string(rate.split_pairs) + "\n";
+    text += "multi_joint_pairs=" + std::to_string(rate.multi_pairs) + "\n";
+    text += "multi_joint_rate_of_split_pairs=" + format_number("%.6g", ratio(rate.multi_pairs, rate.split_pairs)) + "\n";
+    text += "split_pairs_outside_calls=" + std::to_string(rate.split_pairs_outside) + "\n";
+    text += "multi_joint_pairs_outside_calls=" + std::to_string(rate.multi_pairs_outside) + "\n";
+    text += "multi_joint_rate_outside_calls=" + format_number("%.6g", ratio(rate.multi_pairs_outside, rate.split_pairs_outside)) + "\n";
+}
+
 }  // namespace
 
 JunctionCallResult call_junctions(const JunctionCallOptions& options) {
-    const Enzyme& enzyme = enzyme_by_name(options.enzyme);
+    if (options.assay != "hic" && options.assay != "microc") {
+        throw std::runtime_error("unknown assay '" + options.assay + "' (hic or microc)");
+    }
+    const bool microc = options.assay == "microc";
+    // Micro-C and Omni-C have no restriction site: both ligation tests are off.
+    const Enzyme& enzyme = enzyme_by_name(microc ? std::string("none") : options.enzyme);
     BamReader header(options.bam);
     header.load_index();
     JunctionCallResult result;
@@ -298,6 +670,7 @@ JunctionCallResult call_junctions(const JunctionCallOptions& options) {
     ctx.enzyme = &enzyme;
     ctx.chroms = result.chroms.get();
     ctx.run_id = ++g_run_counter;
+    ctx.microc = microc;
 
     if (options.regions.empty()) {
         for (std::size_t tid = 0; tid < header.references().size(); ++tid) {
@@ -352,8 +725,11 @@ JunctionCallResult call_junctions(const JunctionCallOptions& options) {
 
     Counters total;
     std::vector<JunctionObservation> observations;
+    std::vector<MicrocExtra> extras;
+    std::vector<ReadJoints> reads;
     for (TaskOutput& o : outputs) {
         const Counters& c = o.counters;
+        total.records_primary += c.records_primary;
         total.reads_with_SA += c.reads_with_SA;
         total.junction_low_quality += c.junction_low_quality;
         total.junction_ligation_motif += c.junction_ligation_motif;
@@ -366,6 +742,10 @@ JunctionCallResult call_junctions(const JunctionCallOptions& options) {
         total.junction_clip += c.junction_clip;
         observations.insert(observations.end(), o.observations.begin(), o.observations.end());
         std::vector<JunctionObservation>().swap(o.observations);
+        extras.insert(extras.end(), o.extras.begin(), o.extras.end());
+        std::vector<MicrocExtra>().swap(o.extras);
+        reads.insert(reads.end(), o.reads.begin(), o.reads.end());
+        std::vector<ReadJoints>().swap(o.reads);
     }
     const std::pair<const char*, std::int64_t> named[] = {
         {"reads_with_SA", total.reads_with_SA},
@@ -378,11 +758,21 @@ JunctionCallResult call_junctions(const JunctionCallOptions& options) {
         {"clip_ref_site", total.clip_ref_site},
         {"clip_trivial", total.clip_trivial},
         {"junction_clip", total.junction_clip},
+        {"records_primary", total.records_primary},
     };
     for (const auto& [name, value] : named) {
         if (value != 0) {
             result.counters[name] = value;
         }
+    }
+
+    if (microc) {
+        run_microc_assay(options, ctx, header, observations, extras, reads, result);
+        Worker& caller = thread_worker();
+        caller.bam.reset();
+        caller.reference.reset();
+        caller.run_id = 0;
+        return result;
     }
 
     std::vector<JunctionCluster> clusters = cluster_junctions(observations, options.cluster_distance, options.annotation.unique_mapq);

@@ -22,6 +22,7 @@ const char* const kUsage =
     "usage: hicFindInsertions --bam BAM --reference REFERENCE --outFileName OUTFILENAME\n"
     "                         [--library LIBRARY [LIBRARY ...]]\n"
     "                         [--enzyme {arima,arima4,mboi,dpnii,nlaiii,hindiii,none}]\n"
+    "                         [--assay {hic,microc}]\n"
     "                         [--regions REGIONS [REGIONS ...]] [--kmer KMER]\n"
     "                         [--minKmerHits MINKMERHITS] [--minClip MINCLIP]\n"
     "                         [--clipWindow CLIPWINDOW] [--minMapq MINMAPQ]\n"
@@ -70,6 +71,14 @@ const char* const kHelp =
     "                        sequences of the events are reported.\n"
     "  --enzyme {arima,arima4,mboi,dpnii,nlaiii,hindiii,none}\n"
     "                        Restriction enzyme of the protocol. (Default: arima).\n"
+    "  --assay {hic,microc}  Library type. 'hic' (default): no change. 'microc' (Micro-C,\n"
+    "                        Omni-C: no ligation motif or restriction site): --enzyme is\n"
+    "                        ignored, so neither the ligation motif test of the clips nor the\n"
+    "                        restriction site test of the junction clusters applies. Nothing\n"
+    "                        else depends on the motif: a clip cluster is reported only with\n"
+    "                        a consensus of the clipped bases (--minConsensus) shared by the\n"
+    "                        molecules, which ligation partners at one MNase end do not give,\n"
+    "                        and anchors (unplaced mate beside a placed one) need no motif.\n"
     "  --regions REGIONS [REGIONS ...]\n"
     "                        Only reads overlapping these regions (chr or\n"
     "                        chr:start-end, 1-based); the unmapped reads without a\n"
@@ -187,6 +196,10 @@ int main(int argc, char** argv) {
         .choices({"arima", "arima4", "mboi", "dpnii", "nlaiii", "hindiii", "none"})
         .default_value("arima")
         .help("Restriction enzyme of the protocol.");
+    optional.add({"--assay"})
+        .choices({"hic", "microc"})
+        .default_value("hic")
+        .help("Library type: hic (restriction enzyme Hi-C) or microc (Micro-C, Omni-C).");
     optional.add({"--regions"}).nargs("+").help("Only reads overlapping these regions.");
     optional.add({"--kmer"}).type("int").default_value(25).help("Odd k-mer size of the library search.");
     optional.add({"--minKmerHits"}).type("int").default_value(1).help("k-mers a read must share with the library.");
@@ -270,7 +283,7 @@ int main(int argc, char** argv) {
     if (ns.given("library")) {
         options.libraries = ns.strs("library");
     }
-    options.enzyme = ns.str("enzyme");
+    options.enzyme = ns.str("assay") == "microc" ? std::string("none") : ns.str("enzyme");
     if (ns.given("regions")) {
         options.regions = ns.strs("regions");
     }

@@ -36,6 +36,17 @@ struct SmallVariantOptions {
     std::int32_t min_support = 2;      // distinct molecules
     unsigned int threads = 4;
     std::int64_t chunk_bp = 8'000'000;
+    // --assay microc (Micro-C, Omni-C): the clips of a read are told from ligations by exact
+    // recurrence over independent molecules (microc.hpp). The enzyme is ignored; the
+    // events that rest on a clip (not on a CIGAR insertion or deletion of one alignment)
+    // keep their clip molecules only when the position pair recurs more often than the
+    // distance dependent ligation null predicts. INS? events (a clip that matches nothing
+    // nearby) are not reported.
+    std::string assay = "hic";
+    std::int32_t min_exact_molecules = 3;
+    double assay_fdr = 0.01;
+    std::int32_t null_window = 1000;
+    bool null_heldout = true;
 };
 
 struct SmallVariantCall {
@@ -50,10 +61,18 @@ struct SmallVariantCall {
     std::int64_t ref_reads = 0;  // molecules with the reference 20-mer
     std::int64_t mut_reads = 0;  // molecules with the mutant 20-mer
     std::string flag;            // "ligation_fillin?" or empty
+    // --assay microc only
+    std::int64_t clip_molecules = 0;  // exact molecules of the clip evidence (read pairs)
+    double expected = 0;
+    double p = 1;
+    double q = 1;
+    std::string assay_class;          // genomic, uncertain, ligation, or cigar (no clip evidence)
 };
 
 struct SmallVariantResult {
     std::vector<SmallVariantCall> calls;  // by decreasing support, ties in order of first appearance
+    bool microc = false;                  // the table has the --assay microc columns
+    std::string null_curve_text;          // --assay microc
 };
 
 [[nodiscard]] SmallVariantResult call_small_variants(const SmallVariantOptions& options);

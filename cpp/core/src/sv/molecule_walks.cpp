@@ -4,7 +4,9 @@
 #include <array>
 #include <charconv>
 #include <cstdlib>
+#include <fstream>
 #include <future>
+#include <sstream>
 #include <memory>
 #include <stdexcept>
 #include <string_view>
@@ -448,6 +450,20 @@ struct BatchOutput {
     std::vector<KeptWalk> kept;
 };
 
+// The genomic junctions of a hicFindJunctions --assay microc table.
+class JunctionMatcher {
+  public:
+    explicit JunctionMatcher(const std::string& path);
+    // True when the breakend pair (chromosome names) lies within `tolerance` of a table row at both ends.
+    [[nodiscard]] bool matches(const std::string& chrom_a, std::int64_t pos_a, char side_a, const std::string& chrom_b,
+                               std::int64_t pos_b, char side_b, std::int32_t tolerance) const;
+    [[nodiscard]] std::size_t size() const noexcept { return rows_; }
+
+  private:
+    std::unordered_map<std::string, std::vector<std::pair<std::int64_t, std::int64_t>>> by_key_;
+    std::size_t rows_ = 0;
+};
+
 struct Context {
     const MoleculeWalkOptions* options;
     const Enzyme* enzyme;
@@ -455,6 +471,7 @@ struct Context {
     const ChromTable* chroms;            // BAM input
     const std::vector<std::int32_t>* tid_map1;
     const std::vector<std::int32_t>* tid_map2;
+    const JunctionMatcher* matcher = nullptr;  // --assay microc
 };
 
 struct Scratch {
@@ -515,6 +532,14 @@ void record_walk(const Context& ctx, Scratch& scratch, const BamRecord& record,
         const Segment& a = walk.segments[i];
         const Segment& b = walk.segments[i + 1];
         walk.edges.push_back(edge_symbol(a, b, o.max_gap, [&] {
+            if (ctx.matcher != nullptr) {
+                // Micro-C / Omni-C: a ligation unless the edge is a called genomic junction
+                const Breakend ea = leaving_breakend(a);
+                const Breakend eb = entering_breakend(b);
+                return !ctx.matcher->matches(names[static_cast<std::size_t>(ea.chrom)], ea.pos, ea.side,
+                                             names[static_cast<std::size_t>(eb.chrom)], eb.pos, eb.side,
+                                             o.cluster_distance);
+            }
             if (ctx.read_motif && !scratch.seq.empty() &&
                 has_ligation_motif(*ctx.enzyme, scratch.seq, split_point(a.qe, b.qs))) {
                 return true;
@@ -676,8 +701,87 @@ std::string joined_counters(const std::map<std::string, std::int64_t>& counters)
 
 }  // namespace
 
+JunctionMatcher::JunctionMatcher(const std::string& path) {
+    std::ifstream in(path);
+    if (!in) {
+        throw std::runtime_error("cannot read junction table '" + path + "'");
+    }
+    std::string line;
+    std::vector<std::string> header;
+    while (std::getline(in, line)) {
+        if (line.empty() || line[0] == '#') {
+            continue;
+        }
+        std::vector<std::string> f;
+        std::istringstream ss(line);
+        std::string cell;
+        while (std::getline(ss, cell, '\t')) {
+            f.push_back(cell);
+        }
+        if (header.empty()) {
+            header = f;
+            continue;
+        }
+        std::size_t klass = header.size();
+        for (std::size_t i = 0; i < header.size(); ++i) {
+            if (header[i] == "assay_class") {
+                klass = i;
+            }
+        }
+        if (f.size() < 6 || (klass < f.size() && f[klass] != "genomic")) {
+            continue;
+        }
+        by_key_[f[0] + '|' + f[3] + '|' + f[2] + f[5]].emplace_back(std::atoll(f[1].c_str()), std::atoll(f[4].c_str()));
+        ++rows_;
+    }
+    if (header.empty()) {
+        throw std::runtime_error("junction table '" + path + "' has no header");
+    }
+    for (auto& [key, rows] : by_key_) {
+        std::sort(rows.begin(), rows.end());
+    }
+}
+
+bool JunctionMatcher::matches(const std::string& chrom_a, std::int64_t pos_a, char side_a, const std::string& chrom_b,
+                              std::int64_t pos_b, char side_b, std::int32_t tolerance) const {
+    // the table lists the smaller breakend first (chromosome name, position, side L < R)
+    const bool swap = std::tie(chrom_b, pos_b, side_b) < std::tie(chrom_a, pos_a, side_a);
+    const std::string& c1 = swap ? chrom_b : chrom_a;
+    const std::string& c2 = swap ? chrom_a : chrom_b;
+    const std::int64_t p1 = swap ? pos_b : pos_a;
+    const std::int64_t p2 = swap ? pos_a : pos_b;
+    const char s1 = swap ? side_b : side_a;
+    const char s2 = swap ? side_a : side_b;
+    const auto found = by_key_.find(c1 + '|' + c2 + '|' + s1 + s2);
+    if (found == by_key_.end()) {
+        return false;
+    }
+    const auto& rows = found->second;
+    auto it = std::lower_bound(rows.begin(), rows.end(), std::make_pair(p1 - tolerance, INT64_MIN));
+    for (; it != rows.end() && it->first <= p1 + tolerance; ++it) {
+        if (std::llabs(it->second - p2) <= tolerance) {
+            return true;
+        }
+    }
+    return false;
+}
+
 MoleculeWalkResult run_molecule_walks(const MoleculeWalkOptions& o) {
-    const Enzyme& enzyme = enzyme_by_name(o.enzyme);
+    if (o.assay != "hic" && o.assay != "microc") {
+        fail("unknown assay '" + o.assay + "' (hic or microc)");
+    }
+    const bool microc = o.assay == "microc";
+    if (microc && o.junctions.empty()) {
+        fail("--assay microc needs --junctions (a table of hicFindJunctions --assay microc)");
+    }
+    if (microc && o.input == WalkInput::PoreCTable) {
+        fail("--assay microc applies to BAM input");
+    }
+    const Enzyme& enzyme = enzyme_by_name(microc ? std::string("none") : o.enzyme);
+    std::unique_ptr<JunctionMatcher> matcher;
+    if (microc) {
+        matcher = std::make_unique<JunctionMatcher>(o.junctions);
+    }
     if (o.files.empty() || (o.input == WalkInput::HicMates && o.files.size() != 2) ||
         (o.input == WalkInput::LongReads && o.files.size() != 1)) {
         fail("wrong number of input files");
@@ -704,6 +808,7 @@ MoleculeWalkResult run_molecule_walks(const MoleculeWalkOptions& o) {
         source = std::move(tables);
     }
     Context ctx{&o, &enzyme, o.input == WalkInput::HicMates || o.read_motif, chroms, map1.get(), map2.get()};
+    ctx.matcher = matcher.get();
     // Only a Hi-C read pair or a long read BAM with --read-motif has a motif test.
     if (o.input == WalkInput::PoreCTable) {
         ctx.read_motif = false;

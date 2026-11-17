@@ -42,6 +42,17 @@ struct JunctionCallOptions {
     // Extra columns (repeat context, uniqueness, panel of normals, confidence); off by
     // default, the table then has the twelve columns of the prototype.
     AnnotationOptions annotation;
+    // Assay: "hic" (restriction enzyme Hi-C, default) or "microc" (Micro-C, Omni-C: no
+    // ligation motif; ligations are told from genomic junctions by exact recurrence of
+    // the split position over independent molecules, see microc.hpp). With "microc" the
+    // enzyme is ignored and the table has the extra columns exact_molecules ...
+    // assay_class.
+    std::string assay = "hic";
+    std::int32_t min_exact_molecules = 3;
+    double assay_fdr = 0.01;
+    std::int32_t null_window = 1000;
+    bool null_heldout = true;      // cross-fit the null over two halves of the chromosomes
+    bool keep_ligation = false;    // also report calls classified as ligation
 };
 
 struct JunctionCallResult {
@@ -51,6 +62,9 @@ struct JunctionCallResult {
     std::size_t clusters = 0;                      // before the support filter
     std::vector<std::string> extra_columns;        // names of the annotation columns
     std::vector<std::vector<std::string>> extra_values;  // per call, in the order of calls
+    // --assay microc only: the null model curve (text) and the library summary (text, key=value lines)
+    std::string null_curve_text;
+    std::string summary_text;
 };
 
 [[nodiscard]] JunctionCallResult call_junctions(const JunctionCallOptions& options);

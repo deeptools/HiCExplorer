@@ -25,6 +25,9 @@ const char* const kUsage =
     "usage: hicFindJunctions --bam BAM --reference REFERENCE --outFileName OUTFILENAME\n"
     "                        | --annotateTable TSV --outFileName OUTFILENAME\n"
     "                        [--enzyme {arima,arima4,mboi,dpnii,nlaiii,hindiii,none}]\n"
+    "                        [--assay {hic,microc}] [--minExactMolecules N] [--assayFDR FDR]\n"
+    "                        [--nullWindow BP] [--nullCalibration {heldout,all}] [--keepLigation]\n"
+    "                        [--nullCurve FILE] [--assaySummary FILE]\n"
     "                        [--regions REGIONS [REGIONS ...]]\n"
     "                        [--clipWindow CLIPWINDOW]\n"
     "                        [--clusterDistance CLUSTERDISTANCE]\n"
@@ -60,6 +63,27 @@ const char* const kHelp =
     "  --enzyme {arima,arima4,mboi,dpnii,nlaiii,hindiii,none}\n"
     "                        Restriction enzyme of the protocol. 'none' (Micro-C,\n"
     "                        Omni-C) switches both ligation tests off. (Default: arima).\n"
+    "  --assay {hic,microc}  Library type. 'hic' (default): restriction enzyme Hi-C, the\n"
+    "                        ligation tests above apply and nothing else changes. 'microc'\n"
+    "                        (Micro-C and Omni-C, MNase or DNase fragmentation, no motif):\n"
+    "                        --enzyme is ignored, every split is a candidate, and a\n"
+    "                        junction is genomic when independent molecules split at the\n"
+    "                        identical base pair more often than ligations do (see below).\n"
+    "  --minExactMolecules N (--assay microc) Molecules at the modal position needed for\n"
+    "                        a genomic call. (Default: 3).\n"
+    "  --assayFDR FDR        (--assay microc) Largest q-value of a genomic call. (Default: 0.01).\n"
+    "  --nullWindow BP       (--assay microc) Width of the window around each breakend in\n"
+    "                        which molecules join by chance. (Default: 1000).\n"
+    "  --nullCalibration {heldout,all}\n"
+    "                        (--assay microc) Estimate the ligation null for the\n"
+    "                        chromosomes of one parity from the other parity (heldout,\n"
+    "                        default) or from all of them. Bins with too few pairs borrow\n"
+    "                        from the neighbouring distance bins, then from all chromosomes.\n"
+    "  --keepLigation        (--assay microc) Also write the clusters classified as ligation.\n"
+    "  --nullCurve FILE      (--assay microc) Write the null model (collision rate of\n"
+    "                        independent molecules per distance bin) to this file.\n"
+    "  --assaySummary FILE   (--assay microc) Write the library summary (including the\n"
+    "                        multi-joint rate) to this file; it is also printed to stderr.\n"
     "  --regions REGIONS [REGIONS ...]\n"
     "                        Only reads overlapping these regions (chr or\n"
     "                        chr:start-end, 1-based). Default: all reference\n"
@@ -129,7 +153,30 @@ const char* const kHelp =
     "lists the read counts of the filters. With --repeatBed, --panelOfNormals or\n"
     "--uniqueness the columns named above follow, then confidence (high or low for large\n"
     "events, '.' otherwise; with --repeatBed or --panelOfNormals) and filter_reason (repeat_one, repeat_both, pon). The columns of the\n"
-    "table without these options are unchanged.\n";
+    "table without these options are unchanged.\n"
+    "\n"
+    "--assay microc. Micro-C has no ligation motif, so a ligation and a genomic junction\n"
+    "look the same in one read. A genomic junction is part of the DNA: every independent\n"
+    "molecule splits at the identical base pair on both breakends (after left-normalising\n"
+    "a microhomology), usually with different outer ends and ligation partners. A ligation\n"
+    "joins two random MNase ends, so independent molecules rarely share both exact\n"
+    "positions. Molecules are read pairs (read name; a junction read by both mates counts\n"
+    "once), and reads with identical outer ends are PCR duplicates of one molecule. The\n"
+    "table has the columns above and then exact_molecules (molecules at the modal\n"
+    "position of both breakends), position_spread (bp; larger MAD of the two breakends in\n"
+    "the cluster), partner_loci (distinct 10 kb loci of the mates and other pieces of the\n"
+    "molecules), multi_joint_molecules (molecules of the call with two or more joints over\n"
+    "both mates), ligation_expected (expected number of other independent ligation\n"
+    "molecules that share both exact positions with a molecule joining the two windows),\n"
+    "p_recurrence (Poisson upper tail, times the number of distinct exact positions in the\n"
+    "windows), q_recurrence (Benjamini-Hochberg over the clusters with two or more exact\n"
+    "molecules) and assay_class: genomic (at least --minExactMolecules molecules and q <=\n"
+    "--assayFDR), uncertain (two or more exact molecules, not genomic), ligation (one).\n"
+    "The null is the library's own collision rate: of all pairs of molecules that join the\n"
+    "same two windows, the fraction that share both exact positions, by cis distance (two\n"
+    "bins per octave) and for trans, cross-fitted over the chromosomes of even and odd\n"
+    "index. Written by default are the genomic and uncertain clusters with support_dedup >=\n"
+    "--minSupport. The mates are found in a second pass over the whole BAM.\n";
 
 }  // namespace
 
@@ -171,6 +218,20 @@ int main(int argc, char** argv) {
         .choices({"arima", "arima4", "mboi", "dpnii", "nlaiii", "hindiii", "none"})
         .default_value("arima")
         .help("Restriction enzyme of the protocol.");
+    optional.add({"--assay"})
+        .choices({"hic", "microc"})
+        .default_value("hic")
+        .help("Library type: hic (restriction enzyme Hi-C) or microc (Micro-C, Omni-C).");
+    optional.add({"--minExactMolecules"}).type("int").default_value(3).help("microc: molecules at the modal position of a genomic call.");
+    optional.add({"--assayFDR"}).type("float").default_value(0.01).help("microc: largest q-value of a genomic call.");
+    optional.add({"--nullWindow"}).type("int").default_value(1000).help("microc: window of the ligation null in bp.");
+    optional.add({"--nullCalibration"})
+        .choices({"heldout", "all"})
+        .default_value("heldout")
+        .help("microc: null estimated from the other half of the chromosomes (heldout) or from all.");
+    optional.add({"--keepLigation"}).action(cli::Action::StoreTrue).help("microc: also write ligation clusters.");
+    optional.add({"--nullCurve"}).output({"tsv"}).help("microc: write the null model curve.");
+    optional.add({"--assaySummary"}).output({"txt"}).help("microc: write the library summary.");
     optional.add({"--regions"}).nargs("+").help("Only reads overlapping these regions.");
     optional.add({"--clipWindow"})
         .type("int")
@@ -235,6 +296,24 @@ int main(int argc, char** argv) {
     options.bam = ns.str("bam");
     options.reference = ns.str("reference");
     options.enzyme = ns.str("enzyme");
+    options.assay = ns.str("assay");
+    const bool microc = options.assay == "microc";
+    if (!microc && (ns.given("minExactMolecules") || ns.given("assayFDR") || ns.given("nullWindow") ||
+                    ns.given("nullCalibration") || ns.flag("keepLigation") || ns.given("nullCurve") ||
+                    ns.given("assaySummary"))) {
+        std::fprintf(stderr, "hicFindJunctions: --minExactMolecules, --assayFDR, --nullWindow, --nullCalibration, "
+                             "--keepLigation, --nullCurve and --assaySummary need --assay microc\n");
+        return 2;
+    }
+    options.min_exact_molecules = static_cast<std::int32_t>(ns.integer("minExactMolecules"));
+    options.assay_fdr = ns.real("assayFDR");
+    options.null_window = static_cast<std::int32_t>(ns.integer("nullWindow"));
+    options.null_heldout = ns.str("nullCalibration") == "heldout";
+    options.keep_ligation = ns.flag("keepLigation");
+    if (microc && (options.null_window < 10 || options.min_exact_molecules < 2)) {
+        std::fprintf(stderr, "hicFindJunctions: --nullWindow must be at least 10 and --minExactMolecules at least 2\n");
+        return 2;
+    }
     if (ns.given("regions")) {
         options.regions = ns.strs("regions");
     }
@@ -258,6 +337,17 @@ int main(int argc, char** argv) {
         const hicx::sv::JunctionCallResult result = hicx::sv::call_junctions(options);
         create << hicx::sv::format_junction_table(result);
         create.close();
+        if (microc) {
+            if (ns.given("nullCurve")) {
+                std::ofstream curve(ns.str("nullCurve"), std::ios::binary | std::ios::trunc);
+                curve << result.null_curve_text;
+            }
+            if (ns.given("assaySummary")) {
+                std::ofstream summary(ns.str("assaySummary"), std::ios::binary | std::ios::trunc);
+                summary << result.summary_text;
+            }
+            std::fprintf(stderr, "%s", result.summary_text.c_str());
+        }
         std::fprintf(stderr, "hicFindJunctions: %zu calls (%zu clusters before the support filter)\n",
                      result.calls.size(), result.clusters);
     } catch (const std::exception& error) {

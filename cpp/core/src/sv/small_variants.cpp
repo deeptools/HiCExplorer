@@ -14,6 +14,7 @@
 #include "hicx/parallel.hpp"
 #include "hicx/sv/alignment.hpp"
 #include "hicx/sv/enzyme.hpp"
+#include "hicx/sv/microc.hpp"
 #include "hicx/sv/reference.hpp"
 #include "hicx/sv/text_search.hpp"
 
@@ -84,19 +85,35 @@ struct Molecule {
     }
 };
 
+// A clip observation of --assay microc: the read name and the outer ends.
+struct ClipObs {
+    Key key;
+    std::uint64_t name_hash;
+    Molecule molecule;
+};
+
 struct Entry {
     Key key;
     std::vector<Molecule> molecules;
     std::int64_t cigar_reads = 0;
     std::int64_t clip_reads = 0;
+    std::vector<Molecule> cigar_molecules;  // --assay microc: the molecules of the CIGAR evidence alone
 };
 
 // Events in order of first appearance.
 class EventTable {
   public:
-    void add(const Key& key, const Molecule& mol, bool from_cigar) {
+    void add(const Key& key, const Molecule& mol, bool from_cigar, std::uint64_t name_hash = 0, bool microc = false) {
         Entry& e = entry(key);
-        if (e.molecules.empty() || !(e.molecules.back() == mol)) {
+        if (microc) {
+            if (from_cigar) {
+                if (e.cigar_molecules.empty() || !(e.cigar_molecules.back() == mol)) {
+                    e.cigar_molecules.push_back(mol);
+                }
+            } else {
+                clip_obs.push_back(ClipObs{key, name_hash, mol});
+            }
+        } else if (e.molecules.empty() || !(e.molecules.back() == mol)) {
             e.molecules.push_back(mol);
         }
         (from_cigar ? e.cigar_reads : e.clip_reads) += 1;
@@ -105,13 +122,17 @@ class EventTable {
         for (Entry& o : other.entries) {
             Entry& e = entry(o.key);
             e.molecules.insert(e.molecules.end(), o.molecules.begin(), o.molecules.end());
+            e.cigar_molecules.insert(e.cigar_molecules.end(), o.cigar_molecules.begin(), o.cigar_molecules.end());
             e.cigar_reads += o.cigar_reads;
             e.clip_reads += o.clip_reads;
         }
+        clip_obs.insert(clip_obs.end(), other.clip_obs.begin(), other.clip_obs.end());
+        std::vector<ClipObs>().swap(other.clip_obs);
         other.entries.clear();
         other.index.clear();
     }
     std::vector<Entry> entries;
+    std::vector<ClipObs> clip_obs;  // --assay microc
 
   private:
     Entry& entry(const Key& key) {
@@ -329,9 +350,11 @@ void run_task(const Context& ctx, const Task& task, EventTable& table) {
                            (w.record.flag() & 0x10) != 0};
         events.clear();
         cigar_events(w, chrom, ctx.options->min_length, events);
+        const bool microc = ctx.options->assay == "microc";
+        const std::uint64_t name_hash = microc ? read_name_hash(w.record.qname_cstr()) : 0;
         for (const Event& ev : events) {
             const Key key{region.tid, ev.kind, ev.start, ev.length, ev.seq};
-            table.add(key, mol, true);
+            table.add(key, mol, true, name_hash, microc);
         }
         events.clear();
         if (!w.seq.empty()) {
@@ -341,7 +364,10 @@ void run_task(const Context& ctx, const Task& task, EventTable& table) {
             if (ev.kind != Kind::InsUnknown && ev.length < ctx.options->min_length) {
                 continue;
             }
-            table.add(Key{region.tid, ev.kind, ev.start, ev.length, {}}, mol, false);
+            if (microc && ev.kind == Kind::InsUnknown) {
+                continue;  // a clip that matches nothing nearby is a ligation partner in this assay
+            }
+            table.add(Key{region.tid, ev.kind, ev.start, ev.length, {}}, mol, false, name_hash, microc);
         }
     }
 }
@@ -427,7 +453,11 @@ void kmer_counts(Worker& w, const Context& ctx, std::int32_t tid, std::int64_t p
 }  // namespace
 
 SmallVariantResult call_small_variants(const SmallVariantOptions& options) {
-    const Enzyme& enzyme = enzyme_by_name(options.enzyme);
+    if (options.assay != "hic" && options.assay != "microc") {
+        throw std::runtime_error("unknown assay '" + options.assay + "' (hic or microc)");
+    }
+    const bool microc = options.assay == "microc";
+    const Enzyme& enzyme = enzyme_by_name(microc ? std::string("none") : options.enzyme);
     BamReader header(options.bam);
     header.load_index();
     Context ctx;
@@ -479,12 +509,99 @@ SmallVariantResult call_small_variants(const SmallVariantOptions& options) {
     }
     tables.clear();
 
+    // --assay microc: recurrence test of the clip evidence against the ligation null.
+    struct ClipClass {
+        std::int32_t exact = 0;
+        double expected = 0, p = 1, q = 1;
+        AssayClass klass = AssayClass::Ligation;
+    };
+    struct ClipKey {
+        std::int32_t tid;
+        char side;
+        std::int32_t p1, p2;
+        bool operator==(const ClipKey& o) const { return tid == o.tid && side == o.side && p1 == o.p1 && p2 == o.p2; }
+    };
+    struct ClipKeyHash {
+        std::size_t operator()(const ClipKey& k) const noexcept {
+            return std::hash<std::int64_t>{}((static_cast<std::int64_t>(k.p1) * 1000003LL + k.p2) * 131 + k.tid * 7 + k.side);
+        }
+    };
+    std::unordered_map<ClipKey, ClipClass, ClipKeyHash> clip_class;
+    std::string null_curve_text;
+    if (microc) {
+        std::vector<JunctionObservation> observations;
+        std::vector<MicrocExtra> extras;
+        observations.reserve(merged.clip_obs.size());
+        for (const ClipObs& c : merged.clip_obs) {
+            const bool del = c.key.kind == Kind::Del;
+            const Breakend b1{c.key.tid, static_cast<std::int32_t>(c.key.start), del ? 'L' : 'R'};
+            const Breakend b2{c.key.tid, static_cast<std::int32_t>(c.key.start + c.key.length), del ? 'R' : 'L'};
+            JunctionObservation o;
+            o.junction = BreakendPair{b1, b2};
+            o.dedup = DedupKey{c.key.tid, c.molecule.start, c.molecule.qlen * 2 + (c.molecule.reverse ? 1 : 0),
+                               c.molecule.end};
+            observations.push_back(o);
+            MicrocExtra x;
+            x.name_hash = c.name_hash;
+            extras.push_back(x);
+        }
+        MicrocOptions mo;
+        mo.min_exact = options.min_exact_molecules;
+        mo.fdr = options.assay_fdr;
+        mo.window = options.null_window;
+        mo.heldout = options.null_heldout;
+        mo.min_support = 1;
+        mo.cluster_distance = 0;
+        const MicrocStage1 stage = microc_stage1(observations, extras, mo);
+        for (const MicrocCall& c : stage.calls) {
+            clip_class[ClipKey{c.cluster.junction.first.chrom, c.cluster.junction.first.side,
+                               c.cluster.junction.first.pos, c.cluster.junction.second.pos}] =
+                ClipClass{c.exact_molecules, c.expected, c.p, c.q, c.klass};
+        }
+        null_curve_text = format_null_curve(stage.null_curve);
+        merged.clip_obs.clear();
+        merged.clip_obs.shrink_to_fit();
+    }
+    std::vector<std::int64_t> support_of(merged.entries.size(), 0);
+    std::vector<ClipClass> class_of(merged.entries.size());
+    std::vector<bool> has_class(merged.entries.size(), false);
+
     // The events with enough molecules, in order of first appearance.
     std::vector<std::size_t> kept;
     for (std::size_t i = 0; i < merged.entries.size(); ++i) {
-        std::vector<Molecule>& m = merged.entries[i].molecules;
+        Entry& entry = merged.entries[i];
+        if (microc) {
+            std::vector<Molecule>& cm = entry.cigar_molecules;
+            std::sort(cm.begin(), cm.end());
+            cm.erase(std::unique(cm.begin(), cm.end()), cm.end());
+            std::int64_t support = static_cast<std::int64_t>(cm.size());
+            if (entry.clip_reads > 0 && (entry.key.kind == Kind::Del || entry.key.kind == Kind::Dup)) {
+                const bool del = entry.key.kind == Kind::Del;
+                const auto found = clip_class.find(ClipKey{entry.key.tid, del ? 'L' : 'R',
+                                                            static_cast<std::int32_t>(entry.key.start),
+                                                            static_cast<std::int32_t>(entry.key.start + entry.key.length)});
+                ClipClass cc;
+                if (found != clip_class.end()) {
+                    cc = found->second;
+                } else {
+                    cc.exact = 1;
+                }
+                class_of[i] = cc;
+                has_class[i] = true;
+                if (cc.klass == AssayClass::Genomic) {
+                    support += cc.exact;
+                }
+            }
+            support_of[i] = support;
+            if (support >= options.min_support) {
+                kept.push_back(i);
+            }
+            continue;
+        }
+        std::vector<Molecule>& m = entry.molecules;
         std::sort(m.begin(), m.end());
         m.erase(std::unique(m.begin(), m.end()), m.end());
+        support_of[i] = static_cast<std::int64_t>(m.size());
         if (static_cast<std::int64_t>(m.size()) >= options.min_support) {
             kept.push_back(i);
         }
@@ -503,7 +620,19 @@ SmallVariantResult call_small_variants(const SmallVariantOptions& options) {
         c.type = kind_name(e.key.kind);
         c.length = e.key.length;
         c.ins_seq = e.key.seq;
-        c.support = static_cast<std::int64_t>(e.molecules.size());
+        c.support = support_of[kept[i]];
+        if (microc) {
+            if (has_class[kept[i]]) {
+                const ClipClass& cc = class_of[kept[i]];
+                c.clip_molecules = cc.exact;
+                c.expected = cc.expected;
+                c.p = cc.p;
+                c.q = cc.q;
+                c.assay_class = assay_class_name(cc.klass);
+            } else {
+                c.assay_class = "cigar";
+            }
+        }
         c.cigar_reads = e.cigar_reads;
         c.clip_reads = e.clip_reads;
         const bool insertion = e.key.kind == Kind::Ins || e.key.kind == Kind::Dup;
@@ -518,11 +647,19 @@ SmallVariantResult call_small_variants(const SmallVariantOptions& options) {
     caller.run_id = 0;
     std::stable_sort(calls.begin(), calls.end(),
                      [](const SmallVariantCall& a, const SmallVariantCall& b) { return a.support > b.support; });
-    return SmallVariantResult{std::move(calls)};
+    SmallVariantResult result;
+    result.calls = std::move(calls);
+    result.microc = microc;
+    result.null_curve_text = std::move(null_curve_text);
+    return result;
 }
 
 std::string format_small_variant_table(const SmallVariantResult& result) {
-    std::string out = "chrom\tstart0\ttype\tlength\tins_seq\tsupport\tcigar_reads\tclip_reads\tref_reads\taf\tflag\n";
+    std::string out = "chrom\tstart0\ttype\tlength\tins_seq\tsupport\tcigar_reads\tclip_reads\tref_reads\taf\tflag";
+    if (result.microc) {
+        out += "\tclip_molecules\tligation_expected\tp_recurrence\tq_recurrence\tassay_class";
+    }
+    out += '\n';
     for (const SmallVariantCall& c : result.calls) {
         // Python round(x, 3) printed with str(): three decimals, trailing zeros
         // removed, at least one decimal.
@@ -535,7 +672,14 @@ std::string format_small_variant_table(const SmallVariantResult& result) {
         }
         out += c.chrom + '\t' + std::to_string(c.start) + '\t' + c.type + '\t' + std::to_string(c.length) + '\t' +
                c.ins_seq + '\t' + std::to_string(c.support) + '\t' + std::to_string(c.cigar_reads) + '\t' +
-               std::to_string(c.clip_reads) + '\t' + std::to_string(c.ref_reads) + '\t' + text + '\t' + c.flag + '\n';
+               std::to_string(c.clip_reads) + '\t' + std::to_string(c.ref_reads) + '\t' + text + '\t' + c.flag;
+        if (result.microc) {
+            char nb[96];
+            std::snprintf(nb, sizeof nb, "\t%lld\t%.4g\t%.4g\t%.4g\t", static_cast<long long>(c.clip_molecules),
+                          c.expected, c.p, c.q);
+            out += nb + c.assay_class;
+        }
+        out += '\n';
     }
     return out;
 }

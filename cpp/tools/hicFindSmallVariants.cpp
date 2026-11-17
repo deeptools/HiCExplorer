@@ -20,6 +20,9 @@ namespace {
 const char* const kUsage =
     "usage: hicFindSmallVariants --bam BAM --reference REFERENCE --outFileName OUTFILENAME\n"
     "                            [--enzyme {arima,arima4,mboi,dpnii,nlaiii,hindiii,none}]\n"
+    "                            [--assay {hic,microc}] [--minExactMolecules N] [--assayFDR FDR]\n"
+    "                            [--nullWindow BP] [--nullCalibration {heldout,all}]\n"
+    "                            [--nullCurve FILE]\n"
     "                            [--regions REGIONS [REGIONS ...]]\n"
     "                            [--minLength MINLENGTH] [--minSupport MINSUPPORT]\n"
     "                            [--chunkSize CHUNKSIZE] [--threads THREADS]\n"
@@ -49,6 +52,20 @@ const char* const kHelp =
     "  --enzyme {arima,arima4,mboi,dpnii,nlaiii,hindiii,none}\n"
     "                        Restriction enzyme of the protocol. 'none' (Micro-C,\n"
     "                        Omni-C) skips no clip. (Default: arima).\n"
+    "  --assay {hic,microc}  Library type. 'hic' (default): restriction enzyme Hi-C, nothing\n"
+    "                        changes. 'microc' (Micro-C, Omni-C: no ligation motif): --enzyme\n"
+    "                        is ignored; short range ligations (below 1 kb, the rule in\n"
+    "                        Micro-C) otherwise appear as deletions, duplications and\n"
+    "                        inversion-like clips, so the evidence of a soft clip counts only\n"
+    "                        when independent molecules (read pairs, PCR duplicates collapsed)\n"
+    "                        clip at the identical pair of positions more often than the\n"
+    "                        distance dependent ligation null of the library predicts (see\n"
+    "                        hicFindJunctions --assay). CIGAR insertions and deletions inside\n"
+    "                        one alignment are not affected. INS? events are not reported.\n"
+    "  --minExactMolecules N, --assayFDR FDR, --nullWindow BP, --nullCalibration {heldout,all}\n"
+    "                        (--assay microc) As in hicFindJunctions. (Defaults: 3, 0.01,\n"
+    "                        1000, heldout).\n"
+    "  --nullCurve FILE      (--assay microc) Write the null model curve to this file.\n"
     "  --regions REGIONS [REGIONS ...]\n"
     "                        Only reads overlapping these regions (chr or\n"
     "                        chr:start-end, 1-based). Default: all reference\n"
@@ -69,7 +86,12 @@ const char* const kHelp =
     "Output columns: chrom, start0 (0-based), type (DEL, DUP, INS, INS?), length, ins_seq\n"
     "(INS only), support (distinct molecules), cigar_reads, clip_reads, ref_reads\n"
     "(molecules with the reference 20-mer), af (allele fraction), flag\n"
-    "(ligation_fillin? for a 4 bp event that is a rotation of a restriction site fill-in).\n";
+    "(ligation_fillin? for a 4 bp event that is a rotation of a restriction site fill-in).\n"
+    "With --assay microc the columns clip_molecules (exact molecules of the clip evidence),\n"
+    "ligation_expected, p_recurrence, q_recurrence and assay_class (genomic, uncertain,\n"
+    "ligation, or cigar for an event without clip evidence) follow; support is the number\n"
+    "of molecules of the CIGAR evidence plus the clip molecules when the clip evidence is\n"
+    "genomic.\n";
 
 }  // namespace
 
@@ -98,6 +120,18 @@ int main(int argc, char** argv) {
         .choices({"arima", "arima4", "mboi", "dpnii", "nlaiii", "hindiii", "none"})
         .default_value("arima")
         .help("Restriction enzyme of the protocol.");
+    optional.add({"--assay"})
+        .choices({"hic", "microc"})
+        .default_value("hic")
+        .help("Library type: hic (restriction enzyme Hi-C) or microc (Micro-C, Omni-C).");
+    optional.add({"--minExactMolecules"}).type("int").default_value(3).help("microc: molecules at the modal position of a genomic clip event.");
+    optional.add({"--assayFDR"}).type("float").default_value(0.01).help("microc: largest q-value of a genomic clip event.");
+    optional.add({"--nullWindow"}).type("int").default_value(1000).help("microc: window of the ligation null in bp.");
+    optional.add({"--nullCalibration"})
+        .choices({"heldout", "all"})
+        .default_value("heldout")
+        .help("microc: null estimated from the other half of the chromosomes (heldout) or from all.");
+    optional.add({"--nullCurve"}).output({"tsv"}).help("microc: write the null model curve.");
     optional.add({"--regions"}).nargs("+").help("Only reads overlapping these regions.");
     optional.add({"--minLength"}).type("int").default_value(3).help("Smallest event in bp.");
     optional.add({"--minSupport"})
@@ -117,6 +151,17 @@ int main(int argc, char** argv) {
     options.bam = ns.str("bam");
     options.reference = ns.str("reference");
     options.enzyme = ns.str("enzyme");
+    options.assay = ns.str("assay");
+    if (options.assay != "microc" && (ns.given("minExactMolecules") || ns.given("assayFDR") || ns.given("nullWindow") ||
+                                      ns.given("nullCalibration") || ns.given("nullCurve"))) {
+        std::fprintf(stderr, "hicFindSmallVariants: --minExactMolecules, --assayFDR, --nullWindow, --nullCalibration and "
+                             "--nullCurve need --assay microc\n");
+        return 2;
+    }
+    options.min_exact_molecules = static_cast<std::int32_t>(ns.integer("minExactMolecules"));
+    options.assay_fdr = ns.real("assayFDR");
+    options.null_window = static_cast<std::int32_t>(ns.integer("nullWindow"));
+    options.null_heldout = ns.str("nullCalibration") == "heldout";
     if (ns.given("regions")) {
         options.regions = ns.strs("regions");
     }
@@ -139,6 +184,10 @@ int main(int argc, char** argv) {
         const hicx::sv::SmallVariantResult result = hicx::sv::call_small_variants(options);
         create << hicx::sv::format_small_variant_table(result);
         create.close();
+        if (ns.given("nullCurve")) {
+            std::ofstream curve(ns.str("nullCurve"), std::ios::binary | std::ios::trunc);
+            curve << result.null_curve_text;
+        }
         std::fprintf(stderr, "hicFindSmallVariants: %zu events with support >= %d\n", result.calls.size(),
                      static_cast<int>(options.min_support));
     } catch (const std::exception& error) {

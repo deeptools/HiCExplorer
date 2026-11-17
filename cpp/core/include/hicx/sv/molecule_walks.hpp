@@ -48,6 +48,13 @@ struct MoleculeWalkOptions {
     std::int64_t max_molecules = 0;      // 0: all
     unsigned int threads = 4;
     std::int64_t batch_molecules = 2000; // molecules per task; the output does not depend on it
+    // --assay microc (Micro-C, Omni-C; Hi-C mates and long read BAMs): there is no
+    // ligation motif or restriction site, so an edge is genomic ('=') only when it matches a
+    // junction of the table `junctions` (hicFindJunctions --assay microc; rows with
+    // assay_class genomic, all rows when the column is absent) within cluster_distance
+    // bp at both breakends, and a ligation ('~') otherwise.
+    std::string assay = "hic";
+    std::string junctions;
 };
 
 struct MoleculeWalkResult {

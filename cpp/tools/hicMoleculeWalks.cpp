@@ -24,6 +24,7 @@ const char* const kUsage =
     "                        --outFilePrefix OUTFILEPREFIX\n"
     "                        [--reference REFERENCE]\n"
     "                        [--enzyme {arima,arima4,mboi,dpnii,nlaiii,hindiii,none}]\n"
+    "                        [--assay {hic,microc}] [--junctions TSV]\n"
     "                        [--readMotif] [--minMapq MINMAPQ] [--minLength MINLENGTH]\n"
     "                        [--minEvent MINEVENT] [--maxGap MAXGAP]\n"
     "                        [--siteTolerance SITETOLERANCE]\n"
@@ -71,6 +72,15 @@ const char* const kHelp =
     "                        Indexed reference FASTA for the restriction site tests.\n"
     "  --enzyme {arima,arima4,mboi,dpnii,nlaiii,hindiii,none}\n"
     "                        Restriction enzyme of the protocol. (Default: arima).\n"
+    "  --assay {hic,microc}  Library type. 'hic' (default): ligations are called from the\n"
+    "                        restriction sites and motifs above. 'microc' (Micro-C, Omni-C: no\n"
+    "                        motif, no site): --enzyme and --readMotif are ignored and an edge\n"
+    "                        is genomic (=) only when it matches a junction that\n"
+    "                        hicFindJunctions --assay microc called as genomic (within\n"
+    "                        --clusterDistance bp at both breakends); every other split is a\n"
+    "                        ligation (~). Needs --junctions; BAM input only.\n"
+    "  --junctions TSV       (--assay microc) Table of hicFindJunctions --assay microc. Rows with\n"
+    "                        assay_class genomic count (all rows when there is no such column).\n"
     "  --readMotif           Also call ligations from the motif in the read (long reads;\n"
     "                        always on for --hic).\n"
     "  --minMapq MINMAPQ     Minimum mapping quality of a segment. (Default: 20).\n"
@@ -141,6 +151,11 @@ int main(int argc, char** argv) {
         .choices({"arima", "arima4", "mboi", "dpnii", "nlaiii", "hindiii", "none"})
         .default_value("arima")
         .help("Restriction enzyme of the protocol.");
+    optional.add({"--assay"})
+        .choices({"hic", "microc"})
+        .default_value("hic")
+        .help("Library type: hic (restriction enzyme Hi-C) or microc (Micro-C, Omni-C).");
+    optional.add({"--junctions"}).input({"tsv"}).help("microc: table of hicFindJunctions --assay microc.");
     optional.add({"--readMotif"})
         .action(cli::Action::StoreTrue)
         .help("Also call ligations from the motif in the read (always on for --hic).");
@@ -179,6 +194,14 @@ int main(int argc, char** argv) {
     }
     options.enzyme = ns.str("enzyme");
     options.read_motif = ns.flag("readMotif");
+    options.assay = ns.str("assay");
+    if (ns.given("junctions")) {
+        options.junctions = ns.str("junctions");
+    }
+    if (options.assay != "microc" && ns.given("junctions")) {
+        std::fprintf(stderr, "hicMoleculeWalks: --junctions needs --assay microc\n");
+        return 2;
+    }
     options.min_mapq = static_cast<std::int32_t>(ns.integer("minMapq"));
     options.min_len = static_cast<std::int32_t>(ns.integer("minLength"));
     options.min_event = static_cast<std::int32_t>(ns.integer("minEvent"));
