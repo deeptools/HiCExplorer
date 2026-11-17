@@ -1926,7 +1926,7 @@ void write_bedpe(const fs::path& path, const std::vector<const Event*>& rows) {
     const auto strand = [](char side) { return side == 'L' ? '+' : (side == 'R' ? '-' : '.'); };
     for (const Event* e : rows) {
         out << e->chrom1 << '\t' << e->pos1 << '\t' << e->pos1 + 1 << '\t' << e->chrom2 << '\t' << e->pos2 << '\t'
-            << e->pos2 + 1 << '\t' << e->id << '\t' << (std::isnan(e->support) ? "." : support_text(*e)) << '\t'
+            << e->pos2 + 1 << '\t' << e->id << '\t' << (std::isnan(e->support) ? "0" : support_text(*e)) << '\t'
             << strand(e->side1) << '\t' << strand(e->side2) << '\t' << na(e->type_raw) << '\t'
             << (e->size ? std::to_string(*e->size) : ".") << '\t' << layer_name(*e) << '\t' << support_text(*e)
             << '\t' << na(e->partners1) << '\t' << na(e->partners2) << '\t' << gene_summary(*e) << '\t'

@@ -195,7 +195,7 @@ One row for every small variant with at least `--smallMinSupport` molecules (or 
 
 ### events.bedpe
 
-Standard BEDPE with a header line that starts with `#`. Columns 1 to 6 are `chrom1 start1 end1 chrom2 start2 end2` with 0-based starts and one base for each breakend. Column 7 `name` is the id, column 8 `score` the support (`.` for matrix only events), columns 9 and 10 `strand1` and `strand2` are `+` for the side `L` and `-` for the side `R` of the retained sequence (`.` unknown). The named columns after them are `type`, `size`, `layer`, `support`, `partners1`, `partners2`, `gene`, `shown_genome`, `event_page` and `hidden_reason`, with the meaning of `events.tsv`. All structural events are listed, sorted by the chromosome order of the matrix and `pos1`.
+Standard BEDPE with a header line that starts with `#`. Columns 1 to 6 are `chrom1 start1 end1 chrom2 start2 end2` with 0-based starts and one base for each breakend. Column 7 `name` is the id, column 8 `score` the support (0 for matrix only events, which have none; IGV needs a number), columns 9 and 10 `strand1` and `strand2` are `+` for the side `L` and `-` for the side `R` of the retained sequence (`.` unknown). The named columns after them are `type`, `size`, `layer`, `support`, `partners1`, `partners2`, `gene`, `shown_genome`, `event_page` and `hidden_reason`, with the meaning of `events.tsv`. All structural events are listed, sorted by the chromosome order of the matrix and `pos1`.
 
 ### small_variants.vcf
 
