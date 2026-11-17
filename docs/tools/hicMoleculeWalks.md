@@ -19,6 +19,8 @@ usage: hicMoleculeWalks (--hic MATE1 MATE2 | --bam BAM | --poreCTable TABLE [TAB
 
 A ligation molecule can join more than two fragments. Its walk is the ordered list of aligned segments. For a Hi-C pair the walk holds the pieces of read 1 in read order, then the pieces of read 2 in reverse order with the strand flipped, because read 2 is sequenced from the other end of the molecule. For a long read or a Pore-C read the walk holds the pieces of the read. Consecutive segments are joined by an edge. The method is that of `caller/molecule_walks.py` of the Hi-C discarded reads work; `hicMoleculeWalks` writes the same four files as that prototype.
 
+The contact matrix of the same walks, with the molecules stored next to it, is built by [hicBuildMatrixPoreC](hicBuildMatrixPoreC.md), which reads its input and applies its filters through the same code.
+
 ## Method
 
 **Segments.** The segments of a read are its primary alignment and the hits of its `SA` tag, in the orientation of the read as it was sequenced. Segments with a mapping quality below `--minMapq` or an aligned length below `--minLength` are dropped. Segments that continue each other in the reference (same chromosome and strand, less than `--minEvent` bases apart in the direction of the walk) are merged, because an indel broke the alignment. For a Pore-C table the segments are the rows of one read name, ordered by `read_start`.
