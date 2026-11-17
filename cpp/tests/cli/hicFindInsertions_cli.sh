@@ -22,7 +22,14 @@
 #     orientation (none for the random sequence).
 #  4. The control library has no event.
 #  5. The k-mer hits equal bbduk's, at 1 and 4 threads.
-#  6. A BAM without index, an unknown region and an unknown enzyme fail, as do an even k-mer
+#  6. Walk evidence (--walks; walks_insert.walks.tsv and walks_control.walks.tsv are written by
+#     make_walks.py): 8 full span molecules with a lentiCRISPRv2 segment of 1,200 bases (5 bp
+#     target site duplication, two on the reverse strand), 7 partial AluY molecules, a stretch
+#     between flanks 3 kb apart and a stretch after a read gap (no insertion). The events equal the
+#     expected tables at 1 and 4 threads and several task sizes, also from gzip; with the
+#     control BAM the walks alone give the vector and the AluY event; the control walks change no
+#     column of the events of synthetic.bam; without --walks the output has no walk columns.
+#  7. A BAM without index, an unknown region and an unknown enzyme fail, as do an even k-mer
 #     size and --libraryTables without a library.
 #
 # Usage: hicFindInsertions_cli.sh <hicFindInsertions binary> <fixture directory>
@@ -100,6 +107,42 @@ for threads in 1 4; do
     tail -n +2 "$work/k.hit_reads.tsv" | cut -f1 | LC_ALL=C sort > "$work/k_hits.txt"
     expect "k-mer hits equal bbduk's at threads=$threads" cmp -s "$work/k_hits.txt" "$fixtures/expected_kmer_hits.txt"
 done
+
+# Walk evidence.
+walks=$fixtures/walks_insert.walks.tsv
+for threads in 1 4; do
+    for chunk in 8000000 3000; do
+        out=$work/wk_t${threads}_c${chunk}
+        "$tool" -b "$bam" -r "$ref" -o "$out.tsv" --library "$lib" --walks "$walks" \
+            --threads $threads --chunkSize $chunk 2> "$work/err.txt"
+        expect "walk events threads=$threads chunk=$chunk equal the expected table" \
+            cmp -s "$out.tsv" "$fixtures/expected_walks_events.tsv"
+    done
+done
+gzip -c "$walks" > "$work/walks.tsv.gz"
+"$tool" -b "$bam" -r "$ref" -o "$work/wk_gz.tsv" --library "$lib" --walks "$work/walks.tsv.gz" 2> "$work/err.txt"
+expect "gzip walk table gives the same events" cmp -s "$work/wk_gz.tsv" "$fixtures/expected_walks_events.tsv"
+for threads in 1 4; do
+    "$tool" -b "$fixtures/control.bam" -r "$ref" -o "$work/wk_only.tsv" --library "$lib" --walks "$walks" \
+        --threads $threads 2> "$work/err.txt"
+    expect "walks alone (control BAM) give the expected events at threads=$threads" \
+        cmp -s "$work/wk_only.tsv" "$fixtures/expected_walks_only_events.tsv"
+done
+# Columns: 1 chrom 2 pos 3 right_pos 4 tsd 5 class 7 element 8 start 9 end 21 walk_full_span 22 walk_partial 23 walk_seq_len_max
+expect "full span molecules give the vector event: tsd 5, lentiCRISPRv2 3000-4200, 8 molecules, 1200 bases" \
+    bash -c "awk -F'\t' '\$2==24000 && \$3==23995 && \$4==5 && \$5==\"pair\" && \$7==\"lentiCRISPRv2\" && \$8==3000 && \$9==4200 && \$21==8 && \$22==0 && \$23==1200 {f=1} END {exit !f}' '$work/wk_only.tsv'"
+expect "partial molecules give the AluY event: 7 molecules, no full span" \
+    bash -c "awk -F'\t' '\$2==12000 && \$3==12000 && \$7==\"AluY\" && \$21==0 && \$22==7 {f=1} END {exit !f}' '$work/wk_only.tsv'"
+expect "the stretch between distant flanks and the one after a read gap give no event" \
+    bash -c "! awk -F'\t' 'NR>2 && \$2!=\"NA\" && \$2>29000 && \$2<35000 || NR>2 && \$3!=\"NA\" && \$3>29000 && \$3<35000' '$work/wk_only.tsv' | grep -q ."
+"$tool" -b "$bam" -r "$ref" -o "$work/wk_ctl.tsv" --library "$lib" --walks "$fixtures/walks_control.walks.tsv" 2> "$work/err.txt"
+expect "control walks change no column of the events" \
+    bash -c "cmp -s <(tail -n +3 '$work/wk_ctl.tsv' | cut -f1-20) <(tail -n +3 '$fixtures/expected_events.tsv') &&
+             [ \$(tail -n +3 '$work/wk_ctl.tsv' | cut -f21-23 | sort -u | tr -d '\\t') = 000 ]"
+"$tool" -b "$bam" -r "$ref" -o "$work/wk_none.tsv" --library "$lib" 2> "$work/err.txt"
+expect "without --walks no walk column is written" \
+    bash -c "! grep -q walk_ '$work/wk_none.tsv' && cmp -s '$work/wk_none.tsv' '$fixtures/expected_events.tsv'"
+expect "a file that is not a walk table fails" bash -c "! '$tool' -b '$bam' -r '$ref' -o '$work/x.tsv' --walks '$fixtures/truth.tsv' 2> '$work/err.txt'"
 
 cp "$bam" "$work/noindex.bam"
 expect "a BAM without index fails" bash -c "! '$tool' -b '$work/noindex.bam' -r '$ref' -o '$work/x.tsv' 2> '$work/err.txt'"

@@ -38,6 +38,7 @@ const char* const kUsage =
     "                         [--requireLibrary] [--noLowConfidence]\n"
     "                         [--libraryTables PREFIX] [--detailTables]\n"
     "                         [--libraryClipMin LIBRARYCLIPMIN]\n"
+    "                         [--walks WALKS]\n"
     "                         [--chunkSize CHUNKSIZE] [--threads THREADS]\n"
     "                         [--help] [--version]\n";
 
@@ -143,6 +144,14 @@ const char* const kHelp =
     "  --libraryClipMin LIBRARYCLIPMIN\n"
     "                        Soft clip length of a library hit read in PREFIX.clips.tsv.\n"
     "                        (Default: 15).\n"
+    "  --walks WALKS         Molecule walk table (hicMoleculeWalks --outWalks, plain or\n"
+    "                        gzip). Unplaced read stretches between the unique segments\n"
+    "                        of a walk are insertion evidence with the inserted sequence:\n"
+    "                        a stretch between two segments of one locus (same chromosome\n"
+    "                        and strand, at most --window bp apart) gives both junctions,\n"
+    "                        a stretch next to one segment gives one junction. The\n"
+    "                        output gets the columns walk_full_span, walk_partial and\n"
+    "                        walk_seq_len_max.\n"
     "  --chunkSize CHUNKSIZE\n"
     "                        Length in bp of the reference pieces that are processed as\n"
     "                        one task. The output does not depend on it. (Default: 8000000).\n"
@@ -157,7 +166,8 @@ const char* const kHelp =
     "anchors: none), strand and element (best library\n"
     "sequence), element_start and element_end, library_reads, support_left,\n"
     "support_right, support_anchor, support (distinct molecules), consensus_length,\n"
-    "consensus_reads, linked, left_seq, right_seq, consensus.\n";
+    "consensus_reads, linked, left_seq, right_seq, consensus; with --walks also\n"
+    "walk_full_span, walk_partial (distinct molecules) and walk_seq_len_max.\n";
 
 }  // namespace
 
@@ -255,6 +265,7 @@ int main(int argc, char** argv) {
         .type("int")
         .default_value(15)
         .help("Soft clip length of a library hit read in the clip table.");
+    optional.add({"--walks"}).input({"tsv"}).help("Molecule walk table; unplaced stretches between unique segments are insertion evidence.");
     optional.add({"--chunkSize"})
         .type("int")
         .default_value(8000000)
@@ -271,6 +282,9 @@ int main(int argc, char** argv) {
         options.libraries = ns.strs("library");
     }
     options.enzyme = ns.str("enzyme");
+    if (ns.given("walks")) {
+        options.walks = ns.str("walks");
+    }
     if (ns.given("regions")) {
         options.regions = ns.strs("regions");
     }

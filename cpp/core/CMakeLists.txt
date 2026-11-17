@@ -166,6 +166,7 @@ add_library(hicx4core
     src/sv/library_index.cpp
     src/sv/consensus.cpp
     src/sv/insertions.cpp
+    src/sv/walk_evidence.cpp
     src/sv/phase.cpp
     src/sv/event_haplotype.cpp
     src/sv/hap_contacts.cpp

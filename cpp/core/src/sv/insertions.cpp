@@ -4,7 +4,9 @@
 #include <array>
 #include <atomic>
 #include <cstdio>
+#include <iterator>
 #include <memory>
+#include <optional>
 #include <stdexcept>
 #include <string_view>
 #include <tuple>
@@ -22,6 +24,7 @@
 #include "hicx/sv/library_index.hpp"
 #include "hicx/sv/reference.hpp"
 #include "hicx/sv/text_search.hpp"
+#include "hicx/sv/walk_evidence.hpp"
 
 namespace hicx::sv {
 namespace {
@@ -55,6 +58,8 @@ struct ClipEvidence {
     DedupKey dedup;
     std::string seq;          // clipped bases in reference orientation
     std::int32_t element = -1;
+    std::int64_t molecule = -1;  // walk evidence: molecule_id
+    std::uint8_t walk = 0;       // 0: soft clip, 1: walk, full span, 2: walk, partial
 };
 
 struct HitRow {
@@ -484,6 +489,9 @@ struct ClipCluster {
     std::int32_t support;
     std::vector<std::int32_t> members;  // distinct molecules, first member of each, clips at `pos` only
     std::string consensus;
+    std::vector<std::int64_t> walk_full;     // molecule ids of the members with full span walk evidence
+    std::vector<std::int64_t> walk_partial;  // and with partial walk evidence
+    std::int32_t walk_seq_max = 0;           // longest inserted sequence of a walk member
     bool used = false;
 };
 
@@ -577,6 +585,7 @@ InsertionResult find_insertions(const InsertionOptions& options) {
     parallel_for(tasks.size(), threads, [&](std::size_t i) { run_pass_one(ctx, tasks[i], one[i]); });
 
     InsertionResult result;
+    result.walks = !options.walks.empty();
     std::vector<UnplacedRead> unplaced;
     std::vector<ClipEvidence> clips;
     std::vector<HitRow> hits;
@@ -627,6 +636,71 @@ InsertionResult find_insertions(const InsertionOptions& options) {
     }
     one.clear();
     one.shrink_to_fit();
+
+    // Walk evidence: junctions of the unplaced stretches of the molecule walks. They go in front of
+    // the clips, so that a read that is evidence of both kinds counts once as the walk (duplicate key
+    // of the flank, the key of the soft clip of the same read).
+    WalkStats walk_stats;
+    std::int64_t walk_realigned = 0;
+    if (!options.walks.empty()) {
+        const auto in_region = [&](std::int32_t chrom, std::int64_t pos) {
+            if (options.regions.empty()) {
+                return true;
+            }
+            for (const Region& r : ctx.regions) {
+                if (chroms.id_of_tid(r.tid) == chrom && pos >= r.beg && pos < r.end) {
+                    return true;
+                }
+            }
+            return false;
+        };
+        std::vector<WalkCandidate> candidates =
+            read_walk_candidates(options.walks, chroms, options.window, options.min_clip, in_region, walk_stats);
+        // Library hit and local realignment as for a soft clip; blocks keep the order of the file.
+        std::vector<std::int32_t> element(candidates.size(), -1);
+        std::vector<std::uint8_t> keep(candidates.size(), 1);
+        constexpr std::size_t kBlock = 256;
+        const std::size_t blocks = (candidates.size() + kBlock - 1) / kBlock;
+        parallel_for(blocks, threads, [&](std::size_t b) {
+            Worker& w = worker_for(ctx, options.clip_window > 0);
+            for (std::size_t i = b * kBlock; i < std::min(candidates.size(), (b + 1) * kBlock); ++i) {
+                const WalkCandidate& c = candidates[i];
+                std::optional<LibraryHit> hit;
+                if (library && c.seq.size() >= static_cast<std::size_t>(library->k())) {
+                    hit = library->search(c.seq, options.min_kmer_hits);
+                }
+                if (!hit && options.clip_window > 0) {
+                    const WalkJunction& j = c.junctions.front();
+                    if (w.realigner.realign(*w.reference, chroms.name(j.chrom), j.pos, options.clip_window, c.seq)) {
+                        keep[i] = 0;
+                        continue;
+                    }
+                }
+                element[i] = hit ? hit->element : -1;
+            }
+        });
+        std::vector<ClipEvidence> walk_clips;
+        for (std::size_t i = 0; i < candidates.size(); ++i) {
+            if (keep[i] == 0) {
+                ++walk_realigned;
+                continue;
+            }
+            for (const WalkJunction& j : candidates[i].junctions) {
+                ClipEvidence e;
+                e.chrom = j.chrom;
+                e.pos = j.pos;
+                e.side = j.side;
+                e.dedup = j.dedup;
+                e.seq = candidates[i].seq;
+                e.element = element[i];
+                e.molecule = candidates[i].molecule;
+                e.walk = candidates[i].full_span ? 1 : 2;
+                walk_clips.push_back(std::move(e));
+            }
+        }
+        clips.insert(clips.begin(), std::make_move_iterator(walk_clips.begin()),
+                     std::make_move_iterator(walk_clips.end()));
+    }
 
     // Pass two: the uniquely mapped mates of the unplaced reads.
     std::unordered_map<std::string_view, std::array<std::int32_t, 2>> by_name;
@@ -711,6 +785,14 @@ InsertionResult find_insertions(const InsertionOptions& options) {
             }
             seen.push_back(e.dedup);
             cc.members.push_back(m);
+            if (e.walk == 1) {
+                cc.walk_full.push_back(e.molecule);
+            } else if (e.walk == 2) {
+                cc.walk_partial.push_back(e.molecule);
+            }
+            if (e.walk != 0) {
+                cc.walk_seq_max = std::max<std::int32_t>(cc.walk_seq_max, static_cast<std::int32_t>(e.seq.size()));
+            }
         }
         if (2 * adapters > all) {
             ++adapter_clusters;
@@ -947,11 +1029,38 @@ InsertionResult find_insertions(const InsertionOptions& options) {
             }
         }
         ev.support_anchor = static_cast<std::int32_t>(molecules.size());
+        if (result.walks) {
+            std::vector<std::int64_t> full;
+            std::vector<std::int64_t> partial;
+            std::vector<std::int64_t> shared;
+            for (const ClipCluster* cc : {left, right}) {
+                if (cc == nullptr) {
+                    continue;
+                }
+                std::vector<std::int64_t> ids = cc->walk_full;
+                std::sort(ids.begin(), ids.end());
+                ids.erase(std::unique(ids.begin(), ids.end()), ids.end());
+                std::vector<std::int64_t> seen_before;
+                std::set_intersection(ids.begin(), ids.end(), full.begin(), full.end(), std::back_inserter(seen_before));
+                shared.insert(shared.end(), seen_before.begin(), seen_before.end());
+                std::vector<std::int64_t> merged;
+                std::merge(full.begin(), full.end(), ids.begin(), ids.end(), std::back_inserter(merged));
+                merged.erase(std::unique(merged.begin(), merged.end()), merged.end());
+                full.swap(merged);
+                partial.insert(partial.end(), cc->walk_partial.begin(), cc->walk_partial.end());
+                ev.walk_seq_len_max = std::max(ev.walk_seq_len_max, cc->walk_seq_max);
+            }
+            std::sort(partial.begin(), partial.end());
+            partial.erase(std::unique(partial.begin(), partial.end()), partial.end());
+            ev.walk_full_span = static_cast<std::int32_t>(full.size());
+            ev.walk_partial = static_cast<std::int32_t>(partial.size());
+            ev.walk_shared = static_cast<std::int32_t>(shared.size());
+        }
         if (!ev.precise && !positions.empty()) {
             std::sort(positions.begin(), positions.end());
             ev.pos = positions[positions.size() / 2];
         }
-        const std::int32_t support = ev.support_left + ev.support_right + ev.support_anchor;
+        const std::int32_t support = ev.support_left + ev.support_right + ev.support_anchor - ev.walk_shared;
         if (support < options.min_support || (!ev.precise && support < options.min_anchor_support) ||
             (ev.precise && !(left && right) && support < options.min_single_support)) {
             continue;
@@ -1113,6 +1222,11 @@ InsertionResult find_insertions(const InsertionOptions& options) {
     // Counters.
     const std::pair<const char*, std::int64_t> named[] = {
         {"records", total.records},
+        {"walk_molecules", walk_stats.molecules},
+        {"walk_unplaced_segments", walk_stats.unplaced_segments},
+        {"walk_full_span", walk_stats.full_span},
+        {"walk_partial", walk_stats.partial},
+        {"walk_realigned", walk_realigned},
         {"library_hit_reads", total.hit_reads},
         {"unplaced_unmapped", total.unmapped},
         {"unplaced_multimap", total.multimap_unplaced},
@@ -1207,7 +1321,11 @@ std::string format_events(const InsertionResult& result, const std::vector<Inser
     }
     out += "\nchrom\tpos\tright_pos\ttsd\tclass\tstrand\telement\telement_start\telement_end\tlibrary_reads\t"
            "support_left\tsupport_right\tsupport_anchor\tsupport\tconsensus_length\tconsensus_reads\t"
-           "linked\tleft_seq\tright_seq\tconsensus\n";
+           "linked\tleft_seq\tright_seq\tconsensus";
+    if (result.walks) {
+        out += "\twalk_full_span\twalk_partial\twalk_seq_len_max";
+    }
+    out += '\n';
     const auto text = [](const std::string& s) { return s.empty() ? std::string(".") : s; };
     const auto number = [](std::int64_t v) { return v < 0 ? std::string("NA") : std::to_string(v); };
     for (const InsertionEvent& e : events) {
@@ -1218,9 +1336,14 @@ std::string format_events(const InsertionResult& result, const std::vector<Inser
                (e.element.empty() ? std::string("NA") : std::to_string(e.element_end)) + '\t' +
                std::to_string(e.library_reads) + '\t' + std::to_string(e.support_left) + '\t' +
                std::to_string(e.support_right) + '\t' + std::to_string(e.support_anchor) + '\t' +
-               std::to_string(e.support_left + e.support_right + e.support_anchor) + '\t' +
+               std::to_string(e.support_left + e.support_right + e.support_anchor - e.walk_shared) + '\t' +
                std::to_string(e.consensus.size()) + '\t' + std::to_string(e.consensus_reads) + '\t' +
-               text(e.linked) + '\t' + text(e.left_seq) + '\t' + text(e.right_seq) + '\t' + text(e.consensus) + '\n';
+               text(e.linked) + '\t' + text(e.left_seq) + '\t' + text(e.right_seq) + '\t' + text(e.consensus);
+        if (result.walks) {
+            out += '\t' + std::to_string(e.walk_full_span) + '\t' + std::to_string(e.walk_partial) + '\t' +
+                   std::to_string(e.walk_seq_len_max);
+        }
+        out += '\n';
     }
     return out;
 }
