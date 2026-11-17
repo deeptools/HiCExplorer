@@ -149,6 +149,10 @@ add_test(NAME hicDetectStripes_cli
 
 # hicFindJunctions (no Python counterpart): its output equals the tables the
 # prototype call_junctions.py wrote for the same synthetic library.
+# --assay microc of the read level SV tools (Micro-C, Omni-C): recurrence test on a synthetic library
+add_test(NAME microc_assay_cli
+         COMMAND ${HICX_BASH} "${CMAKE_CURRENT_SOURCE_DIR}/cli/microc_assay_cli.sh"
+                 "$<TARGET_FILE_DIR:hicFindJunctions>" "${CMAKE_CURRENT_SOURCE_DIR}/fixtures/sv_microc")
 add_test(NAME hicFindJunctions_cli
          COMMAND ${HICX_BASH} "${CMAKE_CURRENT_SOURCE_DIR}/cli/hicFindJunctions_cli.sh"
                  $<TARGET_FILE:hicFindJunctions> "${CMAKE_CURRENT_SOURCE_DIR}/fixtures/sv_junctions")

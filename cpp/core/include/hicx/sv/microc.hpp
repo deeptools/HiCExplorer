@@ -16,9 +16,14 @@
 //     observations that share the outer read ends are PCR duplicates of one
 //     molecule;
 //   * the null model: the probability that two independent ligation molecules
-//     that join the same two windows share both exact split positions, measured
-//     from the library itself as a function of the genomic distance (cis, log
-//     bins) and for trans, cross-fitted over two halves of the chromosomes;
+//     that join the same two windows share both exact split positions. A
+//     ligation joins two independent MNase ends, so beyond the window size the
+//     probability is the product of the frequencies with which each breakend
+//     position is hit by splits of any partner (measured from the library, the
+//     molecules of the call left out). Below the window size the two ends are
+//     not independent (ends of one nucleosomal fragment), and the probability is
+//     the collision rate of molecule pairs in the library by distance bin
+//     (cis, two bins per octave), cross-fitted over two halves of the chromosomes;
 //   * the recurrence test: a Poisson upper tail of the number of molecules at
 //     the modal position given the expected number, with Benjamini-Hochberg
 //     q-values.
@@ -93,6 +98,7 @@ struct NullBin {
     std::int32_t index = 0;
     double pairs[3] = {0, 0, 0};       // molecule pairs sharing a window pair: half 0, half 1, all
     double collisions[3] = {0, 0, 0};  // of these, pairs that share both exact positions
+    double independent = 0;            // collisions expected if the two breakends were independent (all chromosomes)
 };
 
 // Distance bin: 0 is trans, 1 + floor(2 log2(d + 1)) for a cis distance d.

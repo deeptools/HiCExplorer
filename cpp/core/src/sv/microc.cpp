@@ -163,6 +163,7 @@ struct CellRec {
     std::int32_t group;
     std::int32_t c1, c2;
     std::int32_t k;
+    std::int32_t p1, p2;
     std::uint8_t bin;
     std::uint8_t half;
     friend bool operator<(const CellRec& a, const CellRec& b) {
@@ -402,8 +403,60 @@ MicrocStage1 microc_stage1(const std::vector<JunctionObservation>& observations,
         r.call.cluster.partners_second = hub[BinKey{g.c2, r.call.cluster.junction.second.pos / 50}];
     }
 
-    // The null: collisions of molecule pairs that share a window pair, per distance bin.
+    // Marginal frequencies of each breakend position (any partner): a ligation joins two independent ends.
+    struct Marginal {
+        std::uint64_t group;  // chromosome and side
+        std::int32_t pos;
+        std::int64_t count;   // molecules with a breakend here
+    };
+    std::vector<Marginal> marginal;
+    marginal.reserve(points.size() * 2);
+    for (const Point& p : points) {
+        const GroupInfo& g = groups[static_cast<std::size_t>(p.group)];
+        marginal.push_back(Marginal{(static_cast<std::uint64_t>(static_cast<std::uint32_t>(g.c1)) << 8) |
+                                        static_cast<unsigned char>(g.s1), p.p1, p.k});
+        marginal.push_back(Marginal{(static_cast<std::uint64_t>(static_cast<std::uint32_t>(g.c2)) << 8) |
+                                        static_cast<unsigned char>(g.s2), p.p2, p.k});
+    }
+    std::sort(marginal.begin(), marginal.end(), [](const Marginal& a, const Marginal& b) {
+        return std::tie(a.group, a.pos) < std::tie(b.group, b.pos);
+    });
+    {
+        std::size_t out = 0;
+        for (std::size_t i = 0; i < marginal.size(); ++i) {
+            if (out > 0 && marginal[out - 1].group == marginal[i].group && marginal[out - 1].pos == marginal[i].pos) {
+                marginal[out - 1].count += marginal[i].count;
+            } else {
+                marginal[out++] = marginal[i];
+            }
+        }
+        marginal.resize(out);
+    }
     const std::int32_t cell = std::max<std::int32_t>(2, options.window);
+    const std::int32_t half_width = cell / 2;
+    // frequency with which a new molecule of the window has its breakend exactly at pos, own molecules left out
+    const auto frequency = [&](std::int32_t chrom, char side, std::int32_t pos, std::int64_t own) {
+        const std::uint64_t key = (static_cast<std::uint64_t>(static_cast<std::uint32_t>(chrom)) << 8) |
+                                  static_cast<unsigned char>(side);
+        const auto lower = std::lower_bound(marginal.begin(), marginal.end(), std::make_pair(key, pos - half_width),
+                                            [](const Marginal& m, const std::pair<std::uint64_t, std::int32_t>& v) {
+                                                return std::tie(m.group, m.pos) < std::tie(v.first, v.second);
+                                            });
+        std::int64_t window = 0, here = 0;
+        for (auto it = lower; it != marginal.end() && it->group == key && it->pos <= pos + half_width; ++it) {
+            window += it->count;
+            if (it->pos == pos) {
+                here = it->count;
+            }
+        }
+        const double hit = static_cast<double>(std::max<std::int64_t>(0, here - own)) + 1.0;
+        // at least as many effective positions as the window is wide: a window without other splits
+        // says nothing against a recurrence, it does not make every position equally likely to be hit
+        const double total = static_cast<double>(std::max<std::int64_t>(window - own, cell)) + 1.0;
+        return std::min(1.0, hit / total);
+    };
+
+    // The empirical null: collisions of molecule pairs that share a window pair, per distance bin.
     {
         std::vector<CellRec> cells;
         cells.reserve(points.size());
@@ -411,7 +464,8 @@ MicrocStage1 microc_stage1(const std::vector<JunctionObservation>& observations,
             const GroupInfo& g = groups[static_cast<std::size_t>(p.group)];
             const bool trans = g.c1 != g.c2;
             const int bin = null_bin_of(trans, std::abs(static_cast<std::int64_t>(p.p2) - p.p1));
-            cells.push_back(CellRec{p.group, p.p1 / cell, p.p2 / cell, p.k, static_cast<std::uint8_t>(bin),
+            cells.push_back(CellRec{p.group, p.p1 / cell, p.p2 / cell, p.k, p.p1, p.p2,
+                                    static_cast<std::uint8_t>(bin),
                                     static_cast<std::uint8_t>(g.c1 & 1)});
         }
         std::sort(cells.begin(), cells.end());
@@ -428,6 +482,11 @@ MicrocStage1 microc_stage1(const std::vector<JunctionObservation>& observations,
                 const double k = cells[t].k;
                 const double pairs = k * (total - 1.0) / 2.0;
                 const double coll = k * (k - 1.0) / 2.0;
+                if (e - i > 1 || k > 1) {
+                    const GroupInfo& g = groups[static_cast<std::size_t>(cells[t].group)];
+                    nb.independent += pairs * frequency(g.c1, g.s1, cells[t].p1, cells[t].k) *
+                                      frequency(g.c2, g.s2, cells[t].p2, cells[t].k);
+                }
                 nb.pairs[cells[t].half] += pairs;
                 nb.collisions[cells[t].half] += coll;
                 nb.pairs[2] += pairs;
@@ -465,7 +524,6 @@ MicrocStage1 microc_stage1(const std::vector<JunctionObservation>& observations,
     };
 
     // Window counts and the tests.
-    const std::int32_t half_width = cell / 2;
     std::vector<MicrocCall*> tested;
     for (Retained& r : retained) {
         MicrocCall& c = r.call;
@@ -487,7 +545,11 @@ MicrocStage1 microc_stage1(const std::vector<JunctionObservation>& observations,
         c.window_points = distinct;
         const bool trans = g.c1 != g.c2;
         const int bin = null_bin_of(trans, std::abs(static_cast<std::int64_t>(x2) - x1));
-        const double rho = rho_of(bin, g.c1 & 1);
+        // beyond the window the two ends of a ligation are independent: product of the position frequencies
+        const bool independent = trans || std::abs(static_cast<std::int64_t>(x2) - x1) >= cell;
+        const double rho = independent ? frequency(g.c1, g.s1, x1, c.exact_molecules) *
+                                             frequency(g.c2, g.s2, x2, c.exact_molecules)
+                                       : rho_of(bin, g.c1 & 1);
         c.expected = std::max(0.0, static_cast<double>(molecules - 1)) * rho;
         if (c.exact_molecules >= 2) {
             c.p = std::min(1.0, static_cast<double>(distinct) * poisson_upper_tail(c.exact_molecules - 1, c.expected));
@@ -643,15 +705,16 @@ MultiJointRate multi_joint_rate(std::vector<ReadJoints> reads, const std::vector
 
 std::string format_null_curve(const std::vector<NullBin>& curve) {
     std::string out = "bin\tlower_distance\tpairs_half0\tcollisions_half0\tpairs_half1\tcollisions_half1\tpairs_all\t"
-                      "collisions_all\trho_all\n";
+                      "collisions_all\trho_all\tcollisions_independent\trho_independent\n";
     char buf[512];
     for (const NullBin& b : curve) {
         if (b.pairs[2] <= 0 && b.collisions[2] <= 0) {
             continue;
         }
-        std::snprintf(buf, sizeof buf, "%d\t%.0f\t%.1f\t%.0f\t%.1f\t%.0f\t%.1f\t%.0f\t%.6g\n", b.index,
+        std::snprintf(buf, sizeof buf, "%d\t%.0f\t%.1f\t%.0f\t%.1f\t%.0f\t%.1f\t%.0f\t%.6g\t%.4g\t%.6g\n", b.index,
                       null_bin_lower_distance(b.index), b.pairs[0], b.collisions[0], b.pairs[1], b.collisions[1],
-                      b.pairs[2], b.collisions[2], b.collisions[2] / std::max(b.pairs[2], 1e-9));
+                      b.pairs[2], b.collisions[2], b.collisions[2] / std::max(b.pairs[2], 1e-9), b.independent,
+                      b.independent / std::max(b.pairs[2], 1e-9));
         out += buf;
     }
     return out;
