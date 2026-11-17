@@ -1,0 +1,5 @@
+id1	id2	molecules	median_segments_between	median_bp_between
+J1	J2	3	1	800
+J2	J3	2	1	500
+J3	J5	5	1	100
+J1	J4	1	1	790

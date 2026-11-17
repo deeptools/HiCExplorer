@@ -9,6 +9,7 @@
 #include <stdexcept>
 #include <tuple>
 #include <unordered_map>
+#include <unordered_set>
 
 #include "hicx/bam_file.hpp"
 #include "hicx/gz_text.hpp"
@@ -69,6 +70,9 @@ struct Scored {
     double ctrl = 0;
     Candidate c;
     std::int64_t expected = 0;
+    std::int64_t molecules = 0;
+    std::int64_t molecule_bp = 0;
+    bool molecule_ok = false;
 };
 
 std::vector<std::string> split_tab(const std::string& line) {
@@ -161,10 +165,367 @@ bool informative(const Candidate& c) {
     return !(c.A.chrom == c.B.chrom && std::llabs(c.A.pos - c.B.pos) < 4 * kWin);
 }
 
+
+// ---- Molecule evidence -------------------------------------------------------------------
+
+constexpr std::uint32_t kNoCall = 0xFFFFFFFFu;
+
+// One observation of two calls on one molecule (walk table).
+struct WalkObs {
+    std::uint32_t source = 0;
+    std::int64_t molecule = 0;
+    std::uint32_t first = kNoCall;  // call met first in walk order
+    std::int32_t segments = 0;      // segments between the two junction edges
+    std::int64_t bp = 0;            // aligned bases of those segments
+    std::string chrom;              // segments == 1 only
+    std::int64_t start = 0;
+    std::int64_t end = 0;
+    char strand = '.';
+};
+
+// A line of junction_pairs.tsv.
+struct AggObs {
+    std::uint32_t source = 0;
+    std::int64_t molecules = 0;
+    std::int64_t segments = 0;
+    std::int64_t bp = 0;
+};
+
+struct MoleculeEvidence {
+    std::unordered_map<std::uint64_t, std::vector<WalkObs>> walk;
+    std::unordered_map<std::uint64_t, std::vector<AggObs>> agg;
+    std::size_t sources = 0;
+    [[nodiscard]] bool any() const { return sources != 0; }
+};
+
+std::uint64_t pair_key(std::size_t a, std::size_t b) {
+    if (a > b) {
+        std::swap(a, b);
+    }
+    return (static_cast<std::uint64_t>(a) << 32) | static_cast<std::uint64_t>(b);
+}
+
+bool ends_with(const std::string& s, const std::string& suffix) {
+    return s.size() >= suffix.size() && s.compare(s.size() - suffix.size(), suffix.size(), suffix) == 0;
+}
+
+// PREFIX.junctions.tsv next to PREFIX.junction_pairs.tsv / PREFIX.walks.tsv[.gz].
+std::string sibling_junctions(const std::string& path) {
+    for (const char* suffix : {".junction_pairs.tsv", ".walks.tsv.gz", ".walks.tsv"}) {
+        if (ends_with(path, suffix)) {
+            return path.substr(0, path.size() - std::string(suffix).size()) + ".junctions.tsv";
+        }
+    }
+    throw std::runtime_error("cannot derive the junction table of '" + path +
+                             "'; pass --moleculeJunctions (one table per --junctionPairs / --walks input)");
+}
+
+struct CallEnd {
+    std::int64_t pos;
+    char side;
+    std::size_t call;
+    int end;
+};
+
+// Calls by breakend, per chromosome sorted by position, to match the junctions of hicMoleculeWalks.
+using CallIndex = std::map<std::string, std::vector<CallEnd>>;
+
+CallIndex index_calls(const std::vector<Junction>& js) {
+    CallIndex index;
+    for (std::size_t i = 0; i < js.size(); ++i) {
+        for (int e = 0; e < 2; ++e) {
+            index[js[i].end(e).chrom].push_back(CallEnd{js[i].end(e).pos, js[i].end(e).side, i, e});
+        }
+    }
+    for (auto& [chrom, v] : index) {
+        std::sort(v.begin(), v.end(), [](const CallEnd& a, const CallEnd& b) {
+            return std::tie(a.pos, a.side, a.call, a.end) < std::tie(b.pos, b.side, b.call, b.end);
+        });
+    }
+    return index;
+}
+
+// Junction id of hicMoleculeWalks -> index of the call whose two breakends lie within `tolerance` bp,
+// on the same sides (in either order). The nearest call wins; -1 (kNoCall) without a match.
+std::unordered_map<std::string, std::uint32_t> match_junctions(const std::string& path, const std::vector<Junction>& js,
+                                                               const CallIndex& index, std::int64_t tolerance) {
+    std::unordered_map<std::string, std::uint32_t> call_of;
+    text::LineReader lines(path);
+    std::string line;
+    std::size_t id_column = 12;
+    while (lines.next(line)) {
+        if (line.empty() || line[0] == '#') {
+            continue;
+        }
+        const std::vector<std::string> f = split_tab(line);
+        if (f[0] == "chrom1") {
+            for (std::size_t k = 0; k < f.size(); ++k) {
+                if (f[k] == "id") {
+                    id_column = k;
+                }
+            }
+            continue;
+        }
+        if (f.size() <= id_column || f.size() < 6) {
+            throw std::runtime_error("junction table '" + path + "': a line has no id column");
+        }
+        const std::int64_t p1 = to_int(f[1], path);
+        const std::int64_t p2 = to_int(f[4], path);
+        const char s1 = f[2].empty() ? 'L' : f[2][0];
+        const char s2 = f[5].empty() ? 'L' : f[5][0];
+        const auto it = index.find(f[0]);
+        if (it == index.end()) {
+            continue;
+        }
+        std::uint32_t best = kNoCall;
+        std::int64_t best_distance = 0;
+        const std::vector<CallEnd>& v = it->second;
+        auto from = std::lower_bound(v.begin(), v.end(), p1 - tolerance,
+                                     [](const CallEnd& e, std::int64_t p) { return e.pos < p; });
+        for (; from != v.end() && from->pos <= p1 + tolerance; ++from) {
+            if (from->side != s1) {
+                continue;
+            }
+            const Junction& j = js[from->call];
+            const Breakend& other = j.end(1 - from->end);
+            if (other.chrom != f[3] || other.side != s2 || std::llabs(other.pos - p2) > tolerance) {
+                continue;
+            }
+            const std::int64_t distance = std::llabs(from->pos - p1) + std::llabs(other.pos - p2);
+            if (best == kNoCall || distance < best_distance) {
+                best = static_cast<std::uint32_t>(from->call);
+                best_distance = distance;
+            }
+        }
+        if (best != kNoCall) {
+            call_of.emplace(f[id_column], best);
+        }
+    }
+    return call_of;
+}
+
+void read_pairs(const std::string& path, std::uint32_t source,
+                const std::unordered_map<std::string, std::uint32_t>& call_of, MoleculeEvidence& evidence) {
+    text::LineReader lines(path);
+    std::string line;
+    while (lines.next(line)) {
+        if (line.empty() || line[0] == '#' || line.rfind("id1", 0) == 0) {
+            continue;
+        }
+        const std::vector<std::string> f = split_tab(line);
+        if (f.size() < 5) {
+            throw std::runtime_error("junction pairs '" + path + "': a line has fewer than 5 columns");
+        }
+        const auto a = call_of.find(f[0]);
+        const auto b = call_of.find(f[1]);
+        if (a == call_of.end() || b == call_of.end() || a->second == b->second) {
+            continue;
+        }
+        evidence.agg[pair_key(a->second, b->second)].push_back(
+            AggObs{source, to_int(f[2], path), to_int(f[3], path), to_int(f[4], path)});
+    }
+}
+
+struct WalkRow {
+    std::string chrom;
+    std::int64_t start = 0;
+    std::int64_t end = 0;
+    char strand = '.';
+    bool placed = false;
+    std::uint32_t junction = kNoCall;  // call on the edge to the next segment
+};
+
+void flush_molecule(std::int64_t molecule, const std::vector<WalkRow>& rows, std::uint32_t source,
+                    MoleculeEvidence& evidence) {
+    std::vector<std::size_t> at;
+    for (std::size_t i = 0; i < rows.size(); ++i) {
+        if (rows[i].junction != kNoCall) {
+            at.push_back(i);
+        }
+    }
+    // Consecutive called junctions only, as in junction_pairs.tsv: a junction further along the walk is
+    // separated from the first by another junction, which would link through that one.
+    for (std::size_t p = 0; p + 1 < at.size(); ++p) {
+        const std::size_t q = p + 1;
+        const std::uint32_t c1 = rows[at[p]].junction;
+        const std::uint32_t c2 = rows[at[q]].junction;
+        if (c1 == c2) {
+            continue;
+        }
+        WalkObs o;
+        o.source = source;
+        o.molecule = molecule;
+        o.first = c1;
+        o.segments = static_cast<std::int32_t>(at[q] - at[p]);
+        for (std::size_t s = at[p] + 1; s <= at[q]; ++s) {
+            if (rows[s].placed) {
+                o.bp += rows[s].end - rows[s].start;
+            }
+        }
+        if (o.segments == 1 && rows[at[p] + 1].placed) {
+            const WalkRow& r = rows[at[p] + 1];
+            o.chrom = r.chrom;
+            o.start = r.start;
+            o.end = r.end;
+            o.strand = r.strand;
+        }
+        evidence.walk[pair_key(c1, c2)].push_back(std::move(o));
+    }
+}
+
+void read_walks(const std::string& path, std::uint32_t source,
+                const std::unordered_map<std::string, std::uint32_t>& call_of, MoleculeEvidence& evidence) {
+    text::LineReader lines(path);
+    std::string line;
+    std::vector<WalkRow> rows;
+    std::int64_t current = -1;
+    bool header_seen = false;
+    std::size_t line_number = 0;
+    while (lines.next(line)) {
+        ++line_number;
+        if (line.empty()) {
+            continue;
+        }
+        if (line[0] == '#') {
+            if (!header_seen && line.rfind("#format=hicexplorer-walks", 0) == 0) {
+                if (line.find("version=1") == std::string::npos) {
+                    throw std::runtime_error("walk table '" + path + "': unsupported version (expected version=1)");
+                }
+                header_seen = true;
+            }
+            continue;
+        }
+        if (!header_seen) {
+            throw std::runtime_error("walk table '" + path + "': the first line is not '#format=hicexplorer-walks'");
+        }
+        const std::vector<std::string> f = split_tab(line);
+        if (f.size() < 15) {
+            throw std::runtime_error("walk table '" + path + "' line " + std::to_string(line_number) +
+                                     ": fewer than 15 columns");
+        }
+        const std::int64_t molecule = to_int(f[0], path);
+        if (molecule != current) {
+            if (current >= 0) {
+                flush_molecule(current, rows, source, evidence);
+            }
+            rows.clear();
+            current = molecule;
+        }
+        WalkRow row;
+        row.placed = f[4] != "unplaced";
+        if (row.placed) {
+            row.chrom = f[5];
+            row.start = to_int(f[6], path);
+            row.end = to_int(f[7], path);
+            row.strand = f[8].empty() ? '.' : f[8][0];
+        }
+        if (f[14] != ".") {
+            const auto it = call_of.find(f[14]);
+            if (it != call_of.end()) {
+                row.junction = it->second;
+            }
+        }
+        rows.push_back(std::move(row));
+    }
+    if (current >= 0) {
+        flush_molecule(current, rows, source, evidence);
+    }
+}
+
+MoleculeEvidence load_evidence(const ChainOptions& options, const std::vector<Junction>& js) {
+    MoleculeEvidence evidence;
+    const std::size_t inputs = options.junction_pairs.size() + options.walks.size();
+    if (inputs == 0) {
+        return evidence;
+    }
+    if (!options.molecule_junctions.empty() && options.molecule_junctions.size() != inputs) {
+        throw std::runtime_error("--moleculeJunctions needs one table per --junctionPairs and --walks input (" +
+                                 std::to_string(inputs) + ")");
+    }
+    const CallIndex index = index_calls(js);
+    std::map<std::string, std::uint32_t> source_of;  // junction table -> source
+    std::vector<std::unordered_map<std::string, std::uint32_t>> matches;
+    const auto source_for = [&](std::size_t input, const std::string& input_path) {
+        const std::string table =
+            options.molecule_junctions.empty() ? sibling_junctions(input_path) : options.molecule_junctions[input];
+        const auto [it, added] = source_of.try_emplace(table, static_cast<std::uint32_t>(source_of.size()));
+        if (added) {
+            matches.push_back(match_junctions(table, js, index, options.match_tolerance));
+        }
+        return it->second;
+    };
+    std::size_t input = 0;
+    for (const std::string& path : options.junction_pairs) {
+        const std::uint32_t s = source_for(input++, path);
+        read_pairs(path, s, matches[s], evidence);
+    }
+    for (const std::string& path : options.walks) {
+        const std::uint32_t s = source_for(input++, path);
+        read_walks(path, s, matches[s], evidence);
+    }
+    evidence.sources = source_of.size();
+    return evidence;
+}
+
+// Molecules that show the candidate: the calls J1 (right-facing breakend at pr) and J2 (left-facing at pl) on
+// one molecule with the segment between them inside [pr, pl] (+- tolerance). Walk tables count distinct
+// molecules; a junction_pairs line counts its molecules when its median span fits the segment. When the same
+// run is given as pairs and walks the larger count is used; different runs add.
+void molecule_support(const MoleculeEvidence& evidence, const Candidate& c, std::int64_t tolerance, Scored& s) {
+    const std::uint64_t key = pair_key(c.je1.first, c.je2.first);
+    const std::int64_t length = c.pl - c.pr;
+    std::vector<std::int64_t> walk_count(evidence.sources, 0);
+    std::vector<std::int64_t> agg_count(evidence.sources, 0);
+    std::vector<std::int64_t> bps;
+    const auto walks = evidence.walk.find(key);
+    if (walks != evidence.walk.end()) {
+        std::vector<std::unordered_set<std::int64_t>> seen(evidence.sources);
+        for (const WalkObs& o : walks->second) {
+            if (o.segments == 1) {
+                if (o.chrom.empty() || o.chrom != c.chrom || o.start < c.pr - tolerance || o.end > c.pl + tolerance) {
+                    continue;
+                }
+                const char expected = o.first == c.je1.first ? '+' : '-';
+                if (o.strand != '.' && o.strand != expected) {
+                    continue;
+                }
+            }
+            if (seen[o.source].insert(o.molecule).second) {
+                ++walk_count[o.source];
+                bps.push_back(o.bp);
+            }
+        }
+    }
+    const auto aggs = evidence.agg.find(key);
+    if (aggs != evidence.agg.end()) {
+        for (const AggObs& o : aggs->second) {
+            if (o.bp > length + tolerance) {
+                continue;
+            }
+            agg_count[o.source] += o.molecules;
+            bps.push_back(o.bp);
+        }
+    }
+    s.molecules = 0;
+    for (std::size_t k = 0; k < evidence.sources; ++k) {
+        s.molecules += std::max(walk_count[k], agg_count[k]);
+    }
+    if (!bps.empty()) {
+        std::sort(bps.begin(), bps.end());
+        s.molecule_bp = bps[bps.size() / 2];
+    }
+}
+
 }  // namespace
 
 ChainResult chain_junctions(const ChainOptions& options) {
     const std::vector<Junction> js = load_calls(options.calls, options.min_support);
+    const bool have_bam = !options.contact_bam.empty();
+    const bool molecule_inputs = !options.junction_pairs.empty() || !options.walks.empty();
+    if (!have_bam && !molecule_inputs) {
+        throw std::runtime_error("--contactBam, --junctionPairs or --walks is required");
+    }
+    const MoleculeEvidence evidence = load_evidence(options, js);
 
     // Breakends per chromosome (in order of first appearance), sorted.
     std::vector<std::string> chrom_order;
@@ -224,7 +585,7 @@ ChainResult chain_junctions(const ChainOptions& options) {
     std::vector<std::vector<Scored>> scored_groups(groups.size());
     std::string bam_path = options.contact_bam;
     std::vector<std::string> references;
-    {
+    if (have_bam) {
         BamReader header(bam_path);
         header.load_index();
         references = header.references();
@@ -237,7 +598,16 @@ ChainResult chain_junctions(const ChainOptions& options) {
         const auto it = tid_of.find(name);
         return it == tid_of.end() ? -1 : it->second;
     };
-    parallel_for(groups.size(), std::max(1U, options.threads), [&](std::size_t g) {
+    if (!have_bam) {
+        for (std::size_t g = 0; g < groups.size(); ++g) {
+            for (const std::size_t ci : groups[g]) {
+                Scored s;
+                s.c = cands[ci];
+                scored_groups[g].push_back(std::move(s));
+            }
+        }
+    }
+    parallel_for(have_bam ? groups.size() : 0, std::max(1U, options.threads), [&](std::size_t g) {
         BamReader& bam = thread_bam_reader(bam_path);
         const Breakend& A = cands[groups[g].front()].A;
         const std::int32_t a_tid = tid_for(A.chrom);
@@ -286,7 +656,9 @@ ChainResult chain_junctions(const ChainOptions& options) {
             scored_groups[g].push_back(std::move(s));
         }
     });
-    release_thread_bam_reader();
+    if (have_bam) {
+        release_thread_bam_reader();
+    }
 
     std::vector<Scored> scored;
     for (auto& g : scored_groups) {
@@ -294,7 +666,19 @@ ChainResult chain_junctions(const ChainOptions& options) {
             scored.push_back(std::move(s));
         }
     }
+    if (evidence.any()) {
+        for (Scored& s : scored) {
+            molecule_support(evidence, s.c, options.match_tolerance, s);
+            s.molecule_ok = s.molecules >= options.min_pair_molecules;
+        }
+    }
     std::stable_sort(scored.begin(), scored.end(), [](const Scored& x, const Scored& y) {
+        if (x.molecule_ok != y.molecule_ok) {
+            return x.molecule_ok;
+        }
+        if (x.molecule_ok && x.molecules != y.molecules) {
+            return x.molecules > y.molecules;
+        }
         const bool ix = informative(x.c);
         const bool iy = informative(y.c);
         if (ix != iy) {
@@ -305,31 +689,47 @@ ChainResult chain_junctions(const ChainOptions& options) {
 
     std::set<EndRef> used;
     std::vector<const Scored*> links;
+    std::vector<const char*> link_evidence;
+    ChainResult result;
+    result.molecule_evidence = evidence.any();
     for (const Scored& s : scored) {
         const Candidate& c = s.c;
         if (used.count(c.je1) != 0 || used.count(c.je2) != 0) {
             continue;
         }
+        const char* kind = "contacts";
         if (informative(c)) {
-            if (s.enrich < options.min_enrich || s.rr < options.min_contacts ||
-                static_cast<double>(s.rr) < options.min_expected * static_cast<double>(s.expected)) {
+            const bool contacts_ok =
+                have_bam && !(s.enrich < options.min_enrich || s.rr < options.min_contacts ||
+                              static_cast<double>(s.rr) < options.min_expected * static_cast<double>(s.expected));
+            if (!contacts_ok && !s.molecule_ok) {
                 continue;
             }
-        } else if (c.pl - c.pr < 50) {  // reciprocal overlap, not a segment
-            continue;
+            kind = contacts_ok ? (s.molecule_ok ? "both" : "contacts") : "molecules";
+        } else {
+            if (c.pl - c.pr < 50) {  // reciprocal overlap, not a segment
+                continue;
+            }
+            kind = s.molecule_ok ? "molecules" : "uninformative";
         }
         used.insert(c.je1);
         used.insert(c.je2);
         links.push_back(&s);
+        link_evidence.push_back(kind);
+        const std::string k = kind;
+        ++(k == "contacts" ? result.links_contacts
+                           : k == "molecules" ? result.links_molecules
+                                              : k == "both" ? result.links_both : result.links_uninformative);
     }
 
-    ChainResult result;
     result.junctions = js.size();
     result.candidates = cands.size();
     result.links = links.size();
     std::string& lt = result.links_table;
-    lt = "outer_A\tsegment\tsegment_len\touter_B\tclass\tsupport_A\tsupport_B\trr\tctrl\tenrich\texpected\n";
-    for (const Scored* sp : links) {
+    lt = "outer_A\tsegment\tsegment_len\touter_B\tclass\tsupport_A\tsupport_B\trr\tctrl\tenrich\texpected";
+    lt += evidence.any() ? "\tevidence\tmolecules\tmedian_bp_between\n" : "\n";
+    for (std::size_t li = 0; li < links.size(); ++li) {
+        const Scored* sp = links[li];
         const Scored& s = *sp;
         const Candidate& c = s.c;
         std::string cls;
@@ -348,11 +748,17 @@ ChainResult chain_junctions(const ChainOptions& options) {
         ctrl = num;
         std::snprintf(num, sizeof num, "%.2f", s.enrich);
         const std::string enrich = num;
+        const bool na = !have_bam;
         lt += c.A.chrom + ":" + std::to_string(c.A.pos) + c.A.side + "\t" + c.chrom + ":" + std::to_string(c.pr) + "-" +
               std::to_string(c.pl) + "\t" + std::to_string(c.pl - c.pr) + "\t" + c.B.chrom + ":" +
               std::to_string(c.B.pos) + c.B.side + "\t" + cls + "\t" + std::to_string(js[c.je1.first].support) + "\t" +
-              std::to_string(js[c.je2.first].support) + "\t" + std::to_string(s.rr) + "\t" + ctrl + "\t" + enrich +
-              "\t" + std::to_string(s.expected) + "\n";
+              std::to_string(js[c.je2.first].support) + "\t" + (na ? "NA" : std::to_string(s.rr)) + "\t" +
+              (na ? "NA" : ctrl) + "\t" + (na ? "NA" : enrich) + "\t" + (na ? "NA" : std::to_string(s.expected));
+        if (evidence.any()) {
+            lt += std::string("\t") + link_evidence[li] + "\t" + std::to_string(s.molecules) + "\t" +
+                  (s.molecules > 0 ? std::to_string(s.molecule_bp) : std::string("NA"));
+        }
+        lt += "\n";
     }
 
     // Chains: junctions are nodes, links are edges.

@@ -1,10 +1,15 @@
 # hicChainSV
 
-Links junction calls into rearrangement chains with Hi-C contacts as evidence. New in HiCExplorer 4.2.
+Links junction calls into rearrangement chains with Hi-C contacts and ligation molecules as evidence. New in HiCExplorer 4.2.
 
 ```text
-usage: hicChainSV --contactBam CONTACTBAM --calls CALLS [CALLS ...]
-                  --outFilePrefix OUTFILEPREFIX
+usage: hicChainSV --calls CALLS [CALLS ...] --outFilePrefix OUTFILEPREFIX
+                  [--contactBam CONTACTBAM]
+                  [--junctionPairs JUNCTIONPAIRS [JUNCTIONPAIRS ...]]
+                  [--walks WALKS [WALKS ...]]
+                  [--moleculeJunctions MOLECULEJUNCTIONS [MOLECULEJUNCTIONS ...]]
+                  [--minPairMolecules MINPAIRMOLECULES]
+                  [--matchTolerance MATCHTOLERANCE]
                   [--minSupport MINSUPPORT] [--maxSegment MAXSEGMENT]
                   [--templated TEMPLATED] [--minEnrichment MINENRICHMENT]
                   [--minContacts MINCONTACTS] [--minExpected MINEXPECTED]
@@ -21,7 +26,9 @@ A complex rearrangement can join the same two loci through a third, shorter piec
 
 **Uninformative links.** When A and B lie within four windows of each other on one chromosome in the reference, the contacts cannot decide. Such links are kept for segments of at least 50 bp (shorter ones are reciprocal overlaps, for example of a balanced translocation) and are marked `(contacts_uninformative)`.
 
-**Selection.** A breakend belongs to at most one link. Informative links are taken first, by decreasing enrichment, then the uninformative links. Equal enrichments are taken in the order in which the candidates are generated (chromosomes in order of first appearance in the calls, right-facing breakends by position, then the left-facing breakends to their right).
+**Molecule evidence.** Two junctions on one ligation molecule lie on one rearranged allele, which no contact count can show as directly. The input is the `PREFIX.junction_pairs.tsv` of [hicMoleculeWalks](hicMoleculeWalks.md) (`--junctionPairs`) or a walk table written by it (`--walks`, format `hicexplorer-walks` version 1). Both refer to the junction ids of `PREFIX.junctions.tsv`; the table next to the input is used (`PREFIX.junction_pairs.tsv`, `PREFIX.walks.tsv` and `PREFIX.walks.tsv.gz` give `PREFIX.junctions.tsv`), or one table per input is given with `--moleculeJunctions` (pairs inputs first, then walks inputs). A junction of hicMoleculeWalks is matched to the call that has the same chromosomes and sides and both breakends within `--matchTolerance` bp (either order of the breakends; the nearest call wins; junctions without a call are ignored). A candidate link of two calls is supported by the molecules that carry both junctions as consecutive junction edges of the walk. The segment between the two junctions must fit the candidate: for a walk, a single segment between them must lie inside the candidate segment on its chromosome (`--matchTolerance` bp slack) and read in the direction X to Y when J1 comes first in the walk (Y to X when J2 comes first); with more than one segment between them the molecule is accepted. For a pairs line the median number of bases between the junctions must not exceed the segment length plus `--matchTolerance`. The molecules are counted per walk table once each (a molecule that shows a pair twice counts once); inputs of the same run (the same junction table) are not added, the larger count is used, inputs of different runs (flow cells) are added. A candidate with at least `--minPairMolecules` molecules is linked by molecules. Walks relate only consecutive junctions, so a pair at the two ends of a three-junction molecule does not link through the one in the middle.
+
+**Selection.** A breakend belongs to at most one link. Links with molecule evidence are taken first, by decreasing number of molecules; then the informative links by decreasing enrichment, then the uninformative links. A link with molecule evidence needs no contact evidence, and a candidate that fails the contact criteria is still linked when the molecules show it (a candidate whose outer breakends are within four windows is still dropped for segments shorter than 50 bp). Without molecule input the order is that of the contact evidence alone. Equal enrichments are taken in the order in which the candidates are generated (chromosomes in order of first appearance in the calls, right-facing breakends by position, then the left-facing breakends to their right).
 
 **Chains.** Junctions are nodes and links are edges. Paths are followed from the ends (nodes with one link), then cycles; chains are listed by decreasing number of junctions.
 
@@ -29,11 +36,13 @@ A complex rearrangement can join the same two loci through a third, shorter piec
 
 `PREFIX.links.tsv`: `outer_A`, `segment`, `segment_len`, `outer_B`, `class` (`adjacent_deletions`: reference order kept, two deletions in cis; `templated_insertion`; `segment_link`), `support_A`, `support_B`, `rr`, `ctrl`, `enrich`, `expected`.
 
+With molecule input the links table has three more columns. `evidence`: `contacts` (the contact criteria hold, no molecules), `molecules`, `both`, or `uninformative` (outer breakends within four windows and no molecules; kept by geometry as before). `molecules`: the molecules that show the pair (also for links without enough molecules). `median_bp_between`: median aligned bases between the two junctions on those molecules (`NA` without molecules). Without `--contactBam` (allowed when `--junctionPairs` or `--walks` is given) the contact columns `rr`, `ctrl`, `enrich` and `expected` are `NA`; every link is then a molecule link. Standard output adds the line `links by evidence: contacts N, molecules N, both N, uninformative N`. Without `--junctionPairs` and `--walks` the output is byte-identical to that of the version without molecule evidence.
+
 `PREFIX.chains.tsv`: `chain`, `n_junctions`, `junctions` (separated by `;`, each `chrom:pos side|chrom:pos side`), `segments`.
 
 ## Parallelism
 
-Candidate links are scored by `--threads` threads, one task per outer breakend A, and combined in generation order; the output is byte-identical for every thread count.
+Reading the molecule evidence is sequential and is done before the contacts are scored. Candidate links are scored by `--threads` threads, one task per outer breakend A, and combined in generation order; the output is byte-identical for every thread count.
 
 ## Differences to the prototype
 

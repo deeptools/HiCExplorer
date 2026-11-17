@@ -1,0 +1,22 @@
+#format=hicexplorer-walks version=1 source=hic enzyme=arima minMapq=20
+#molecule_id	read_name	seg_index	part	status	chrom	start	end	strand	query_start	query_end	mapq	alt	edge_next	junction_next	seq
+0	r0	0	read	unique	chr3	99900	100000	+	0	100	60	.	=	J1	.
+0	r0	1	read	unique	chr1	1000000	1000800	+	0	800	60	.	=	J2	.
+0	r0	2	read	unique	chr1	3000000	3000500	+	0	500	60	.	=	J3	.
+0	r0	3	read	unique	chr2	50000	50100	+	0	100	60	.	-	.	.
+1	r1	0	read	unique	chr3	99900	100000	+	0	100	60	.	=	J1	.
+1	r1	1	read	unique	chr1	1000000	1000800	+	0	800	60	.	=	J2	.
+1	r1	2	read	unique	chr1	3000000	3000500	+	0	500	60	.	-	.	.
+2	r2	0	read	unique	chr3	99900	100000	+	0	100	60	.	=	J1	.
+2	r2	1	read	unique	chr1	1000000	1000800	+	0	800	60	.	=	J2	.
+2	r2	2	read	unique	chr1	3000000	3000500	+	0	500	60	.	-	.	.
+3	r3	0	read	unique	chr2	50000	50100	-	0	100	60	.	=	J3	.
+3	r3	1	read	unique	chr1	3000000	3000500	-	0	500	60	.	=	J2	.
+3	r3	2	read	unique	chr1	1000000	1000800	-	0	800	60	.	=	J1	.
+3	r3	3	read	unique	chr3	99900	100000	-	0	100	60	.	-	.	.
+4	r4	0	read	unique	chr3	99900	100000	+	0	100	60	.	=	J1	.
+4	r4	1	read	unique	chr1	1000000	1000790	+	0	790	60	.	=	J4	.
+4	r4	2	read	unique	chr6	8900	9000	-	0	100	60	.	-	.	.
+5	r5	0	read	unique	chr3	99900	100000	+	0	100	60	.	=	J1	.
+5	r5	1	read	unique	chr7	5000	5800	+	0	800	60	.	=	J2	.
+5	r5	2	read	unique	chr1	3000000	3000500	+	0	500	60	.	-	.	.

@@ -18,8 +18,13 @@
 namespace {
 
 const char* const kUsage =
-    "usage: hicChainSV --contactBam CONTACTBAM --calls CALLS [CALLS ...]\n"
-    "                  --outFilePrefix OUTFILEPREFIX\n"
+    "usage: hicChainSV --calls CALLS [CALLS ...] --outFilePrefix OUTFILEPREFIX\n"
+    "                  [--contactBam CONTACTBAM]\n"
+    "                  [--junctionPairs JUNCTIONPAIRS [JUNCTIONPAIRS ...]]\n"
+    "                  [--walks WALKS [WALKS ...]]\n"
+    "                  [--moleculeJunctions MOLECULEJUNCTIONS [MOLECULEJUNCTIONS ...]]\n"
+    "                  [--minPairMolecules MINPAIRMOLECULES]\n"
+    "                  [--matchTolerance MATCHTOLERANCE]\n"
     "                  [--minSupport MINSUPPORT] [--maxSegment MAXSEGMENT]\n"
     "                  [--templated TEMPLATED] [--minEnrichment MINENRICHMENT]\n"
     "                  [--minContacts MINCONTACTS] [--minExpected MINEXPECTED]\n"
@@ -41,16 +46,41 @@ const char* const kHelp =
     "most (informative links first, strongest enrichment first). Linked junctions are\n"
     "followed into chains.\n"
     "\n"
+    "Molecule evidence: two junctions seen on at least --minPairMolecules ligation\n"
+    "molecules lie on one rearranged allele. The junction pairs (--junctionPairs) or the\n"
+    "walk tables (--walks) of hicMoleculeWalks are matched to the calls (breakends within\n"
+    "--matchTolerance bp on the same sides). A candidate link whose two junctions share\n"
+    "enough molecules, with the segment between them inside the candidate segment, is\n"
+    "linked by molecules, with or without contact evidence, and is taken before the links\n"
+    "that only have contacts. The junction table of hicMoleculeWalks belonging to an input\n"
+    "is PREFIX.junctions.tsv for PREFIX.junction_pairs.tsv and PREFIX.walks.tsv[.gz]\n"
+    "(otherwise --moleculeJunctions, one table per input, pairs first). Inputs of the same\n"
+    "run are not added (the larger count is used), different runs are. Without\n"
+    "--contactBam the contact columns are NA.\n"
+    "\n"
     "Required arguments:\n"
-    "  --contactBam CONTACTBAM, -b CONTACTBAM\n"
-    "                        Coordinate sorted and indexed BAM of paired, deduplicated\n"
-    "                        Hi-C reads with mate fields (hicPrepareVariantBam).\n"
     "  --calls CALLS [CALLS ...]\n"
     "                        Junction tables of hicFindJunctions.\n"
     "  --outFilePrefix OUTFILEPREFIX, -o OUTFILEPREFIX\n"
     "                        Prefix of PREFIX.links.tsv and PREFIX.chains.tsv.\n"
     "\n"
     "Optional arguments:\n"
+    "  --contactBam CONTACTBAM, -b CONTACTBAM\n"
+    "                        Coordinate sorted and indexed BAM of paired, deduplicated\n"
+    "                        Hi-C reads with mate fields (hicPrepareVariantBam).\n"
+    "                        Required unless --junctionPairs or --walks is given.\n"
+    "  --junctionPairs JUNCTIONPAIRS [JUNCTIONPAIRS ...]\n"
+    "                        PREFIX.junction_pairs.tsv of hicMoleculeWalks.\n"
+    "  --walks WALKS [WALKS ...]\n"
+    "                        Walk tables of hicMoleculeWalks (--outWalks).\n"
+    "  --moleculeJunctions MOLECULEJUNCTIONS [MOLECULEJUNCTIONS ...]\n"
+    "                        PREFIX.junctions.tsv of hicMoleculeWalks for each\n"
+    "                        --junctionPairs and --walks input.\n"
+    "  --minPairMolecules MINPAIRMOLECULES\n"
+    "                        Molecules that must show two junctions together. (Default: 2).\n"
+    "  --matchTolerance MATCHTOLERANCE\n"
+    "                        Distance in bp between a junction of hicMoleculeWalks and a\n"
+    "                        call. (Default: 20).\n"
     "  --minSupport MINSUPPORT\n"
     "                        Junctions with fewer deduplicated reads are not used.\n"
     "                        (Default: 3).\n"
@@ -73,8 +103,9 @@ const char* const kHelp =
     "\n"
     "Links table: outer_A, segment, segment_len, outer_B, class (adjacent_deletions,\n"
     "templated_insertion, segment_link; with the suffix (contacts_uninformative)),\n"
-    "support_A, support_B, rr (contacts), ctrl, enrich, expected. Chains table: chain,\n"
-    "n_junctions, junctions, segments.\n";
+    "support_A, support_B, rr (contacts), ctrl, enrich, expected; with molecule evidence\n"
+    "also evidence (contacts, molecules, both, uninformative), molecules and\n"
+    "median_bp_between. Chains table: chain, n_junctions, junctions, segments.\n";
 
 }  // namespace
 
@@ -84,11 +115,16 @@ int main(int argc, char** argv) {
     parser.set_usage(kUsage).set_help(kHelp).set_version_string(hicx::kVersion);
 
     cli::ArgumentGroup& required = parser.group("Required arguments");
-    required.add({"--contactBam", "-b"}).required().input({"bam"}).help("Indexed BAM of paired, deduplicated Hi-C reads.");
     required.add({"--calls"}).required().nargs("+").input({"tsv"}).help("Junction tables of hicFindJunctions.");
     required.add({"--outFilePrefix", "-o"}).required().help("Prefix of the output files.");
 
     cli::ArgumentGroup& optional = parser.group("Optional arguments");
+    optional.add({"--contactBam", "-b"}).input({"bam"}).help("Indexed BAM of paired, deduplicated Hi-C reads. Required without molecule evidence.");
+    optional.add({"--junctionPairs"}).nargs("+").input({"tsv"}).help("PREFIX.junction_pairs.tsv of hicMoleculeWalks.");
+    optional.add({"--walks"}).nargs("+").input({"tsv", "gz"}).help("Walk tables of hicMoleculeWalks --outWalks.");
+    optional.add({"--moleculeJunctions"}).nargs("+").input({"tsv"}).help("PREFIX.junctions.tsv of hicMoleculeWalks, one per --junctionPairs and --walks input.");
+    optional.add({"--minPairMolecules"}).type("int").default_value(2).help("Minimum molecules that show two junctions together.");
+    optional.add({"--matchTolerance"}).type("int").default_value(20).help("Distance in bp between a junction of hicMoleculeWalks and a call.");
     optional.add({"--minSupport"}).type("int").default_value(3).help("Minimum deduplicated reads of a junction.");
     optional.add({"--maxSegment"}).type("int").default_value(10000000).help("Longest segment between two junctions.");
     optional.add({"--templated"}).type("int").default_value(5000).help("Segments up to this length are templated insertions.");
@@ -101,7 +137,20 @@ int main(int argc, char** argv) {
 
     const cli::Namespace ns = parser.parse(argc, argv);
     hicx::sv::ChainOptions options;
-    options.contact_bam = ns.str("contactBam");
+    if (ns.given("contactBam")) {
+        options.contact_bam = ns.str("contactBam");
+    }
+    if (ns.given("junctionPairs")) {
+        options.junction_pairs = ns.strs("junctionPairs");
+    }
+    if (ns.given("walks")) {
+        options.walks = ns.strs("walks");
+    }
+    if (ns.given("moleculeJunctions")) {
+        options.molecule_junctions = ns.strs("moleculeJunctions");
+    }
+    options.min_pair_molecules = ns.integer("minPairMolecules");
+    options.match_tolerance = ns.integer("matchTolerance");
     options.calls = ns.strs("calls");
     options.min_support = static_cast<std::int32_t>(ns.integer("minSupport"));
     options.max_segment = ns.integer("maxSegment");
@@ -124,6 +173,10 @@ int main(int argc, char** argv) {
         }
         std::printf("junctions %zu, candidate links %zu, links %zu, chains %zu\n", result.junctions,
                     result.candidates, result.links, result.chains);
+        if (result.molecule_evidence) {
+            std::printf("links by evidence: contacts %zu, molecules %zu, both %zu, uninformative %zu\n",
+                        result.links_contacts, result.links_molecules, result.links_both, result.links_uninformative);
+        }
     } catch (const std::exception& error) {
         std::fprintf(stderr, "hicChainSV: %s\n", error.what());
         return 1;

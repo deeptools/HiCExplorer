@@ -1,0 +1,6 @@
+id1	id2	molecules	median_segments_between	median_bp_between
+K3	K4	4	1	1000
+K1	K6	3	1	2000
+K7	K8	5	1	30000
+K4	K5	1	1	10000
+K13	K1	9	1	5

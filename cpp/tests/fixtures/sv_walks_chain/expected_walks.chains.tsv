@@ -1,0 +1,2 @@
+chain	n_junctions	junctions	segments
+C1	3	chr3:100000L|chr1:1000000R;chr1:1000800L|chr1:3000000R;chr1:3000500L|chr2:50000R	chr1:1000000-1000800;chr1:3000000-3000500
