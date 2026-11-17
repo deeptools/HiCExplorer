@@ -27,7 +27,8 @@ const char* const kUsage =
     "                               [--priorMaxDistance PRIORMAXDISTANCE] [--biasFile BIASFILE]\n"
     "                               [--priorFile PRIORFILE]\n"
     "                               [--junctions JUNCTIONS [JUNCTIONS ...]] [--minSupport MINSUPPORT]\n"
-    "                               [--derivativeWindow DERIVATIVEWINDOW] [--walks WALKS] [--noBam]\n"
+    "                               [--derivativeWindow DERIVATIVEWINDOW] [--walks WALKS]\n"
+    "                               [--walkAnchors {all,adjacent}] [--noBam]\n"
     "                               [--allocatedMapq ALLOCATEDMAPQ] [--mhicDirectory MHICDIRECTORY]\n"
     "                               [--threads THREADS] [--help] [--version]\n";
 
@@ -95,6 +96,10 @@ const char* const kHelp =
     "                        hicMoleculeWalks --outWalks, optionally gzip). All unique\n"
     "                        segments of a molecule are anchors of its multimapping\n"
     "                        segments, see below.\n"
+    "  --walkAnchors {all,adjacent}\n"
+    "                        With --walks: all unique segments of the molecule anchor a\n"
+    "                        segment (default), or only the nearest unique segment on each\n"
+    "                        side in the walk.\n"
     "  --noBam               Do not write the BAM files.\n"
     "  --allocatedMapq ALLOCATEDMAPQ\n"
     "                        Mapping quality of an allocated mate that is moved. (Default: 30).\n"
@@ -147,6 +152,8 @@ int main(int argc, char** argv) {
     optional.add({"--noBam"}).action(cli::Action::StoreTrue).help("Do not write the BAM files.");
     optional.add({"--allocatedMapq"}).type("int").default_value(30).help("MAPQ of a moved mate.");
     optional.add({"--walks"}).input({"tsv"}).help("Molecule walk table (hicMoleculeWalks --outWalks).");
+    optional.add({"--walkAnchors"}).choices({"all", "adjacent"}).default_value("all")
+        .help("Anchors of a segment: all unique segments of its molecule, or the nearest one on each side.");
     optional.add({"--mhicDirectory"}).help("Directory for the files of the mHi-C pipeline.");
     optional.add({"--threads", "-t"}).type("int").default_value(4).help("Number of threads to use.");
     optional.add({"--help", "-h"}).action(cli::Action::Help).help("show this help message and exit");
@@ -165,6 +172,7 @@ int main(int argc, char** argv) {
     if (ns.given("walks")) {
         options.walks = ns.str("walks");
     }
+    options.walk_adjacent_anchors = ns.str("walkAnchors") == "adjacent";
     options.out_prefix = ns.str("outFilePrefix");
     options.bin_size = ns.integer("binSize");
     if (ns.given("minDistance")) {

@@ -133,6 +133,9 @@ grep -F 'r369|' '$work/x1.allocations.tsv' | grep -q 'allocated.chrA.1970000.chr
 grep -F 'r1364|' '$work/x1.allocations.tsv' | grep -q 'allocated.chrA.1030000.chrA.2010000' &&
 grep -F 'r1154|' '$work/x1.allocations.tsv' | grep -q 'allocated.chrA.2930000.chrB.5470000' &&
 grep -F 'r1797|' '$work/x1.allocations.tsv' | grep -q 'allocated.chrA.2950000.chrB.5310000'"
+"$tool" -s "$m1" "$m2" -o "$work/xa" "${common[@]}" "${wprior[@]}" --walks "$work/extra.walks.tsv" --walkAnchors adjacent > /dev/null
+expect "--walkAnchors adjacent: the further anchor next to the mate in the walk gives the same four allocations" \
+    bash -c "cmp -s <(grep -E '^r(369|1364|1154|1797)\\|' '$work/x1.allocations.tsv' | cut -f1-9,11,12) <(grep -E '^r(369|1364|1154|1797)\\|' '$work/xa.allocations.tsv' | cut -f1-9,11,12)"
 expect "results with further anchors do not depend on the number of threads" \
     bash -c "cmp -s '$work/x1.posteriors.tsv' '$work/x4.posteriors.tsv' && cmp -s '$work/x1.mate2.bam' '$work/x4.mate2.bam'"
 "$tool" -s "$m1" "$m2" -o "$work/s1" "${common[@]}" "${wprior[@]}" --walks "$work/segment.walks.tsv" > "$work/s1.out"

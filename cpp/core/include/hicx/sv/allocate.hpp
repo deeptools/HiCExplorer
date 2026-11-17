@@ -44,6 +44,7 @@ struct AllocateOptions {
     bool write_bam = true;
     std::int32_t allocated_mapq = 30;
     std::string walks;                     // molecule walk table (hicexplorer-walks): all unique segments of a molecule anchor
+    bool walk_adjacent_anchors = false;    // with walks: only the nearest unique segment on each side in the walk anchors a segment
     std::string mhic_dir;                  // when not empty: the files of the mHi-C pipeline (validPairs, step 4)
     unsigned int threads = 4;
 };

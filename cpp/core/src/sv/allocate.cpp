@@ -344,7 +344,9 @@ WalkTable read_walks(const std::string& path, const std::unordered_map<std::stri
         if (seg.status != 2) {
             const auto it = ids.find(std::string(f[5]));
             if (it == ids.end()) {
-                ++counters["walks_segments_unknown_chromosome"];
+                if (!ids.empty()) {
+                    ++counters["walks_segments_unknown_chromosome"];
+                }
             } else {
                 seg.tid = it->second;
             }
@@ -524,6 +526,7 @@ AllocateResult allocate_multimappers(const AllocateOptions& opt) {
         std::int64_t bin;
     };
     std::unordered_map<std::uint32_t, std::vector<std::pair<BinPair, std::vector<BinPair>>>> row_extras;
+    std::unordered_map<std::uint32_t, std::size_t> extra_anchor_count;  // read pair ordinal -> further anchors
 
     // ---- step 3: the candidate alignment pairs of every read pair -------------------------------
     std::vector<PairRow> rows;
@@ -595,15 +598,18 @@ AllocateResult allocate_multimappers(const AllocateOptions& opt) {
                 };
                 multi_mate = kind == Kind::AnchorMulti ? (m1.has_xa ? 0 : 1) : -1;
                 bool found_multi = false;
+                std::size_t multi_at = wm.last;  // walk position of the multimapping mate of an anchor_multi pair
                 for (std::size_t g = wm.first; g < wm.last; ++g) {
                     const WalkSegment& seg = walk.segments[g];
                     if (m1.has_xa && matches(seg, 0, m1.candidates[0])) {
                         handled[g] = 1;
                         found_multi = true;
+                        multi_at = g;
                     }
                     if (m2.has_xa && matches(seg, 1, m2.candidates[0])) {
                         handled[g] = 1;
                         found_multi = true;
+                        multi_at = g;
                     }
                 }
                 if (!found_multi) {
@@ -612,9 +618,26 @@ AllocateResult allocate_multimappers(const AllocateOptions& opt) {
                 if (kind == Kind::AnchorMulti) {
                     const Candidate& unique_primary = (multi_mate == 0 ? m2 : m1).candidates[0];
                     const int unique_part = multi_mate == 0 ? 1 : 0;
+                    std::size_t left = wm.last;
+                    std::size_t right = wm.last;
+                    if (opt.walk_adjacent_anchors) {
+                        for (std::size_t g = wm.first; g < multi_at && multi_at < wm.last; ++g) {
+                            if (is_anchor(walk.segments[g])) {
+                                left = g;
+                            }
+                        }
+                        for (std::size_t g = wm.last; g-- > multi_at + 1 && multi_at < wm.last;) {
+                            if (is_anchor(walk.segments[g])) {
+                                right = g;
+                            }
+                        }
+                    }
                     for (std::size_t g = wm.first; g < wm.last; ++g) {
                         const WalkSegment& seg = walk.segments[g];
                         if (!is_anchor(seg) || matches(seg, unique_part, unique_primary)) {
+                            continue;
+                        }
+                        if (opt.walk_adjacent_anchors && g != left && g != right) {
                             continue;
                         }
                         const std::int64_t pos2 = seg.start + seg.end;
@@ -622,6 +645,7 @@ AllocateResult allocate_multimappers(const AllocateOptions& opt) {
                     }
                     if (!extras.empty()) {
                         ++counters["pairs_anchor_multi_with_further_anchors"];
+                        extra_anchor_count[this_ordinal] = extras.size();
                     }
                 }
             }
@@ -737,10 +761,10 @@ AllocateResult allocate_multimappers(const AllocateOptions& opt) {
     if (use_walks) {
         for (std::size_t mi = 0; mi < walk.molecules.size(); ++mi) {
             const WalkMolecule& wm = walk.molecules[mi];
-            std::vector<std::size_t> anchors;
+            std::vector<std::size_t> all_anchors;
             for (std::size_t g = wm.first; g < wm.last; ++g) {
                 if (is_anchor(walk.segments[g])) {
-                    anchors.push_back(g);
+                    all_anchors.push_back(g);
                 }
             }
             for (std::size_t g = wm.first; g < wm.last; ++g) {
@@ -749,6 +773,23 @@ AllocateResult allocate_multimappers(const AllocateOptions& opt) {
                     continue;
                 }
                 ++counters["walk_segments_allocatable"];
+                std::vector<std::size_t> anchors;
+                if (opt.walk_adjacent_anchors) {
+                    // the nearest unique segment on each side in the walk
+                    for (const std::size_t a : all_anchors) {
+                        if (a < g) {
+                            anchors.assign(1, a);
+                        }
+                    }
+                    for (const std::size_t a : all_anchors) {
+                        if (a > g) {
+                            anchors.push_back(a);
+                            break;
+                        }
+                    }
+                } else {
+                    anchors = all_anchors;
+                }
                 if (anchors.empty()) {
                     ++counters["walk_segments_without_anchor"];
                     segments_skipped.push_back({mi, g, "no_anchor", 0, 0});
@@ -1094,6 +1135,17 @@ AllocateResult allocate_multimappers(const AllocateOptions& opt) {
         }
     }
 
+    // read pairs whose multimapping mate had further anchors
+    if (use_walks && !opt.out_prefix.empty()) {
+        std::string text = "qname\tfurther_anchors\n";
+        for (const PairInfo& info : multi_pairs) {
+            const auto it = extra_anchor_count.find(info.ordinal);
+            if (it != extra_anchor_count.end()) {
+                text += multi_names.at(info.ordinal) + '\t' + std::to_string(it->second) + '\n';
+            }
+        }
+        std::ofstream(opt.out_prefix + ".walk_pair_anchors.tsv", std::ios::binary) << text;
+    }
     // table of the allocations of the walk segments that are not the multimapping mate of a read pair
     if (use_walks) {
         std::string text =
