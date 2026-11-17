@@ -707,7 +707,7 @@ ChainResult chain_junctions(const ChainOptions& options) {
             }
             kind = contacts_ok ? (s.molecule_ok ? "both" : "contacts") : "molecules";
         } else {
-            if (c.pl - c.pr < 50) {  // reciprocal overlap, not a segment
+            if (!s.molecule_ok && c.pl - c.pr < 50) {  // reciprocal overlap, not a segment
                 continue;
             }
             kind = s.molecule_ok ? "molecules" : "uninformative";
