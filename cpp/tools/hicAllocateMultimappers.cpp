@@ -28,7 +28,8 @@ const char* const kUsage =
     "                               [--priorFile PRIORFILE]\n"
     "                               [--junctions JUNCTIONS [JUNCTIONS ...]] [--minSupport MINSUPPORT]\n"
     "                               [--derivativeWindow DERIVATIVEWINDOW] [--noBam]\n"
-    "                               [--allocatedMapq ALLOCATEDMAPQ] [--mhicDirectory MHICDIRECTORY]\n"
+    "                               [--allocatedMapq ALLOCATEDMAPQ] [--unallocatedMapq UNALLOCATEDMAPQ]\n"
+    "                               [--mhicDirectory MHICDIRECTORY]\n"
     "                               [--threads THREADS] [--help] [--version]\n";
 
 const char* const kHelp =
@@ -93,7 +94,10 @@ const char* const kHelp =
     "                        Reach of a breakend on its retained side in bp. (Default: 2000000).\n"
     "  --noBam               Do not write the BAM files.\n"
     "  --allocatedMapq ALLOCATEDMAPQ\n"
-    "                        Mapping quality of an allocated mate that is moved. (Default: 30).\n"
+    "                        Mapping quality of an allocated multimapping mate, moved or not. (Default: 30).\n"
+    "  --unallocatedMapq UNALLOCATEDMAPQ\n"
+    "                        Mapping quality of the multimapping mates (mates with an XA tag) of pairs that\n"
+    "                        are not allocated. (Default: unchanged).\n"
     "  --mhicDirectory MHICDIRECTORY\n"
     "                        Write the files of the mHi-C pipeline into this directory\n"
     "                        (sample.validPairs and the tables of its step 4).\n"
@@ -134,7 +138,8 @@ int main(int argc, char** argv) {
     optional.add({"--minSupport"}).type("int").default_value(3).help("Minimum deduplicated molecules of a junction.");
     optional.add({"--derivativeWindow"}).type("int").default_value(2000000).help("Reach of a breakend in bp.");
     optional.add({"--noBam"}).action(cli::Action::StoreTrue).help("Do not write the BAM files.");
-    optional.add({"--allocatedMapq"}).type("int").default_value(30).help("MAPQ of a moved mate.");
+    optional.add({"--allocatedMapq"}).type("int").default_value(30).help("MAPQ of an allocated multimapping mate.");
+    optional.add({"--unallocatedMapq"}).type("int").default_value(-1).help("MAPQ of the multimapping mates of unallocated pairs.");
     optional.add({"--mhicDirectory"}).help("Directory for the files of the mHi-C pipeline.");
     optional.add({"--threads", "-t"}).type("int").default_value(4).help("Number of threads to use.");
     optional.add({"--help", "-h"}).action(cli::Action::Help).help("show this help message and exit");
@@ -176,6 +181,7 @@ int main(int argc, char** argv) {
     options.derivative_window = ns.integer("derivativeWindow");
     options.write_bam = !ns.flag("noBam");
     options.allocated_mapq = static_cast<std::int32_t>(ns.integer("allocatedMapq"));
+    options.unallocated_mapq = static_cast<std::int32_t>(ns.integer("unallocatedMapq"));
     if (ns.given("mhicDirectory")) {
         options.mhic_dir = ns.str("mhicDirectory");
     }

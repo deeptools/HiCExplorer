@@ -18,12 +18,17 @@
 #  5. With --junctions the allocation table equals the stored one at --threads 1 and 4, and the BAM
 #     files are identical for both thread counts.
 #  6. A missing mate file and a file that is not a BAM fail.
+#  7. The allocated BAM files go into hicBuildMatrix with its default --minMappingQuality 15: the contacts
+#     rise by exactly the number of allocated pairs of the allocation table, the multimapping mates of the
+#     pairs that stay unallocated are still removed (--unallocatedMapq 0), and the mates the tool allocated to
+#     their primary alignment are kept as well as the moved ones.
 #
-# Usage: hicAllocateMultimappers_cli.sh <hicAllocateMultimappers binary> <fixture directory>
+# Usage: hicAllocateMultimappers_cli.sh <hicAllocateMultimappers binary> <fixture directory> <hicBuildMatrix binary>
 
 set -u
 tool=$1
 fixtures=$2
+build_matrix=$3
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 failures=0
@@ -81,6 +86,31 @@ expect "standard output reports the junctions used" grep -q '^junctions_used	2$'
 
 expect "a missing mate file fails" bash -c "! '$tool' -s '$m1' '$work/none.bam' -o '$work/x' 2> '$work/err.txt'"
 expect "a mate file that is not a BAM fails" bash -c "! '$tool' -s '$m1' '$fixtures/lib.junctions.tsv' -o '$work/x' --noBam 2> '$work/err.txt'"
+
+# 7. Allocated BAM files -> hicBuildMatrix. The restriction sites are synthetic (every 2 kb of the three
+# chromosomes of the fixture, 6 Mb, 6 Mb and 4 Mb); the reads carry no GATC.
+awk 'BEGIN { split("chrA chrB chrC", n, " "); split("6000000 6000000 4000000", l, " ");
+             for (i = 1; i <= 3; i++) for (p = 500; p < l[i]; p += 2000) print n[i] "\t" p "\t" p + 4 }' > "$work/rs.bed"
+"$tool" -s "$m1" "$m2" -o "$work/bm" "${common[@]}" --unallocatedMapq 0 > "$work/bm.txt" 2> "$work/err.txt"
+for name in orig alloc; do
+    if [ $name = orig ]; then a=$m1; b=$m2; else a=$work/bm.mate1.bam; b=$work/bm.mate2.bam; fi
+    "$build_matrix" -s "$a" "$b" -o "$work/$name.cool" -bs 20000 -rs "$work/rs.bed" -seq GATC --danglingSequence GATC \
+        --QCfolder "$work/qc_$name" --noPlot --skipDuplicationCheck --threads 2 > "$work/bm_$name.log" 2>&1
+done
+contacts() { awk -F'\t' '$1 == "Hi-C contacts" { print $2 }' "$work/qc_$1/QC.log"; }
+removed() { awk -F'\t' '$1 == "One mate not unique" || $1 == "Low mapping quality" { s += $2 } END { print s }' "$work/qc_$1/QC.log"; }
+chosen=$(awk -F'\t' 'NR > 1 && ($5 == "allocated" || $5 == "single_valid_candidate" || $5 == "one_bin_pair")' "$work/bm.allocations.tsv" | wc -l)
+unallocated=$(awk -F'\t' 'NR > 1 && $5 != "allocated" && $5 != "single_valid_candidate" && $5 != "one_bin_pair"' "$work/bm.allocations.tsv" | wc -l)
+expect "hicBuildMatrix reads the allocated BAM files and adds the allocated pairs ($(contacts orig) + $chosen)" \
+    test "$(contacts alloc)" -eq $(( $(contacts orig) + chosen ))
+expect "hicBuildMatrix still removes the unallocated multimapping pairs ($unallocated)" \
+    test "$(removed alloc)" -eq "$unallocated"
+# The allocated mapping quality is what --minMappingQuality sees: with 10 the allocated pairs fall below 15 again.
+"$tool" -s "$m1" "$m2" -o "$work/lowq" "${common[@]}" --unallocatedMapq 0 --allocatedMapq 10 > /dev/null 2> "$work/err.txt"
+"$build_matrix" -s "$work/lowq.mate1.bam" "$work/lowq.mate2.bam" -o "$work/lowq.cool" -bs 20000 -rs "$work/rs.bed" -seq GATC \
+    --danglingSequence GATC --QCfolder "$work/qc_lowq" --noPlot --skipDuplicationCheck --threads 2 > "$work/bm_lowq.log" 2>&1
+expect "--allocatedMapq 10 puts the allocated pairs below --minMappingQuality 15 again" \
+    test "$(contacts lowq)" -eq "$(contacts orig)"
 
 if [ "$failures" -ne 0 ]; then
     echo "$failures check(s) failed"

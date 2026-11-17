@@ -200,7 +200,8 @@ add_test(NAME hicChainSV_cli
 # oracle; the expected files in fixtures/sv_multimap were written by its steps 4 to 6.
 add_test(NAME hicAllocateMultimappers_cli
          COMMAND ${HICX_BASH} "${CMAKE_CURRENT_SOURCE_DIR}/cli/hicAllocateMultimappers_cli.sh"
-                 $<TARGET_FILE:hicAllocateMultimappers> "${CMAKE_CURRENT_SOURCE_DIR}/fixtures/sv_multimap")
+                 $<TARGET_FILE:hicAllocateMultimappers> "${CMAKE_CURRENT_SOURCE_DIR}/fixtures/sv_multimap"
+                 $<TARGET_FILE:hicBuildMatrix>)
 
 # hicMatrixQC (no Python counterpart): the report and the table on the shared
 # test matrices, and the round trip with hicBuildMatrix' QC statistics, checked

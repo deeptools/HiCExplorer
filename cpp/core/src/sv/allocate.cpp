@@ -251,6 +251,18 @@ bool relocate(const BamRecord& source, const Candidate& cand, double posterior, 
     return true;
 }
 
+// A multimapping mate allocated to its primary alignment: allocated MAPQ, no alternative hits, posterior in YP.
+void set_allocated_in_place(BamRecord& record, std::int32_t mapq, double posterior) {
+    bam1_t* b = record.handle();
+    b->core.qual = static_cast<std::uint8_t>(mapq);
+    uint8_t* xa = bam_aux_get(b, "XA");
+    if (xa != nullptr) {
+        bam_aux_del(b, xa);
+    }
+    const float p = static_cast<float>(posterior);
+    bam_aux_append(b, "YP", 'f', 4, reinterpret_cast<const std::uint8_t*>(&p));
+}
+
 struct Decision {
     std::uint16_t cand1 = 0;
     std::uint16_t cand2 = 0;
@@ -662,7 +674,7 @@ AllocateResult allocate_multimappers(const AllocateOptions& opt) {
     if (opt.write_bam && !opt.out_prefix.empty()) {
         std::unordered_map<std::uint32_t, Decision> decisions;
         for (const auto& [read, o] : outcome) {
-            if (o.chosen && (o.cand1 != 0 || o.cand2 != 0)) {
+            if (o.chosen) {
                 decisions.emplace(read, Decision{o.cand1, o.cand2, o.posterior});
             }
         }
@@ -677,6 +689,8 @@ AllocateResult allocate_multimappers(const AllocateOptions& opt) {
         std::uint32_t k = 0;
         std::int64_t moved = 0;
         std::int64_t failed = 0;
+        std::int64_t in_place = 0;
+        std::int64_t unallocated = 0;
         std::vector<BamRecord> h1;
         std::vector<BamRecord> h2;
         Scratch sc;
@@ -686,14 +700,20 @@ AllocateResult allocate_multimappers(const AllocateOptions& opt) {
                 for (int mate = 0; mate < 2; ++mate) {
                     std::vector<BamRecord>& group = mate == 0 ? h1 : h2;
                     const std::uint16_t cand = mate == 0 ? dec->second.cand1 : dec->second.cand2;
-                    if (cand == 0) {
-                        continue;
-                    }
                     const std::size_t pi = primary_index(group);
                     if (pi >= group.size()) {
                         continue;
                     }
                     const Mate described = describe(group, (mate == 0 ? in1 : in2).reader(), sc);
+                    if (cand == 0) {
+                        // Allocated to the primary alignment: the mate stays where it is, a multimapping mate gets
+                        // the mapping quality of an allocated mate and loses its alternative hits.
+                        if (described.has_xa) {
+                            set_allocated_in_place(group[pi], opt.allocated_mapq, dec->second.posterior);
+                            ++in_place;
+                        }
+                        continue;
+                    }
                     if (cand >= described.candidates.size()) {
                         ++failed;
                         continue;
@@ -705,6 +725,15 @@ AllocateResult allocate_multimappers(const AllocateOptions& opt) {
                         ++moved;
                     } else {
                         ++failed;
+                    }
+                }
+            } else if (opt.unallocated_mapq >= 0) {
+                for (int mate = 0; mate < 2; ++mate) {
+                    std::vector<BamRecord>& group = mate == 0 ? h1 : h2;
+                    const std::size_t pi = primary_index(group);
+                    if (pi < group.size() && bam_aux_get(group[pi].handle(), "XA") != nullptr) {
+                        group[pi].handle()->core.qual = static_cast<std::uint8_t>(opt.unallocated_mapq);
+                        ++unallocated;
                     }
                 }
             }
@@ -720,6 +749,8 @@ AllocateResult allocate_multimappers(const AllocateOptions& opt) {
         out2.close();
         counters["mates_moved"] = moved;
         counters["mates_not_moved_cigar_mismatch"] = failed;
+        counters["mates_allocated_in_place"] = in_place;
+        counters["mates_unallocated_mapq_set"] = unallocated;
     }
 
     for (const auto& [key, value] : counters) {
