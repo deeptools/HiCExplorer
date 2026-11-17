@@ -2,6 +2,7 @@
 
 #include "hicx/sv/allocate.hpp"
 
+#include <limits>
 #include <htslib/sam.h>
 
 #include <algorithm>
@@ -34,6 +35,8 @@ struct Candidate {
     std::int64_t alen = 0;   // aligned reference length
     bool reverse = false;
     std::int32_t nm = 0;
+    std::int32_t qaligned = 0;  // aligned query bases (M, I, =, X)
+    bool allowed = true;     // false: not a candidate of the allocation (--candidates bestScore)
     std::string cigar;       // XA hits only
 };
 
@@ -109,6 +112,32 @@ struct Scratch {
     std::vector<XaHit> xa;
 };
 
+std::int32_t query_aligned(const std::vector<CigarElement>& cigar) {
+    std::int32_t n = 0;
+    for (const CigarElement& e : cigar) {
+        if (e.op == 'M' || e.op == 'I' || e.op == '=' || e.op == 'X') {
+            n += static_cast<std::int32_t>(e.length);
+        }
+    }
+    return n;
+}
+
+// --candidates bestScore: score = aligned query bases - 5 * NM (a match scores 1, an edit costs the match and 4 more, the
+// default scoring of bwa mem and minibwa); the candidates with a score below the best score minus the tolerance are
+// not candidates of the allocation.
+void restrict_to_best_score(Mate& m, std::int32_t tolerance) {
+    if (!m.has_xa || m.candidates.size() < 2) {
+        return;
+    }
+    std::int32_t best = std::numeric_limits<std::int32_t>::min();
+    for (const Candidate& c : m.candidates) {
+        best = std::max(best, c.qaligned - 5 * c.nm);
+    }
+    for (Candidate& c : m.candidates) {
+        c.allowed = c.qaligned - 5 * c.nm >= best - tolerance;
+    }
+}
+
 Mate describe(const std::vector<BamRecord>& group, const BamReader& reader, Scratch& scratch) {
     Mate m;
     const BamRecord* p = primary_of(group);
@@ -127,6 +156,13 @@ Mate describe(const std::vector<BamRecord>& group, const BamReader& reader, Scra
     c.pos = p->pos();
     c.alen = cigar_extent(scratch.cigar).reference_length;
     c.reverse = (p->flag() & 0x10) != 0;
+    c.qaligned = query_aligned(scratch.cigar);
+    {
+        std::int64_t nm_tag = 0;
+        if (p->tag_int("NM", nm_tag)) {
+            c.nm = static_cast<std::int32_t>(nm_tag);
+        }
+    }
     m.candidates.push_back(c);
     const std::string xa = p->tag_string("XA");
     if (!xa.empty()) {
@@ -144,6 +180,7 @@ Mate describe(const std::vector<BamRecord>& group, const BamReader& reader, Scra
             h.alen = cigar_extent(scratch.cigar).reference_length;
             h.reverse = hit.strand == '-';
             h.nm = hit.nm;
+            h.qaligned = query_aligned(scratch.cigar);
             h.cigar = std::string(hit.cigar);
             m.candidates.push_back(std::move(h));
         }
@@ -239,6 +276,7 @@ bool relocate(const BamRecord& source, const Candidate& cand, double posterior, 
     }
     if (!kept.empty()) {
         std::memcpy(bam_get_aux(dst), kept.data(), kept.size());
+        dst->l_data += static_cast<int>(kept.size());  // bam_set1 only reserves the auxiliary data
     }
     const std::int32_t nm = cand.nm;
     bam_aux_append(dst, "NM", 'i', 4, reinterpret_cast<const std::uint8_t*>(&nm));
@@ -334,8 +372,12 @@ AllocateResult allocate_multimappers(const AllocateOptions& opt) {
         (void)p2;
         const std::uint32_t this_ordinal = ordinal++;
         ++counters["pairs"];
-        const Mate m1 = describe(g1, reader1.reader(), scratch);
-        const Mate m2 = describe(g2, reader2.reader(), scratch);
+        Mate m1 = describe(g1, reader1.reader(), scratch);
+        Mate m2 = describe(g2, reader2.reader(), scratch);
+        if (opt.best_score_candidates) {
+            restrict_to_best_score(m1, opt.score_tolerance);
+            restrict_to_best_score(m2, opt.score_tolerance);
+        }
         if (!m1.mapped && !m2.mapped) {
             ++counters["both_unmapped"];
             continue;
@@ -363,6 +405,9 @@ AllocateResult allocate_multimappers(const AllocateOptions& opt) {
             for (std::size_t i2 = 0; i2 < m2.candidates.size(); ++i2) {
                 const Candidate& a = m1.candidates[i1];
                 const Candidate& b = m2.candidates[i2];
+                if (!a.allowed || !b.allowed) {
+                    continue;
+                }
                 const std::int64_t pa = 2 * a.pos + a.alen;
                 const std::int64_t pb = 2 * b.pos + b.alen;
                 if (a.tid == b.tid && std::llabs(pa - pb) < 2 * min_distance) {

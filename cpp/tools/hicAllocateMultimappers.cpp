@@ -28,6 +28,7 @@ const char* const kUsage =
     "                               [--priorFile PRIORFILE]\n"
     "                               [--junctions JUNCTIONS [JUNCTIONS ...]] [--minSupport MINSUPPORT]\n"
     "                               [--derivativeWindow DERIVATIVEWINDOW] [--noBam]\n"
+    "                               [--candidates {all,bestScore}] [--scoreTolerance SCORETOLERANCE]\n"
     "                               [--allocatedMapq ALLOCATEDMAPQ] [--unallocatedMapq UNALLOCATEDMAPQ]\n"
     "                               [--mhicDirectory MHICDIRECTORY]\n"
     "                               [--threads THREADS] [--help] [--version]\n";
@@ -93,6 +94,14 @@ const char* const kHelp =
     "  --derivativeWindow DERIVATIVEWINDOW\n"
     "                        Reach of a breakend on its retained side in bp. (Default: 2000000).\n"
     "  --noBam               Do not write the BAM files.\n"
+    "  --candidates {all,bestScore}\n"
+    "                        Candidate positions of a multimapping mate. all: the primary alignment and every\n"
+    "                        XA hit, as mHi-C does. bestScore: only the alignments whose score (aligned query\n"
+    "                        bases - 5 * NM) is within --scoreTolerance of the best one; the contact model\n"
+    "                        decides among these only. (Default: all).\n"
+    "  --scoreTolerance SCORETOLERANCE\n"
+    "                        Score difference to the best alignment that --candidates bestScore still accepts.\n"
+    "                        (Default: 0).\n"
     "  --allocatedMapq ALLOCATEDMAPQ\n"
     "                        Mapping quality of an allocated multimapping mate, moved or not. (Default: 30).\n"
     "  --unallocatedMapq UNALLOCATEDMAPQ\n"
@@ -138,6 +147,8 @@ int main(int argc, char** argv) {
     optional.add({"--minSupport"}).type("int").default_value(3).help("Minimum deduplicated molecules of a junction.");
     optional.add({"--derivativeWindow"}).type("int").default_value(2000000).help("Reach of a breakend in bp.");
     optional.add({"--noBam"}).action(cli::Action::StoreTrue).help("Do not write the BAM files.");
+    optional.add({"--candidates"}).choices({"all", "bestScore"}).default_value("all").help("Candidate positions of a multimapping mate.");
+    optional.add({"--scoreTolerance"}).type("int").default_value(0).help("Score difference to the best alignment accepted by --candidates bestScore.");
     optional.add({"--allocatedMapq"}).type("int").default_value(30).help("MAPQ of an allocated multimapping mate.");
     optional.add({"--unallocatedMapq"}).type("int").default_value(-1).help("MAPQ of the multimapping mates of unallocated pairs.");
     optional.add({"--mhicDirectory"}).help("Directory for the files of the mHi-C pipeline.");
@@ -180,6 +191,8 @@ int main(int argc, char** argv) {
     options.min_support = ns.integer("minSupport");
     options.derivative_window = ns.integer("derivativeWindow");
     options.write_bam = !ns.flag("noBam");
+    options.best_score_candidates = ns.str("candidates") == "bestScore";
+    options.score_tolerance = static_cast<std::int32_t>(ns.integer("scoreTolerance"));
     options.allocated_mapq = static_cast<std::int32_t>(ns.integer("allocatedMapq"));
     options.unallocated_mapq = static_cast<std::int32_t>(ns.integer("unallocatedMapq"));
     if (ns.given("mhicDirectory")) {

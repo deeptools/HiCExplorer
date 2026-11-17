@@ -23,6 +23,11 @@
 #     pairs that stay unallocated are still removed (--unallocatedMapq 0), and the mates the tool allocated to
 #     their primary alignment are kept as well as the moved ones.
 #
+#  8. --candidates bestScore (fixtures score.mate*.sam: 30 pairs, the primary alignment of the multimapping mate has
+#     NM 0 and lies 3.5 Mb from the unique mate, the XA hit has NM 4 and lies 100 kb from it): the default allocates
+#     every pair to the XA hit by the contact prior, bestScore keeps the primary alignment as the only candidate,
+#     --scoreTolerance 20 admits the XA hit again.
+#
 # Usage: hicAllocateMultimappers_cli.sh <hicAllocateMultimappers binary> <fixture directory> <hicBuildMatrix binary>
 
 set -u
@@ -111,6 +116,38 @@ expect "hicBuildMatrix still removes the unallocated multimapping pairs ($unallo
     --danglingSequence GATC --QCfolder "$work/qc_lowq" --noPlot --skipDuplicationCheck --threads 2 > "$work/bm_lowq.log" 2>&1
 expect "--allocatedMapq 10 puts the allocated pairs below --minMappingQuality 15 again" \
     test "$(contacts lowq)" -eq "$(contacts orig)"
+
+# 8. candidates by alignment score
+s1=$fixtures/score.mate1.sam
+s2=$fixtures/score.mate2.sam
+for mode in all best tol; do
+    case $mode in
+        all) extra=(--candidates all) ;;
+        best) extra=(--candidates bestScore) ;;
+        tol) extra=(--candidates bestScore --scoreTolerance 20) ;;
+    esac
+    "$tool" -s "$s1" "$s2" -o "$work/sc_$mode" --binSize 20000 --priorFile "$fixtures/oracle_prior.tsv" --noBam "${extra[@]}" \
+        > /dev/null 2> "$work/err.txt"
+done
+moved() { awk -F'\t' -v st="$2" 'NR > 1 && $5 == st && $12 == 1' "$work/sc_$1.allocations.tsv" | wc -l; }
+expect "--candidates all allocates the 30 pairs to the XA hit by the prior" test "$(moved all allocated)" -eq 30
+expect "--candidates bestScore keeps the better scoring primary alignment (30 single candidates, none moved)" \
+    bash -c "test $(moved best single_valid_candidate) -eq 0 && test $(awk -F'\t' 'NR > 1 && $5 == "single_valid_candidate"' "$work/sc_best.allocations.tsv" | wc -l) -eq 30"
+expect "--scoreTolerance 20 admits the XA hit again" test "$(moved tol allocated)" -eq 30
+expect "an unknown --candidates value fails" bash -c "! '$tool' -s '$s1' '$s2' -o '$work/x' --candidates nothing --noBam 2> '$work/err.txt'"
+
+# The tags of a moved mate that the tool does not rewrite (here ZZ and SA) are kept; checked with samtools when available.
+samtools=${SAMTOOLS:-$(command -v samtools || true)}
+if [ -n "$samtools" ]; then
+    "$tool" -s "$s1" "$s2" -o "$work/sc_bam" --binSize 20000 --priorFile "$fixtures/oracle_prior.tsv" > /dev/null 2> "$work/err.txt"
+    expect "moved mates keep their other tags (ZZ, SA) and get YP, YO, NM" bash -c "
+        '$samtools' view '$work/sc_bam.mate2.bam' | head -n 1 | grep -q 'ZZ:Z:keepme' &&
+        '$samtools' view '$work/sc_bam.mate2.bam' | head -n 1 | grep -q 'SA:Z:chrB,1,+,50M,60,0;' &&
+        '$samtools' view '$work/sc_bam.mate2.bam' | head -n 1 | grep -q 'YO:Z:chrA,4500001,+' &&
+        ! '$samtools' view '$work/sc_bam.mate2.bam' | head -n 1 | grep -q 'XA:Z'"
+else
+    echo "skipped: tags of moved mates (samtools not found)"
+fi
 
 if [ "$failures" -ne 0 ]; then
     echo "$failures check(s) failed"

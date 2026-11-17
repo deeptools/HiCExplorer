@@ -43,6 +43,8 @@ struct AllocateOptions {
     std::int64_t derivative_window = 2'000'000;
     bool write_bam = true;
     std::int32_t allocated_mapq = 30;
+    bool best_score_candidates = false;    // --candidates bestScore
+    std::int32_t score_tolerance = 0;      // --scoreTolerance
     std::int32_t unallocated_mapq = -1;  // >= 0: MAPQ of the multimapping mates of pairs that are not allocated; -1: unchanged
     std::string mhic_dir;                  // when not empty: the files of the mHi-C pipeline (validPairs, step 4)
     unsigned int threads = 4;
