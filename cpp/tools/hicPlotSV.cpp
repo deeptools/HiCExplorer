@@ -14,6 +14,10 @@
 //
 // Pages of report.pdf: 1 title, 2 circos, 3 genome matrix, 4 karyogram,
 // 5 summary, then one page per selected event (events.tsv gives the number).
+// The PDF is an overview: the genome pages show at most --genomeMaxEvents
+// structural events and --genomeMaxSmall small variants. The complete lists
+// are written as events.tsv, small_variants.tsv, events.bedpe,
+// small_variants.vcf and as the interactive report.html (hicPlotSV_report.hpp).
 //
 // Reading the matrix is serialised by the HDF5 library, so --threads is
 // accepted and validated but changes nothing; the output does not depend on it.
@@ -35,10 +39,13 @@
 #include <sstream>
 #include <stdexcept>
 #include <string>
+#include <string_view>
 #include <vector>
 
+#include "hicPlotSV_report.hpp"
 #include "hicx/argparse.hpp"
 #include "hicx/cool_adapter.hpp"
+#include "hicx/gz_text.hpp"
 #include "hicx/hdf5_util.hpp"
 #include "hicx/plot_bridge.hpp"
 #include "hicx/plot_tiles.hpp"
@@ -72,7 +79,8 @@ const char* const kUsage =
     "                 [--sampleName SAMPLENAME] [--maxEvents MAXEVENTS]\n"
     "                 [--minSupport MINSUPPORT] [--genomeMinSupport N]\n"
     "                 [--genomeMaxPartners N] [--genomeMaxEvents N] [--hideLowConfidence]\n"
-    "                 [--maxSmallEvents N] [--smallMinSupport N]\n"
+    "                 [--maxSmallEvents N] [--smallMinSupport N] [--genomeMaxSmall N]\n"
+    "                 [--genes GTF_OR_BED] [--noHtml]\n"
     "                 [--itdMinLength N] [--excludeRegions BED [BED ...]]\n"
     "                 [--dpi DPI] [--threads THREADS]\n"
     "                 [--help] [--version]\n";
@@ -83,6 +91,12 @@ const char* const kHelp =
     "around its breakpoints, and genome wide circos, matrix, karyogram and summary pages,\n"
     "all collected in report.pdf. The table of hicMatrixSV is read by column name.\n"
     "\n"
+    "Three kinds of output are written. report.pdf is an overview and shows a limited\n"
+    "number of events (see --genomeMaxEvents and --genomeMaxSmall). report.html is an\n"
+    "interactive, self-contained page with the complete tables and a genome browser.\n"
+    "events.tsv, events.bedpe, small_variants.tsv and small_variants.vcf hold every event\n"
+    "for further processing.\n"
+    "\n"
     "Required arguments:\n"
     "  --matrix MATRIX, -m MATRIX\n"
     "                        Balanced mcool (or cool) file. Pixels are read as balanced\n"
@@ -91,14 +105,18 @@ const char* const kHelp =
     "                        resolution columns and extra columns are tolerated.\n"
     "  --outFolder OUTFOLDER, -o OUTFOLDER\n"
     "                        Folder for events/<id>.pdf, genome_circos.pdf,\n"
-    "                        genome_matrix.pdf, karyogram.pdf, summary.pdf, report.pdf and\n"
-    "                        events.tsv.\n"
+    "                        genome_matrix.pdf, karyogram.pdf, summary.pdf, report.pdf,\n"
+    "                        report.html, events.tsv, events.bedpe, small_variants.tsv and\n"
+    "                        small_variants.vcf.\n"
     "\n"
     "Optional arguments:\n"
     "  --smallVariants SMALLVARIANTS\n"
     "                        Table of small variants (call_small_indels.py) with the\n"
     "                        columns chrom, pos (or start0), type, length, support and af.\n"
-    "                        Drawn as events of the layer read_only.\n"
+    "                        Genome wide tables are fine: only rows with at least\n"
+    "                        --smallMinSupport are kept. All of them are listed in\n"
+    "                        small_variants.tsv, small_variants.vcf and report.html; the\n"
+    "                        PDF shows a limited number (--genomeMaxSmall, --maxSmallEvents).\n"
     "  --genomeMatrix GENOMEMATRIX\n"
     "                        Cool file for the genome wide matrix page, for example a 1 Mb\n"
     "                        cool. Default: the coarsest resolution of --matrix <= 1 Mb,\n"
@@ -122,12 +140,16 @@ const char* const kHelp =
     "                        --repeatBed) is 'low': repeat junctions without unique anchors.\n"
     "  --genomeMaxEvents N   Largest number of events drawn on the genome wide pages, by\n"
     "                        priority: layer both (by q and score, then support),\n"
-    "                        matrix_only (by score, else o/e), read_only (by support).\n"
-    "                        Small variants are always drawn (default: 100).\n"
+    "                        matrix_only (by score, else o/e), read_only (by support)\n"
+    "                        (default: 100).\n"
     "  --maxSmallEvents N    Largest number of event pages for small variants, a quota of its\n"
     "                        own: ITD and DUP first, then by support (default: 50).\n"
-    "  --smallMinSupport N   Small variants with at least this support get a page and a place\n"
-    "                        on the genome pages and are listed on the title page (default: 10).\n"
+    "  --genomeMaxSmall N    Largest number of small variants drawn on the genome wide pages\n"
+    "                        and listed on the title page, in the priority below\n"
+    "                        (default: 40). Event pages follow --maxSmallEvents.\n"
+    "  --smallMinSupport N   Small variants with at least this support are listed in\n"
+    "                        small_variants.tsv, small_variants.vcf and report.html and are\n"
+    "                        candidates for the PDF (default: 10).\n"
     "  --itdMinLength N      A DUP of at least this length with an allele fraction above 0\n"
     "                        ranks first among the small variants (default: 15). Then come\n"
     "                        other variants with AF > 0 by support x AF; AF = 0 or a flag\n"
@@ -136,6 +158,12 @@ const char* const kHelp =
     "                        Regions to hide; events with a breakend inside are hidden from\n"
     "                        the genome wide pages, get no event page and are flagged in\n"
     "                        events.tsv.\n"
+    "  --genes GTF_OR_BED    Gene annotation: a GTF (gene records, gz allowed) or a BED6/BED12\n"
+    "                        file. The genes overlapping each breakend or small variant (else\n"
+    "                        the nearest gene within 50 kb, with its distance) are written to the\n"
+    "                        gene columns of the tables, the VCF, the evidence text of the event\n"
+    "                        pages and report.html, which also shows a gene track.\n"
+    "  --noHtml              Do not write report.html.\n"
     "  --dpi DPI             Resolution of the raster parts of the figures (default: 200).\n"
     "  --threads THREADS, -t THREADS\n"
     "                        Accepted for compatibility; the output does not depend on it\n"
@@ -165,6 +193,9 @@ struct Arguments {
     std::int64_t genome_max_events = 100;
     std::int64_t max_small_events = 50;
     double small_min_support = 10;
+    std::int64_t genome_max_small = 40;
+    std::optional<std::string> genes;
+    bool no_html = false;
     std::int64_t dpi = 200;
     std::int64_t threads = 4;
     std::optional<std::string> plot_data;
@@ -189,13 +220,16 @@ Arguments parse_arguments(int argc, char** argv) {
               "extra columns are tolerated.");
     required.add({"--outFolder", "-o"}).required().output({}, "folder").help(
         "Folder for events/<id>.pdf, genome_circos.pdf, genome_matrix.pdf, karyogram.pdf, "
-        "summary.pdf, report.pdf and events.tsv.");
+        "summary.pdf, report.pdf, report.html, events.tsv, events.bedpe, small_variants.tsv and "
+        "small_variants.vcf.");
 
     cli::ArgumentGroup& optional = parser.group("Optional arguments");
     optional.add({"--smallVariants"})
         .input({"tsv"})
         .help("Table of small variants (call_small_indels.py) with the columns chrom, pos (or "
-              "start0), type, length, support and af. Drawn as events of the layer read_only.");
+              "start0), type, length, support and af. Rows with at least --smallMinSupport are listed "
+              "in small_variants.tsv, small_variants.vcf and report.html; the PDF shows a limited "
+              "number of them.");
     optional.add({"--genomeMatrix"})
         .input({"mcool", "cool"})
         .help("Cool file for the genome wide matrix page, for example a 1 Mb cool. Default: the "
@@ -216,14 +250,21 @@ Arguments parse_arguments(int argc, char** argv) {
         "breakend.");
     optional.add({"--genomeMaxEvents"}).type("int").default_value(100).help(
         "Largest number of events drawn on the genome wide pages, taken by priority: layer both "
-        "(by q and score, then support), matrix_only (by score, else o/e), read_only (by support). "
-        "Small variants of --smallVariants are always drawn.");
+        "(by q and score, then support), matrix_only (by score, else o/e), read_only (by support).");
     optional.add({"--maxSmallEvents"}).type("int").default_value(50).help(
         "Largest number of event pages for small variants (--smallVariants), a quota of its own: "
         "ITD and DUP first, then by support.");
     optional.add({"--smallMinSupport"}).type("float").default_value(10.0).help(
-        "Small variants with at least this support (molecules) get a page and a place on the genome "
-        "pages and are listed in the table of the title page.");
+        "Small variants with at least this support (molecules) are listed in small_variants.tsv, "
+        "small_variants.vcf and report.html and are candidates for the PDF.");
+    optional.add({"--genomeMaxSmall"}).type("int").default_value(40).help(
+        "Largest number of small variants drawn on the genome wide pages and listed on the title page, "
+        "taken in the priority of the small variants. Event pages follow --maxSmallEvents.");
+    optional.add({"--genes"}).input({"gtf", "bed"}).metavar("GTF_OR_BED").help(
+        "Gene annotation, a GTF (gene records, gz allowed) or a BED6/BED12 file. Genes overlapping each "
+        "breakend or small variant, else the nearest gene within 50 kb, go to the gene columns of the "
+        "tables, the VCF, the event pages and report.html.");
+    optional.add({"--noHtml"}).action(cli::Action::StoreTrue).help("Do not write report.html.");
     optional.add({"--itdMinLength"}).type("int").default_value(15).help(
         "A DUP of at least this length with an allele fraction above 0 ranks first among the small "
         "variants (ITD-like).");
@@ -261,6 +302,9 @@ Arguments parse_arguments(int argc, char** argv) {
     a.genome_max_events = ns.integer("genomeMaxEvents");
     a.max_small_events = ns.integer("maxSmallEvents");
     a.small_min_support = ns.real("smallMinSupport");
+    a.genome_max_small = ns.integer("genomeMaxSmall");
+    a.genes = ns.opt_str("genes");
+    a.no_html = ns.flag("noHtml");
     a.dpi = ns.integer("dpi");
     a.threads = ns.integer("threads");
     a.plot_data = ns.opt_str("plotData");
@@ -325,6 +369,8 @@ std::string sanitize(const std::string& text) {
     }
     return out.empty() ? std::string("event") : out;
 }
+
+std::string strip_chr(const std::string& name) { return name.rfind("chr", 0) == 0 ? name.substr(3) : name; }
 
 std::vector<std::string> split_tab(const std::string& line) {
     std::vector<std::string> fields;
@@ -431,6 +477,13 @@ struct Event {
     std::string status = "page";
     int page = 0;
     std::string file;
+    // the complete outputs
+    bool shown = false;       // drawn on the genome pages
+    std::string hidden;       // why it is not shown on the genome pages ("" when shown)
+    int small_rank = 0;       // small variants: position in the priority, 1 = first (0: not ranked)
+    std::string raw_line;     // small variants: the input row
+    std::string gene1, gene2; // genes at the breakends (small variants: gene1 for the whole variant)
+    std::int64_t gdist1 = -1, gdist2 = -1;  // 0 overlapping, else distance in bp, -1 no gene
 };
 
 bool is_trans(const Event& e) { return e.chrom1 != e.chrom2; }
@@ -579,26 +632,83 @@ std::vector<Event> read_sv_events(const std::string& path) {
     return events;
 }
 
-std::vector<Event> read_small_events(const std::string& path, std::int64_t itd_min_length) {
-    const Table table = read_table(path, "chrom");
-    const std::string pos_column = table.has("pos") ? "pos" : "start0";
-    for (const char* name : {"type", "length"}) {
-        if (!table.has(name)) {
-            throw std::runtime_error(path + ": the header line has no column '" + name + "'");
-        }
-    }
-    if (!table.has(pos_column)) {
-        throw std::runtime_error(path + ": the header line has no column 'pos' (or 'start0')");
-    }
+struct SmallInput {
+    std::vector<std::string> header;     // the columns of the input, in order
+    std::int64_t total = 0;              // rows of the input with a usable position and length
+    std::int64_t passing = 0;            // rows with at least the minimum support
+};
+
+// Reads the small variant table line by line (it can have millions of rows) and keeps the rows with at
+// least `min_support`; the other rows are only counted.
+std::vector<Event> read_small_events(const std::string& path, std::int64_t itd_min_length, double min_support,
+                                     SmallInput& input) {
+    hicx::text::LineReader reader(path);
+    std::string line;
+    std::map<std::string, std::size_t> column;
+    bool have_header = false;
+    std::size_t c_chrom = 0, c_pos = 0, c_type = 0, c_length = 0, c_support = SIZE_MAX, c_af = SIZE_MAX,
+                c_flag = SIZE_MAX, c_ins = SIZE_MAX;
     std::vector<Event> events;
-    for (const auto& row : table.rows) {
-        Event e;
-        e.chrom1 = e.chrom2 = table.get(row, "chrom");
-        const auto pos = to_number(table.get(row, pos_column));
-        const auto length = to_number(table.get(row, "length"));
-        if (e.chrom1.empty() || !pos || !length) {
+    std::vector<std::string_view> fields;
+    while (reader.next(line)) {
+        if (!line.empty() && line.back() == '\r') line.pop_back();
+        if (line.empty() || line[0] == '#') continue;
+        fields.clear();
+        for (std::size_t from = 0;;) {
+            const std::size_t t = line.find('\t', from);
+            if (t == std::string::npos) {
+                fields.emplace_back(line.data() + from, line.size() - from);
+                break;
+            }
+            fields.emplace_back(line.data() + from, t - from);
+            from = t + 1;
+        }
+        if (!have_header) {
+            for (std::size_t i = 0; i < fields.size(); ++i) {
+                input.header.emplace_back(fields[i]);
+                column.emplace(std::string(fields[i]), i);
+            }
+            const auto need = [&](const char* name) -> std::size_t {
+                const auto it = column.find(name);
+                if (it == column.end()) {
+                    throw std::runtime_error(path + ": the header line has no column '" + name + "'");
+                }
+                return it->second;
+            };
+            c_chrom = need("chrom");
+            c_type = need("type");
+            c_length = need("length");
+            if (column.count("pos")) {
+                c_pos = column.at("pos");
+            } else if (column.count("start0")) {
+                c_pos = column.at("start0");
+            } else {
+                throw std::runtime_error(path + ": the header line has no column 'pos' (or 'start0')");
+            }
+            const auto optional = [&](const char* name) {
+                const auto it = column.find(name);
+                return it == column.end() ? SIZE_MAX : it->second;
+            };
+            c_support = optional("support");
+            c_af = optional("af");
+            c_flag = optional("flag");
+            c_ins = optional("ins_seq");
+            have_header = true;
             continue;
         }
+        const auto cell = [&](std::size_t index) -> std::string {
+            return index < fields.size() ? std::string(fields[index]) : std::string();
+        };
+        const auto pos = to_number(cell(c_pos));
+        const auto length = to_number(cell(c_length));
+        const std::string chrom = cell(c_chrom);
+        if (chrom.empty() || !pos || !length) continue;
+        ++input.total;
+        const auto support = c_support == SIZE_MAX ? std::nullopt : to_number(cell(c_support));
+        if (support && *support < min_support) continue;
+        ++input.passing;
+        Event e;
+        e.chrom1 = e.chrom2 = chrom;
         e.small_table = true;
         e.source = "small";
         e.pos1 = static_cast<std::int64_t>(*pos);
@@ -607,19 +717,17 @@ std::vector<Event> read_small_events(const std::string& path, std::int64_t itd_m
         e.size = static_cast<std::int64_t>(*length);
         e.side1 = 'L';
         e.side2 = 'R';
-        e.type_raw = table.get(row, "type");
+        e.type_raw = cell(c_type);
         std::string upper;
         for (const char c : e.type_raw) {
             upper += static_cast<char>(std::toupper(static_cast<unsigned char>(c)));
         }
         const bool dup_like = upper.find("ITD") != std::string::npos || upper.find("DUP") != std::string::npos;
-        if (const auto support = to_number(table.get(row, "support"))) {
-            e.support = *support;
+        if (support) e.support = *support;
+        if (c_af != SIZE_MAX) {
+            if (const auto af = to_number(cell(c_af))) e.af = *af;
         }
-        if (const auto af = to_number(table.get(row, "af"))) {
-            e.af = *af;
-        }
-        const std::string flag = table.get(row, "flag");
+        const std::string flag = c_flag == SIZE_MAX ? std::string() : cell(c_flag);
         const bool flagged = !flag.empty() && flag != "NA" && flag != "." && flag != "0";
         if (flagged) e.extra["flag"] = flag;
         const bool af_zero = !std::isnan(e.af) && e.af <= 0.0;
@@ -628,8 +736,14 @@ std::vector<Event> read_small_events(const std::string& path, std::int64_t itd_m
         e.tier = e.itd ? 0 : (e.low_conf ? 2 : 1);
         e.layer = "read_only";
         e.precision = "bp";
+        if (c_ins != SIZE_MAX) {
+            const std::string ins = cell(c_ins);
+            if (!ins.empty() && ins != "NA" && ins != ".") e.extra["ins_seq"] = ins;
+        }
+        e.raw_line = line;
         events.push_back(std::move(e));
     }
+    if (!have_header) throw std::runtime_error(path + ": no header line");
     return events;
 }
 
@@ -972,6 +1086,179 @@ LogScale log_transform(std::vector<std::vector<double>*> arrays, double low, dou
 }
 
 // ---------------------------------------------------------------------------
+// Genes.
+
+constexpr std::int64_t kGeneFlank = 50000;  // nearest gene within this distance
+
+struct Gene {
+    std::int64_t start = 0, end = 0;  // 0-based, end exclusive
+    char strand = '.';
+    std::string name;
+};
+
+class GeneSet {
+  public:
+    struct Hit {
+        std::string label;        // names of the overlapping genes, else of the nearest one
+        std::int64_t dist = -1;   // 0 overlapping, else bp to the nearest gene, -1 no gene within the flank
+    };
+
+    // GTF (gene records), GTF.gz, BED6 or BED12; the format is recognised per line.
+    void load(const std::string& path) {
+        hicx::text::LineReader reader(path);
+        std::string line;
+        std::int64_t n = 0;
+        while (reader.next(line)) {
+            if (!line.empty() && line.back() == '\r') line.pop_back();
+            if (line.empty() || line[0] == '#' || line.rfind("track", 0) == 0 || line.rfind("browser", 0) == 0) continue;
+            const std::vector<std::string> f = split_tab(line);
+            Gene g;
+            std::string chrom;
+            const auto start = f.size() > 4 ? to_number(f[3]) : std::nullopt;
+            const auto end = f.size() > 4 ? to_number(f[4]) : std::nullopt;
+            if (f.size() >= 9 && start && end && !to_number(f[2])) {  // GTF
+                if (f[2] != "gene") continue;
+                chrom = f[0];
+                g.start = static_cast<std::int64_t>(*start) - 1;
+                g.end = static_cast<std::int64_t>(*end);
+                g.strand = f[6].empty() ? '.' : f[6][0];
+                g.name = attribute(f[8], "gene_name");
+                if (g.name.empty()) g.name = attribute(f[8], "gene_id");
+            } else if (f.size() >= 3) {  // BED
+                const auto b = to_number(f[1]);
+                const auto e = to_number(f[2]);
+                if (!b || !e) continue;
+                chrom = f[0];
+                g.start = static_cast<std::int64_t>(*b);
+                g.end = static_cast<std::int64_t>(*e);
+                g.name = f.size() > 3 ? f[3] : std::string();
+                g.strand = f.size() > 5 && !f[5].empty() ? f[5][0] : '.';
+            } else {
+                continue;
+            }
+            if (g.name.empty() || g.name == ".") g.name = chrom + ":" + std::to_string(g.start + 1);
+            if (g.end <= g.start) g.end = g.start + 1;
+            by_chrom_[strip_chr(chrom)].genes.push_back(std::move(g));
+            ++n;
+        }
+        for (auto& [name, set] : by_chrom_) {
+            std::stable_sort(set.genes.begin(), set.genes.end(), [](const Gene& a, const Gene& b) {
+                return a.start != b.start ? a.start < b.start : (a.end != b.end ? a.end < b.end : a.name < b.name);
+            });
+            std::int64_t running = 0;
+            for (const Gene& g : set.genes) {
+                running = std::max(running, g.end);
+                set.max_end.push_back(running);
+            }
+        }
+        count_ = n;
+    }
+
+    [[nodiscard]] bool loaded() const { return count_ > 0; }
+    [[nodiscard]] std::int64_t count() const { return count_; }
+
+    // Genes of one chromosome in the order of their start.
+    [[nodiscard]] const std::vector<Gene>* genes_of(const std::string& chrom) const {
+        const auto it = by_chrom_.find(strip_chr(chrom));
+        return it == by_chrom_.end() ? nullptr : &it->second.genes;
+    }
+
+    // Genes overlapping [start, end); else the nearest gene within kGeneFlank.
+    [[nodiscard]] Hit annotate(const std::string& chrom, std::int64_t start, std::int64_t end) const {
+        Hit hit;
+        const auto it = by_chrom_.find(strip_chr(chrom));
+        if (it == by_chrom_.end()) return hit;
+        const std::vector<Gene>& g = it->second.genes;
+        const std::vector<std::int64_t>& max_end = it->second.max_end;
+        const auto upper = std::partition_point(g.begin(), g.end(), [&](const Gene& x) { return x.start < end + kGeneFlank; });
+        std::vector<const Gene*> over;
+        const Gene* nearest = nullptr;
+        std::int64_t nearest_distance = std::numeric_limits<std::int64_t>::max();
+        for (std::ptrdiff_t i = (upper - g.begin()) - 1; i >= 0; --i) {
+            if (max_end[static_cast<std::size_t>(i)] <= start - kGeneFlank) break;
+            const Gene& x = g[static_cast<std::size_t>(i)];
+            if (x.end <= start - kGeneFlank) continue;
+            if (x.start < end && x.end > start) {
+                over.push_back(&x);
+            } else {
+                const std::int64_t d = x.end <= start ? start - x.end + 1 : x.start - end + 1;
+                if (d < nearest_distance) {
+                    nearest_distance = d;
+                    nearest = &x;
+                }
+            }
+        }
+        if (!over.empty()) {
+            std::reverse(over.begin(), over.end());
+            std::vector<std::string> names;
+            for (const Gene* x : over) {
+                if (std::find(names.begin(), names.end(), x->name) == names.end()) names.push_back(x->name);
+            }
+            for (std::size_t k = 0; k < names.size() && k < 4; ++k) hit.label += (k ? "," : "") + names[k];
+            if (names.size() > 4) hit.label += ",+" + std::to_string(names.size() - 4);
+            hit.dist = 0;
+        } else if (nearest != nullptr && nearest_distance <= kGeneFlank) {
+            hit.label = nearest->name;
+            hit.dist = nearest_distance;
+        }
+        return hit;
+    }
+
+  private:
+    struct PerChrom {
+        std::vector<Gene> genes;
+        std::vector<std::int64_t> max_end;
+    };
+
+    static std::string attribute(const std::string& text, const std::string& key) {
+        const std::size_t at = text.find(key + " ");
+        if (at == std::string::npos) return "";
+        std::size_t from = at + key.size() + 1;
+        if (from < text.size() && text[from] == '"') {
+            const std::size_t close = text.find('"', from + 1);
+            return close == std::string::npos ? "" : text.substr(from + 1, close - from - 1);
+        }
+        const std::size_t close = text.find(';', from);
+        return text.substr(from, close == std::string::npos ? std::string::npos : close - from);
+    }
+
+    std::map<std::string, PerChrom> by_chrom_;
+    std::int64_t count_ = 0;
+};
+
+// The genes at the breakends of a structural event, or over a small variant.
+void annotate_event(const GeneSet& genes, Event& e) {
+    if (e.small_table) {
+        const std::int64_t end = e.type_class == 4 ? e.pos1 + 1 : e.pos1 + std::max<std::int64_t>(1, static_cast<std::int64_t>(e.length));
+        const GeneSet::Hit h = genes.annotate(e.chrom1, e.pos1, end);
+        e.gene1 = h.label;
+        e.gdist1 = h.dist;
+        return;
+    }
+    const GeneSet::Hit h1 = genes.annotate(e.chrom1, e.pos1, e.pos1 + 1);
+    const GeneSet::Hit h2 = genes.annotate(e.chrom2, e.pos2, e.pos2 + 1);
+    e.gene1 = h1.label;
+    e.gdist1 = h1.dist;
+    e.gene2 = h2.label;
+    e.gdist2 = h2.dist;
+}
+
+std::string gene_text(const std::string& label, std::int64_t dist) {
+    if (label.empty()) return "none within 50 kb";
+    return dist == 0 ? label : label + " (nearest, " + fmt_int(dist) + " bp away)";
+}
+
+// The gene column of an event: the genes at its breakends, without repeats.
+std::string gene_summary(const Event& e) {
+    if (e.gene1.empty() && e.gene2.empty()) return ".";
+    if (e.gene2.empty() || e.gene1 == e.gene2) return e.gene1;
+    if (e.gene1.empty()) return e.gene2;
+    return e.gene1 + ";" + e.gene2;
+}
+
+std::string dist_text(std::int64_t d) { return d < 0 ? "." : std::to_string(d); }
+
+// ---------------------------------------------------------------------------
 // The per event panels.
 
 std::string panel_json(Matrix& matrix, const Event& e, std::int64_t r, bool diagonal, int slot_index,
@@ -1062,7 +1349,7 @@ std::string schematic_json(const Event& e) {
     return s.str();
 }
 
-std::string evidence_json(const Event& e, std::int64_t focus_res) {
+std::string evidence_json(const Event& e, std::int64_t focus_res, bool genes_given) {
     std::vector<std::string> rows;
     const auto row = [&](const std::string& label, const std::string& value) {
         rows.push_back(plot::json_list({plot::json_string(label), plot::json_string(value)}));
@@ -1090,6 +1377,14 @@ std::string evidence_json(const Event& e, std::int64_t focus_res) {
         row("Allele fraction", std::isnan(e.af) ? "NA" : fmt_double(e.af, "%.2f"));
     }
     row("Precision", e.precision.empty() ? "NA" : e.precision);
+    if (genes_given) {
+        if (e.small_table) {
+            row("Gene", gene_text(e.gene1, e.gdist1));
+        } else {
+            row("Gene, breakend 1", gene_text(e.gene1, e.gdist1));
+            row("Gene, breakend 2", gene_text(e.gene2, e.gdist2));
+        }
+    }
     if (!e.nearest.empty() && e.nearest != "NA") {
         row("Nearest read junction", e.nearest);
     }
@@ -1126,8 +1421,6 @@ struct Region {
     std::string chrom;
     std::int64_t start = 0, end = 0;
 };
-
-std::string strip_chr(const std::string& name) { return name.rfind("chr", 0) == 0 ? name.substr(3) : name; }
 
 // Regions sorted by chromosome and start and merged, so that a lookup is a binary search.
 void merge_regions(std::vector<Region>& regions) {
@@ -1561,6 +1854,433 @@ std::string karyogram_json(const std::vector<Canonical>& canon, const std::vecto
     return o.str();
 }
 
+// ---------------------------------------------------------------------------
+// The complete outputs: tables, BEDPE, VCF and the data of report.html.
+
+std::string na(const std::string& text) { return text.empty() ? "NA" : text; }
+
+std::string tier_name(int tier) { return tier == 0 ? "itd_like" : (tier == 1 ? "af_positive" : "low_confidence"); }
+
+std::string size_class_name(const Event& e) { return kSizeClasses[static_cast<std::size_t>(size_class(e))]; }
+
+std::string support_text(const Event& e) {
+    return std::isnan(e.support) ? "NA" : std::to_string(static_cast<std::int64_t>(e.support));
+}
+
+std::string shown_text(const Event& e) { return e.shown ? "yes" : "no"; }
+
+std::string hidden_text(const Event& e) {
+    if (e.shown) return ".";
+    return e.hidden.empty() ? "not_shown" : e.hidden;
+}
+
+std::string page_text(const Event& e) { return e.page > 0 ? std::to_string(e.page) : "."; }
+
+std::string number_text(double v, const char* format = "%.6g") { return std::isnan(v) ? "NA" : fmt_double(v, format); }
+
+constexpr const char* kEventsHeader =
+    "page\tid\tfile\tchrom1\tpos1\tside1\tchrom2\tpos2\tside2\ttype\tsize\tlayer\tsupport\tsource\tstatus\t"
+    "genome_page\tflag\tsize_class\tpartners1\tpartners2\tscore\tq_best\toe_finest\tprecision\tlow_confidence\t"
+    "gene\tgene1\tgene_distance1\tgene2\tgene_distance2\tshown_genome\tevent_page\thidden_reason\n";
+
+void write_event_row(std::ostream& out, const Event& e) {
+    out << (e.page > 0 ? std::to_string(e.page) : "NA") << '\t' << (e.id.empty() ? "NA" : e.id) << '\t'
+        << (e.page > 0 ? "events/" + e.file : "NA") << '\t' << e.chrom1 << '\t' << e.pos1 << '\t' << e.side1 << '\t'
+        << e.chrom2 << '\t' << e.pos2 << '\t' << e.side2 << '\t' << na(e.type_raw) << '\t'
+        << (e.size ? std::to_string(*e.size) : "NA") << '\t' << layer_name(e) << '\t' << support_text(e) << '\t'
+        << e.source << '\t' << e.status << '\t' << (e.genome ? "yes" : "no") << '\t'
+        << (e.excluded ? "excluded_region" : ((e.genome && !e.low_conf) ? "NA" : "low_confidence")) << '\t'
+        << size_class_name(e) << '\t' << na(e.partners1) << '\t' << na(e.partners2) << '\t' << number_text(e.score)
+        << '\t' << number_text(e.qbest) << '\t' << number_text(e.oe_fine) << '\t' << na(e.precision) << '\t'
+        << (e.low_confidence ? "yes" : "no") << '\t' << gene_summary(e) << '\t'
+        << (e.gene1.empty() ? "." : e.gene1) << '\t' << dist_text(e.gdist1) << '\t'
+        << (e.gene2.empty() ? "." : e.gene2) << '\t' << dist_text(e.gdist2) << '\t' << shown_text(e) << '\t'
+        << page_text(e) << '\t' << hidden_text(e) << '\n';
+}
+
+// small_variants.tsv: rank and tier, the columns of the input, then what hicPlotSV adds.
+void write_small_tsv(const fs::path& path, const std::vector<const Event*>& rows, const SmallInput& input) {
+    std::ofstream out(path);
+    out << "rank\ttier";
+    for (const std::string& name : input.header) out << '\t' << name;
+    out << "\tshown_genome\tevent_page\thidden_reason\tgene\tgene_distance\n";
+    for (const Event* e : rows) {
+        std::size_t tabs = 0;
+        for (const char c : e->raw_line) tabs += c == '\t' ? 1 : 0;
+        out << (e->small_rank > 0 ? std::to_string(e->small_rank) : "NA") << '\t' << tier_name(e->tier) << '\t'
+            << e->raw_line;
+        for (std::size_t k = tabs + 1; k < input.header.size(); ++k) out << '\t';
+        out << '\t' << shown_text(*e) << '\t' << page_text(*e) << '\t' << hidden_text(*e) << '\t'
+            << (e->gene1.empty() ? "." : e->gene1) << '\t' << dist_text(e->gdist1) << '\n';
+    }
+    if (!out) throw std::runtime_error("cannot write small_variants.tsv");
+}
+
+// BEDPE: the ten standard columns (0-based starts, one base per breakend), then named columns.
+void write_bedpe(const fs::path& path, const std::vector<const Event*>& rows) {
+    std::ofstream out(path);
+    out << "#chrom1\tstart1\tend1\tchrom2\tstart2\tend2\tname\tscore\tstrand1\tstrand2\ttype\tsize\tlayer\tsupport\t"
+           "partners1\tpartners2\tgene\tshown_genome\tevent_page\thidden_reason\n";
+    const auto strand = [](char side) { return side == 'L' ? '+' : (side == 'R' ? '-' : '.'); };
+    for (const Event* e : rows) {
+        out << e->chrom1 << '\t' << e->pos1 << '\t' << e->pos1 + 1 << '\t' << e->chrom2 << '\t' << e->pos2 << '\t'
+            << e->pos2 + 1 << '\t' << e->id << '\t' << (std::isnan(e->support) ? "." : support_text(*e)) << '\t'
+            << strand(e->side1) << '\t' << strand(e->side2) << '\t' << na(e->type_raw) << '\t'
+            << (e->size ? std::to_string(*e->size) : ".") << '\t' << layer_name(*e) << '\t' << support_text(*e)
+            << '\t' << na(e->partners1) << '\t' << na(e->partners2) << '\t' << gene_summary(*e) << '\t'
+            << shown_text(*e) << '\t' << page_text(*e) << '\t' << hidden_text(*e) << '\n';
+    }
+    if (!out) throw std::runtime_error("cannot write events.bedpe");
+}
+
+std::string vcf_text(std::string text) {
+    for (char& c : text) {
+        if (c == ';' || c == '=' || c == ' ' || c == '\t') c = '_';
+    }
+    return text;
+}
+
+// VCF 4.3 with symbolic alleles. POS is 1-based (the input start is 0-based); the reference base is
+// unknown to hicPlotSV and written as N. Types other than DEL, DUP, INV and INS are not written.
+void write_vcf(const fs::path& path, const std::vector<const Event*>& rows, const Matrix& matrix,
+               const std::map<std::string, int>& chrom_order, std::int64_t& written) {
+    std::ofstream out(path);
+    out << "##fileformat=VCFv4.3\n"
+        << "##source=hicPlotSV " << hicx::kVersion << "\n"
+        << "##ALT=<ID=DEL,Description=\"Deletion\">\n"
+        << "##ALT=<ID=DUP,Description=\"Duplication\">\n"
+        << "##ALT=<ID=INV,Description=\"Inversion\">\n"
+        << "##ALT=<ID=INS,Description=\"Insertion\">\n"
+        << "##FILTER=<ID=LowConf,Description=\"Allele fraction 0 or flagged by the caller\">\n"
+        << "##FILTER=<ID=ExcludedRegion,Description=\"Inside a region of --excludeRegions\">\n"
+        << "##INFO=<ID=SVTYPE,Number=1,Type=String,Description=\"Type of the variant\">\n"
+        << "##INFO=<ID=SVLEN,Number=1,Type=Integer,Description=\"Length of the variant, negative for a deletion\">\n"
+        << "##INFO=<ID=END,Number=1,Type=Integer,Description=\"1-based end position\">\n"
+        << "##INFO=<ID=SUPPORT,Number=1,Type=Integer,Description=\"Supporting molecules\">\n"
+        << "##INFO=<ID=AF,Number=1,Type=Float,Description=\"Allele fraction\">\n"
+        << "##INFO=<ID=RANK,Number=1,Type=Integer,Description=\"Position in the priority of hicPlotSV (1 first)\">\n"
+        << "##INFO=<ID=TIER,Number=1,Type=String,Description=\"itd_like, af_positive or low_confidence\">\n"
+        << "##INFO=<ID=GENE,Number=.,Type=String,Description=\"Overlapping genes, else the nearest gene within 50 kb\">\n"
+        << "##INFO=<ID=GENEDIST,Number=1,Type=Integer,Description=\"0 when overlapping, else distance to the gene\">\n"
+        << "##INFO=<ID=CALLERFLAG,Number=1,Type=String,Description=\"Flag column of the small variant table\">\n"
+        << "##INFO=<ID=INSSEQ,Number=1,Type=String,Description=\"Inserted sequence\">\n";
+    std::set<std::string> declared;
+    for (std::size_t i = 0; i < matrix.chroms().size(); ++i) {
+        out << "##contig=<ID=" << matrix.chroms()[i] << ",length=" << matrix.lengths()[i] << ">\n";
+        declared.insert(matrix.chroms()[i]);
+    }
+    for (const Event* e : rows) {
+        if (declared.insert(e->chrom1).second) out << "##contig=<ID=" << vcf_text(e->chrom1) << ">\n";
+    }
+    out << "#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\n";
+    std::vector<const Event*> order(rows);
+    const auto rank_of = [&](const Event* e) {
+        const auto it = chrom_order.find(e->chrom1);
+        return it == chrom_order.end() ? 1000000 : it->second;
+    };
+    std::stable_sort(order.begin(), order.end(), [&](const Event* a, const Event* b) {
+        if (rank_of(a) != rank_of(b)) return rank_of(a) < rank_of(b);
+        if (rank_of(a) == 1000000 && a->chrom1 != b->chrom1) return a->chrom1 < b->chrom1;
+        return a->pos1 < b->pos1;
+    });
+    written = 0;
+    for (const Event* e : order) {
+        const char* alt = e->type_class == 1 ? "DEL" : (e->type_class == 2 ? "DUP" : (e->type_class == 3 ? "INV" : (e->type_class == 4 ? "INS" : nullptr)));
+        if (alt == nullptr) continue;
+        const std::int64_t length = static_cast<std::int64_t>(e->length);
+        const std::int64_t pos = e->pos1 + 1;
+        const std::int64_t end = e->type_class == 4 ? pos : pos + std::max<std::int64_t>(1, length) - 1;
+        const std::string filter = e->excluded ? "ExcludedRegion" : (e->low_conf ? "LowConf" : "PASS");
+        out << e->chrom1 << '\t' << pos << '\t' << vcf_text(e->id) << "\tN\t<" << alt << ">\t.\t" << filter << "\tSVTYPE="
+            << alt << ";SVLEN=" << (e->type_class == 1 ? -length : length) << ";END=" << end;
+        if (!std::isnan(e->support)) out << ";SUPPORT=" << static_cast<std::int64_t>(e->support);
+        if (!std::isnan(e->af)) out << ";AF=" << fmt_double(e->af, "%.4g");
+        if (e->small_rank > 0) out << ";RANK=" << e->small_rank;
+        out << ";TIER=" << tier_name(e->tier);
+        if (!e->gene1.empty()) out << ";GENE=" << vcf_text(e->gene1) << ";GENEDIST=" << e->gdist1;
+        const auto flag = e->extra.find("flag");
+        if (flag != e->extra.end()) out << ";CALLERFLAG=" << vcf_text(flag->second);
+        const auto ins = e->extra.find("ins_seq");
+        if (ins != e->extra.end()) out << ";INSSEQ=" << vcf_text(ins->second);
+        out << '\n';
+        ++written;
+    }
+    if (!out) throw std::runtime_error("cannot write small_variants.vcf");
+}
+
+// JSON for report.html. '<' is escaped so that the text can sit inside a script element.
+std::string jq(const std::string& text) {
+    std::string out = "\"";
+    for (const char c : text) {
+        switch (c) {
+            case '"': out += "\\\""; break;
+            case '\\': out += "\\\\"; break;
+            case '\n': out += "\\n"; break;
+            case '\r': out += "\\r"; break;
+            case '\t': out += "\\t"; break;
+            case '<': out += "\\u003c"; break;
+            default:
+                if (static_cast<unsigned char>(c) < 0x20) {
+                    char buffer[8];
+                    std::snprintf(buffer, sizeof buffer, "\\u%04x", c);
+                    out += buffer;
+                } else {
+                    out += c;
+                }
+        }
+    }
+    return out + "\"";
+}
+
+template <class T>
+std::string jints(const std::vector<T>& values) {
+    std::string out = "[";
+    for (std::size_t i = 0; i < values.size(); ++i) {
+        if (i) out += ',';
+        out += std::to_string(values[i]);
+    }
+    return out + "]";
+}
+
+std::string jnums(const std::vector<double>& values) {
+    std::string out = "[";
+    for (std::size_t i = 0; i < values.size(); ++i) {
+        if (i) out += ',';
+        out += std::isnan(values[i]) ? std::string("null") : fmt_double(values[i], "%.4g");
+    }
+    return out + "]";
+}
+
+std::string jstrs(const std::vector<std::string>& values) {
+    std::string out = "[";
+    for (std::size_t i = 0; i < values.size(); ++i) {
+        if (i) out += ',';
+        out += jq(values[i]);
+    }
+    return out + "]";
+}
+
+// Index of every distinct string; index 0 is the empty string.
+struct StringTable {
+    std::vector<std::string> values{""};
+    std::map<std::string, std::int64_t> index{{"", 0}};
+    std::int64_t get(const std::string& text) {
+        const auto it = index.find(text);
+        if (it != index.end()) return it->second;
+        values.push_back(text);
+        index.emplace(text, static_cast<std::int64_t>(values.size()) - 1);
+        return static_cast<std::int64_t>(values.size()) - 1;
+    }
+};
+
+struct ReportCounts {
+    std::int64_t sv_input = 0, sv_shown = 0, sv_pages = 0;
+    bool have_small = false;
+    std::int64_t small_input = 0, small_passing = 0, small_shown = 0, small_pages = 0, small_excluded = 0;
+    std::vector<std::string> count_rows;  // the table of the title page (what the genome pages show)
+};
+
+struct ReportOptions {
+    std::string sample, matrix, svs, small_variants, genes_file;
+    std::int64_t genome_max_events = 0, genome_max_small = 0;
+    double genome_min_support = 0, genome_max_partners = 0, small_min_support = 0;
+    std::int64_t max_small_events = 0, max_events = 0;
+    bool hide_low_confidence = false;
+};
+
+// The data of the page as one JSON object of column arrays.
+std::string report_data_json(const ReportOptions& opt, const ReportCounts& counts, const Matrix& matrix,
+                             const std::vector<Canonical>& canon, const std::map<std::string, int>& chrom_order,
+                             const std::vector<const Event*>& svs, const std::vector<const Event*>& smalls,
+                             const GeneSet& genes) {
+    // Chromosomes: those of the canonical set first (the genome view), then the rest of the matrix, then
+    // chromosomes only named by an event.
+    std::vector<std::string> names;
+    std::vector<std::int64_t> lengths;
+    std::map<std::string, std::int64_t> chrom_index;
+    const auto add = [&](const std::string& name, std::int64_t length) {
+        if (chrom_index.count(name)) return;
+        chrom_index.emplace(name, static_cast<std::int64_t>(names.size()));
+        names.push_back(name);
+        lengths.push_back(length);
+    };
+    for (const Canonical& c : canon) add(c.name, c.length);
+    const std::size_t n_canonical = names.size();
+    for (std::size_t i = 0; i < matrix.chroms().size(); ++i) add(matrix.chroms()[i], matrix.lengths()[i]);
+    const auto rank_of = [&](const std::string& name) {
+        const auto it = chrom_order.find(name);
+        return it == chrom_order.end() ? 1000000 : it->second;
+    };
+    std::vector<std::string> extra;
+    for (const Event* e : svs) {
+        for (const std::string* c : {&e->chrom1, &e->chrom2}) if (!chrom_index.count(*c)) extra.push_back(*c);
+    }
+    for (const Event* e : smalls) if (!chrom_index.count(e->chrom1)) extra.push_back(e->chrom1);
+    std::sort(extra.begin(), extra.end());
+    extra.erase(std::unique(extra.begin(), extra.end()), extra.end());
+    for (const std::string& c : extra) add(c, 0);
+    std::vector<std::string> chrom_json;
+    for (std::size_t i = 0; i < names.size(); ++i) {
+        chrom_json.push_back("[" + jq(names[i]) + "," + std::to_string(lengths[i]) + "," + (i < n_canonical ? "1" : "0") + "]");
+    }
+    (void)rank_of;
+
+    StringTable labels, reasons, flags;
+    std::string out = "{";
+    out += "\"meta\":{\"sample\":" + jq(opt.sample) + ",\"matrix\":" + jq(opt.matrix) + ",\"svs\":" + jq(opt.svs) +
+           ",\"smallVariants\":" + jq(opt.small_variants) + ",\"genes\":" + jq(opt.genes_file) +
+           ",\"version\":" + jq(hicx::kVersion) + ",\"pdf\":\"report.pdf\"},";
+    out += "\"params\":{\"genomeMaxEvents\":" + std::to_string(opt.genome_max_events) +
+           ",\"genomeMaxSmall\":" + std::to_string(opt.genome_max_small) + ",\"genomeMinSupport\":" +
+           fmt_double(opt.genome_min_support, "%g") + ",\"genomeMaxPartners\":" + fmt_double(opt.genome_max_partners, "%g") +
+           ",\"smallMinSupport\":" + fmt_double(opt.small_min_support, "%g") + ",\"maxEvents\":" +
+           std::to_string(opt.max_events) + ",\"maxSmallEvents\":" + std::to_string(opt.max_small_events) +
+           ",\"hideLowConfidence\":" + (opt.hide_low_confidence ? "true" : "false") + "},";
+    out += "\"chroms\":[";
+    for (std::size_t i = 0; i < chrom_json.size(); ++i) out += (i ? "," : "") + chrom_json[i];
+    out += "],";
+    out += "\"types\":" + jstrs(std::vector<std::string>(kTypeClasses.begin(), kTypeClasses.end())) + ",";
+    out += "\"layers\":" + jstrs(std::vector<std::string>(kLayers.begin(), kLayers.end())) + ",";
+    out += "\"sizeClasses\":" + jstrs(std::vector<std::string>(kSizeClasses.begin(), kSizeClasses.end())) + ",";
+    out += "\"counts\":{\"svInput\":" + std::to_string(counts.sv_input) + ",\"svShown\":" + std::to_string(counts.sv_shown) +
+           ",\"svPages\":" + std::to_string(counts.sv_pages) + ",\"haveSmall\":" + (counts.have_small ? "true" : "false") +
+           ",\"smallInput\":" + std::to_string(counts.small_input) + ",\"smallPassing\":" + std::to_string(counts.small_passing) +
+           ",\"smallShown\":" + std::to_string(counts.small_shown) + ",\"smallPages\":" + std::to_string(counts.small_pages) +
+           ",\"smallExcluded\":" + std::to_string(counts.small_excluded) + ",\"titleHeader\":" +
+           jstrs({"Type", "Size class", "both", "read_only", "matrix_only", "all"}) + ",\"titleRows\":[";
+    for (std::size_t i = 0; i < counts.count_rows.size(); ++i) out += (i ? "," : "") + counts.count_rows[i];
+    out += "],\"allByTypeLayer\":[";
+    {
+        std::vector<std::vector<std::int64_t>> grid(3, std::vector<std::int64_t>(6, 0));
+        for (const Event* e : svs) ++grid[static_cast<std::size_t>(layer_rank(e->layer))][static_cast<std::size_t>(e->type_class)];
+        for (std::size_t l = 0; l < 3; ++l) out += (l ? "," : "") + jints(grid[l]);
+    }
+    out += "]},";
+
+    // Structural events, in the order given.
+    {
+        std::vector<std::string> id;
+        std::vector<std::int64_t> c1, p1, c2, p2, ty, sz, ly, su, sc, g1, g2, d1, d2, sh, pg, rs, cf, pa1, pa2;
+        std::vector<double> scr, q, oe;
+        std::string s1, s2;
+        for (const Event* e : svs) {
+            id.push_back(e->id);
+            c1.push_back(chrom_index.at(e->chrom1));
+            c2.push_back(chrom_index.at(e->chrom2));
+            p1.push_back(e->pos1);
+            p2.push_back(e->pos2);
+            s1 += e->side1;
+            s2 += e->side2;
+            ty.push_back(e->type_class);
+            sz.push_back(e->size ? *e->size : -1);
+            ly.push_back(layer_rank(e->layer));
+            su.push_back(std::isnan(e->support) ? -1 : static_cast<std::int64_t>(e->support));
+            sc.push_back(size_class(*e));
+            g1.push_back(labels.get(e->gene1));
+            g2.push_back(labels.get(e->gene2));
+            d1.push_back(e->gdist1);
+            d2.push_back(e->gdist2);
+            sh.push_back(e->shown ? 1 : 0);
+            pg.push_back(e->page);
+            rs.push_back(reasons.get(e->shown ? "" : (e->hidden.empty() ? "not_shown" : e->hidden)));
+            cf.push_back(e->low_confidence ? 1 : 0);
+            const auto partner = [](const std::string& t) {
+                const auto v = to_number(t);
+                return v ? static_cast<std::int64_t>(*v) : static_cast<std::int64_t>(-1);
+            };
+            pa1.push_back(partner(e->partners1));
+            pa2.push_back(partner(e->partners2));
+            scr.push_back(e->score);
+            q.push_back(e->qbest);
+            oe.push_back(e->oe_fine);
+        }
+        out += "\"sv\":{\"n\":" + std::to_string(svs.size()) + ",\"id\":" + jstrs(id) + ",\"c1\":" + jints(c1) +
+               ",\"p1\":" + jints(p1) + ",\"s1\":" + jq(s1) + ",\"c2\":" + jints(c2) + ",\"p2\":" + jints(p2) +
+               ",\"s2\":" + jq(s2) + ",\"ty\":" + jints(ty) + ",\"sz\":" + jints(sz) + ",\"ly\":" + jints(ly) +
+               ",\"su\":" + jints(su) + ",\"sc\":" + jints(sc) + ",\"g1\":" + jints(g1) + ",\"g2\":" + jints(g2) +
+               ",\"d1\":" + jints(d1) + ",\"d2\":" + jints(d2) + ",\"sh\":" + jints(sh) + ",\"pg\":" + jints(pg) +
+               ",\"rs\":" + jints(rs) + ",\"cf\":" + jints(cf) + ",\"pa1\":" + jints(pa1) + ",\"pa2\":" + jints(pa2) +
+               ",\"score\":" + jnums(scr) + ",\"q\":" + jnums(q) + ",\"oe\":" + jnums(oe) + "},";
+    }
+
+    // Small variants in genomic order; positions are differences within a run of one chromosome.
+    {
+        std::vector<const Event*> order(smalls);
+        std::stable_sort(order.begin(), order.end(), [&](const Event* a, const Event* b) {
+            const std::int64_t ca = chrom_index.at(a->chrom1), cb = chrom_index.at(b->chrom1);
+            if (ca != cb) return ca < cb;
+            if (a->pos1 != b->pos1) return a->pos1 < b->pos1;
+            return a->small_rank < b->small_rank;
+        });
+        std::vector<std::string> runs;
+        std::vector<std::int64_t> pos, len, ty, su, af, rk, tr, fl, pg, rs, g, d, fg;
+        std::int64_t run_chrom = -1, run_count = 0, previous = 0;
+        const auto close_run = [&] {
+            if (run_count > 0) runs.push_back("[" + std::to_string(run_chrom) + "," + std::to_string(run_count) + "]");
+        };
+        for (const Event* e : order) {
+            const std::int64_t c = chrom_index.at(e->chrom1);
+            if (c != run_chrom) {
+                close_run();
+                run_chrom = c;
+                run_count = 0;
+                previous = 0;
+            }
+            ++run_count;
+            pos.push_back(e->pos1 - previous);
+            previous = e->pos1;
+            len.push_back(static_cast<std::int64_t>(e->length));
+            ty.push_back(e->type_class);
+            su.push_back(std::isnan(e->support) ? -1 : static_cast<std::int64_t>(e->support));
+            af.push_back(std::isnan(e->af) ? -1 : std::llround(e->af * 1000.0));
+            rk.push_back(e->small_rank);
+            tr.push_back(e->tier);
+            fl.push_back((e->excluded ? 1 : 0) | (e->shown ? 2 : 0) | (e->low_conf ? 4 : 0) |
+                         (e->hidden == "chromosome_not_in_matrix" ? 8 : 0));
+            pg.push_back(e->page);
+            rs.push_back(reasons.get(e->shown ? "" : (e->hidden.empty() ? "not_shown" : e->hidden)));
+            g.push_back(labels.get(e->gene1));
+            d.push_back(e->gdist1);
+            const auto f = e->extra.find("flag");
+            fg.push_back(flags.get(f == e->extra.end() ? "" : f->second));
+        }
+        close_run();
+        out += "\"sm\":{\"n\":" + std::to_string(order.size()) + ",\"runs\":[";
+        for (std::size_t i = 0; i < runs.size(); ++i) out += (i ? "," : "") + runs[i];
+        out += "],\"pos\":" + jints(pos) + ",\"len\":" + jints(len) + ",\"ty\":" + jints(ty) + ",\"su\":" + jints(su) +
+               ",\"af\":" + jints(af) + ",\"rk\":" + jints(rk) + ",\"tr\":" + jints(tr) + ",\"fl\":" + jints(fl) +
+               ",\"pg\":" + jints(pg) + ",\"rs\":" + jints(rs) + ",\"g\":" + jints(g) + ",\"d\":" + jints(d) +
+               ",\"fg\":" + jints(fg) + "},";
+    }
+
+    // Genes of the chromosomes of the page.
+    {
+        std::vector<std::string> runs, name;
+        std::vector<std::int64_t> start, len;
+        std::string strand;
+        for (std::size_t c = 0; c < names.size(); ++c) {
+            const std::vector<Gene>* list = genes.loaded() ? genes.genes_of(names[c]) : nullptr;
+            if (list == nullptr || list->empty()) continue;
+            runs.push_back("[" + std::to_string(c) + "," + std::to_string(list->size()) + "]");
+            std::int64_t previous = 0;
+            for (const Gene& g : *list) {
+                start.push_back(g.start - previous);
+                previous = g.start;
+                len.push_back(g.end - g.start);
+                strand += g.strand == '+' || g.strand == '-' ? g.strand : '.';
+                name.push_back(g.name);
+            }
+        }
+        out += "\"genes\":{\"n\":" + std::to_string(name.size()) + ",\"runs\":[";
+        for (std::size_t i = 0; i < runs.size(); ++i) out += (i ? "," : "") + runs[i];
+        out += "],\"start\":" + jints(start) + ",\"len\":" + jints(len) + ",\"strand\":" + jq(strand) + ",\"name\":" +
+               jstrs(name) + "},";
+    }
+    out += "\"labels\":" + jstrs(labels.values) + ",\"reasons\":" + jstrs(reasons.values) + ",\"flags\":" +
+           jstrs(flags.values) + "}";
+    return out;
+}
+
 }  // namespace
 
 int main(int argc, char** argv) {
@@ -1575,19 +2295,30 @@ int main(int argc, char** argv) {
     try {
         Matrix matrix(args.matrix);
         std::vector<Event> all = read_sv_events(args.svs);
+        SmallInput small_input;
         if (args.small_variants) {
-            std::vector<Event> small = read_small_events(*args.small_variants, args.itd_min_length);
-            all.insert(all.end(), small.begin(), small.end());
+            std::vector<Event> small =
+                read_small_events(*args.small_variants, args.itd_min_length, args.small_min_support, small_input);
+            all.insert(all.end(), std::make_move_iterator(small.begin()), std::make_move_iterator(small.end()));
         }
+        GeneSet genes;
+        if (args.genes) genes.load(*args.genes);
         std::vector<std::vector<Region>> region_files;
         for (const std::string& path : args.exclude_regions) region_files.push_back(read_regions(path));
         std::vector<std::int64_t> region_hits(region_files.size(), 0);
         std::vector<Event> kept, skipped;
-        std::int64_t n_low = 0, n_excluded = 0, n_chrom = 0, n_beyond = 0, n_small_shown = 0;
+        std::int64_t n_low = 0, n_excluded = 0, n_chrom = 0, n_beyond = 0, n_small_shown = 0, n_small_excluded = 0,
+                     n_small_beyond = 0;
+        kept.reserve(all.size());
         for (Event& e : all) {
             if (!prepare(e, matrix)) {
                 e.status = "chromosome_not_in_matrix";
-                skipped.push_back(e);
+                e.hidden = "chromosome_not_in_matrix";
+                e.type_class = classify_type(e.type_raw, is_trans(e));
+                if (!e.size && !is_trans(e)) e.size = std::llabs(e.pos2 - e.pos1);
+                if (is_trans(e)) e.size.reset();
+                if (genes.loaded()) annotate_event(genes, e);
+                skipped.push_back(std::move(e));
                 ++n_chrom;
                 continue;
             }
@@ -1598,19 +2329,30 @@ int main(int argc, char** argv) {
                     ++region_hits[f];
                 }
             }
+            const bool low_hidden = args.hide_low_confidence && e.low_confidence;
             const bool high = e.layer != "read_only" ||
-                              (!(args.hide_low_confidence && e.low_confidence) &&
-                               (std::isnan(e.support) || e.support >= args.genome_min_support) &&
+                              (!low_hidden && (std::isnan(e.support) || e.support >= args.genome_min_support) &&
                                (std::isnan(e.partners_max) || e.partners_max <= args.genome_max_partners));
             const bool small_ok = !e.small_table || std::isnan(e.support) || e.support >= args.small_min_support;
             e.genome = (e.small_table ? small_ok : high) && !e.excluded;
-            if (e.excluded) ++n_excluded;
-            else if (!(e.small_table ? small_ok : high)) ++n_low;
+            if (e.excluded) {
+                ++(e.small_table ? n_small_excluded : n_excluded);
+                e.hidden = "excluded_region";
+            } else if (!(e.small_table ? small_ok : high)) {
+                ++n_low;
+                e.hidden = low_hidden ? "low_confidence"
+                                      : (!std::isnan(e.support) && e.support < args.genome_min_support
+                                             ? "below_genomeMinSupport"
+                                             : "above_genomeMaxPartners");
+            }
             e.page_ok = args.min_support ? (e.layer != "read_only" || std::isnan(e.support) || e.support >= *args.min_support)
                                          : e.genome;
             e.status = e.page_ok ? "page" : (e.excluded ? "excluded_region" : "below_filter");
-            kept.push_back(e);
+            if (genes.loaded()) annotate_event(genes, e);
+            kept.push_back(std::move(e));
         }
+        all.clear();
+        all.shrink_to_fit();
         std::stable_sort(kept.begin(), kept.end(), before);
         // Identifiers and file names, unique.
         std::set<std::string> used_ids, used_files;
@@ -1671,26 +2413,51 @@ int main(int argc, char** argv) {
                 kept[i].page = kFirstEventPage + static_cast<int>(selected.size()) - 1;
             }
         }
-        // Genome pages: at most genomeMaxEvents by priority, small variants of the table always.
+        // Genome pages: at most genomeMaxEvents structural events by priority and at most genomeMaxSmall small
+        // variants in the priority of the small variants. The rank of a small variant is its place in that
+        // priority; excluded ones come last.
         std::vector<Event> shown;
         {
-            std::vector<Event> eligible;
-            for (const Event& e : kept) {
-                if (e.genome && !e.small_table) eligible.push_back(e);
+            std::vector<std::size_t> eligible;
+            for (std::size_t i = 0; i < kept.size(); ++i) {
+                if (kept[i].genome && !kept[i].small_table) eligible.push_back(i);
             }
-            std::stable_sort(eligible.begin(), eligible.end(), priority_before);
+            std::stable_sort(eligible.begin(), eligible.end(),
+                             [&](std::size_t x, std::size_t y) { return priority_before(kept[x], kept[y]); });
             const std::size_t limit = static_cast<std::size_t>(std::max<std::int64_t>(0, args.genome_max_events));
             n_beyond = static_cast<std::int64_t>(eligible.size() > limit ? eligible.size() - limit : 0);
+            for (std::size_t k = limit; k < eligible.size(); ++k) kept[eligible[k]].hidden = "above_genomeMaxEvents";
             if (eligible.size() > limit) eligible.resize(limit);
-            for (std::size_t k = 0; k < eligible.size(); ++k) eligible[k].rank = static_cast<int>(k);
-            shown = eligible;
-            std::vector<Event> small_shown;
-            for (const Event& e : kept) {
-                if (e.genome && e.small_table) small_shown.push_back(e);
+            for (std::size_t k = 0; k < eligible.size(); ++k) {
+                Event& e = kept[eligible[k]];
+                e.rank = static_cast<int>(k);
+                e.shown = true;
+                shown.push_back(e);
             }
-            std::stable_sort(small_shown.begin(), small_shown.end(), small_before);
-            for (const Event& e : small_shown) shown.push_back(e);
-            n_small_shown = static_cast<std::int64_t>(shown.size() - eligible.size());
+            std::vector<std::size_t> small_all;
+            for (std::size_t i = 0; i < kept.size(); ++i) {
+                if (kept[i].small_table) small_all.push_back(i);
+            }
+            std::stable_sort(small_all.begin(), small_all.end(), [&](std::size_t x, std::size_t y) {
+                if (kept[x].excluded != kept[y].excluded) return !kept[x].excluded;
+                return small_before(kept[x], kept[y]);
+            });
+            const std::size_t small_limit = static_cast<std::size_t>(std::max<std::int64_t>(0, args.genome_max_small));
+            std::size_t n_shown_small = 0;
+            for (std::size_t k = 0; k < small_all.size(); ++k) {
+                Event& e = kept[small_all[k]];
+                e.small_rank = static_cast<int>(k) + 1;
+                if (!e.genome) continue;
+                if (n_shown_small < small_limit) {
+                    e.shown = true;
+                    shown.push_back(e);
+                    ++n_shown_small;
+                } else {
+                    e.hidden = "above_genomeMaxSmall";
+                    ++n_small_beyond;
+                }
+            }
+            n_small_shown = static_cast<std::int64_t>(n_shown_small);
         }
 
         fs::create_directories(fs::path(args.out_folder) / "events");
@@ -1727,7 +2494,7 @@ int main(int argc, char** argv) {
             ev.add("panel_b", panel_b);
             ev.add("vmin", plot::json_number(scale.vmin));
             ev.add("vmax", plot::json_number(scale.vmax));
-            ev.add("evidence", evidence_json(e, res_a));
+            ev.add("evidence", evidence_json(e, res_a, genes.loaded()));
             ev.add("stats", stats_json(e));
             ev.add("schematic", is_small(e) ? schematic_json(e) : "null");
             ev.add("profiles", profiles);
@@ -1781,26 +2548,107 @@ int main(int argc, char** argv) {
         GenomeMatrix genome = build_genome_matrix(args, matrix, canon, shown);
         temporary.push_back(genome.temp_file);
 
-        // events.tsv
+        // The complete outputs. Structural events: all of them. Small variants: those with at least
+        // --smallMinSupport in small_variants.tsv, the VCF and report.html; events.tsv lists the small
+        // variants that are drawn (a page or a place on the genome pages).
+        std::vector<const Event*> sv_rows, small_rows, events_rows;
+        for (const std::size_t i : selected) events_rows.push_back(&kept[i]);
+        for (std::size_t i = 0; i < kept.size(); ++i) {
+            if (!chosen[i] && (!kept[i].small_table || kept[i].shown)) events_rows.push_back(&kept[i]);
+        }
+        for (const Event& e : skipped) {
+            if (!e.small_table) events_rows.push_back(&e);
+        }
+        for (const Event& e : kept) (e.small_table ? small_rows : sv_rows).push_back(&e);
+        for (const Event& e : skipped) (e.small_table ? small_rows : sv_rows).push_back(&e);
         {
             std::ofstream out(fs::path(args.out_folder) / "events.tsv");
-            out << "page\tid\tfile\tchrom1\tpos1\tside1\tchrom2\tpos2\tside2\ttype\tsize\tlayer\tsupport\tsource\tstatus\tgenome_page\tflag\n";
-            const auto write = [&](const Event& e) {
-                out << (e.page > 0 ? std::to_string(e.page) : "NA") << '\t' << (e.id.empty() ? "NA" : e.id) << '\t'
-                    << (e.page > 0 ? "events/" + e.file : "NA") << '\t' << e.chrom1 << '\t' << e.pos1 << '\t' << e.side1
-                    << '\t' << e.chrom2 << '\t' << e.pos2 << '\t' << e.side2 << '\t'
-                    << (e.type_raw.empty() ? "NA" : e.type_raw) << '\t'
-                    << (e.size ? std::to_string(*e.size) : "NA") << '\t' << layer_name(e) << '\t'
-                    << (std::isnan(e.support) ? "NA" : std::to_string(static_cast<std::int64_t>(e.support))) << '\t'
-                    << e.source << '\t' << e.status << '\t' << (e.genome ? "yes" : "no") << '\t'
-                    << (e.excluded ? "excluded_region" : ((e.genome && !e.low_conf) ? "NA" : "low_confidence")) << '\n';
-            };
-            for (const std::size_t i : selected) write(kept[i]);
-            for (std::size_t i = 0; i < kept.size(); ++i) {
-                if (!chosen[i]) write(kept[i]);
-            }
-            for (const Event& e : skipped) write(e);
+            out << kEventsHeader;
+            for (const Event* e : events_rows) write_event_row(out, *e);
             if (!out) throw std::runtime_error("cannot write events.tsv");
+        }
+        // Chromosome order of the matrix: the canonical ones in natural order, then the others.
+        std::map<std::string, int> chrom_order;
+        for (const Canonical& c : canon) chrom_order.emplace(c.name, static_cast<int>(chrom_order.size()));
+        for (const std::string& name : matrix.chroms()) chrom_order.emplace(name, static_cast<int>(chrom_order.size()));
+        {
+            std::vector<const Event*> bedpe(sv_rows);
+            const auto order_of = [&](const std::string& c) {
+                const auto it = chrom_order.find(c);
+                return it == chrom_order.end() ? 1000000 : it->second;
+            };
+            std::stable_sort(bedpe.begin(), bedpe.end(), [&](const Event* a, const Event* b) {
+                if (order_of(a->chrom1) != order_of(b->chrom1)) return order_of(a->chrom1) < order_of(b->chrom1);
+                if (a->chrom1 != b->chrom1) return a->chrom1 < b->chrom1;
+                if (a->pos1 != b->pos1) return a->pos1 < b->pos1;
+                return a->id < b->id;
+            });
+            write_bedpe(fs::path(args.out_folder) / "events.bedpe", bedpe);
+        }
+        std::int64_t vcf_written = 0;
+        if (args.small_variants) {
+            std::vector<const Event*> by_rank(small_rows);
+            std::stable_sort(by_rank.begin(), by_rank.end(), [](const Event* a, const Event* b) {
+                const int ra = a->small_rank > 0 ? a->small_rank : 1 << 30, rb = b->small_rank > 0 ? b->small_rank : 1 << 30;
+                return ra < rb;
+            });
+            write_small_tsv(fs::path(args.out_folder) / "small_variants.tsv", by_rank, small_input);
+            write_vcf(fs::path(args.out_folder) / "small_variants.vcf", small_rows, matrix, chrom_order, vcf_written);
+        }
+
+        // Numbers for the title page and the page of report.html.
+        ReportCounts rc;
+        rc.sv_input = static_cast<std::int64_t>(sv_rows.size());
+        for (const Event* e : sv_rows) {
+            if (e->shown) ++rc.sv_shown;
+            if (e->page > 0) ++rc.sv_pages;
+        }
+        rc.have_small = args.small_variants.has_value();
+        rc.small_input = small_input.total;
+        rc.small_passing = small_input.passing;
+        for (const Event* e : small_rows) {
+            if (e->shown) ++rc.small_shown;
+            if (e->page > 0) ++rc.small_pages;
+            if (e->excluded) ++rc.small_excluded;
+        }
+        rc.count_rows = count_rows;
+        const std::string sv_line =
+            fmt_int(rc.sv_shown) + " of " + fmt_int(rc.sv_input) + " structural events are shown on the genome pages, " +
+            fmt_int(rc.sv_pages) + " have an event page. The complete list is in events.tsv" +
+            (args.no_html ? "." : " and report.html.");
+        std::string small_line;
+        if (rc.have_small) {
+            small_line = fmt_int(rc.small_input) + " small variants in the input, " + fmt_int(rc.small_passing) +
+                         " with at least " + fmt_double(args.small_min_support, "%g") + " molecules, " +
+                         fmt_int(rc.small_shown) + " shown (at most " + fmt_int(args.genome_max_small) +
+                         " by priority), " + fmt_int(rc.small_pages) + " with an event page. The complete list is in small_variants.tsv" +
+                         (args.no_html ? "." : " and report.html.");
+        }
+        if (!args.no_html) {
+            ReportOptions ro;
+            ro.sample = args.sample_name;
+            ro.matrix = args.matrix;
+            ro.svs = args.svs;
+            ro.small_variants = args.small_variants.value_or("");
+            ro.genes_file = args.genes.value_or("");
+            ro.genome_max_events = args.genome_max_events;
+            ro.genome_max_small = args.genome_max_small;
+            ro.genome_min_support = args.genome_min_support;
+            ro.genome_max_partners = args.genome_max_partners;
+            ro.small_min_support = args.small_min_support;
+            ro.max_small_events = args.max_small_events;
+            ro.max_events = args.max_events;
+            ro.hide_low_confidence = args.hide_low_confidence;
+            std::vector<const Event*> html_sv(sv_rows);
+            std::stable_sort(html_sv.begin(), html_sv.end(), [&](const Event* a, const Event* b) {
+                if ((a->page > 0) != (b->page > 0)) return a->page > 0;
+                return a->page < b->page;
+            });
+            const std::string json = report_data_json(ro, rc, matrix, canon, chrom_order, html_sv, small_rows, genes);
+            std::ofstream out(fs::path(args.out_folder) / "report.html", std::ios::binary);
+            out << hicx_report::html_head(args.sample_name.empty() ? "structural variants" : args.sample_name) << json
+                << hicx_report::html_tail();
+            if (!out) throw std::runtime_error("cannot write report.html");
         }
 
         std::string region_detail;
@@ -1813,13 +2661,19 @@ int main(int argc, char** argv) {
             region_detail += ")";
         }
         const std::string caption =
-            "Shown: " + std::to_string(shown.size() - static_cast<std::size_t>(n_small_shown)) + " events by priority" +
+            "Shown: " + std::to_string(shown.size() - static_cast<std::size_t>(n_small_shown)) + " structural events by priority" +
             (n_small_shown > 0 ? " and " + std::to_string(n_small_shown) + " small variants" : std::string()) +
-            ". Hidden: " + std::to_string(n_low + n_excluded + n_beyond + n_chrom) + " (support < " +
+            ". Hidden structural events: " + std::to_string(n_low + n_excluded + n_beyond + n_chrom) + " (support < " +
             fmt_double(args.genome_min_support, "%g") + " or partners > " + fmt_double(args.genome_max_partners, "%g") +
             ": " + std::to_string(n_low) + "; excluded regions: " + std::to_string(n_excluded) + region_detail +
             "; beyond the limit of " + std::to_string(args.genome_max_events) + ": " + std::to_string(n_beyond) +
-            "; chromosome not in the matrix: " + std::to_string(n_chrom) + ").";
+            "; chromosome not in the matrix: " + std::to_string(n_chrom) + ")." +
+            (rc.have_small
+                 ? " Small variants: " + fmt_int(n_small_shown) + " shown, " + fmt_int(n_small_beyond) +
+                       " beyond the limit of " + fmt_int(args.genome_max_small) + ", " + fmt_int(n_small_excluded) +
+                       " in excluded regions; the complete list is in small_variants.tsv" +
+                       (args.no_html ? "." : " and report.html.")
+                 : std::string());
         plot::JsonObject data;
         data.add("outFolder", plot::json_string(args.out_folder));
         data.add("sampleName", plot::json_string(args.sample_name));
@@ -1834,6 +2688,10 @@ int main(int argc, char** argv) {
             t.add("events", plot::json_int(static_cast<std::int64_t>(shown.size())));
             t.add("caption", plot::json_string(caption));
             {
+                std::vector<std::string> summary;
+                summary.push_back(plot::json_strings({"Structural events", sv_line}));
+                if (rc.have_small) summary.push_back(plot::json_strings({"Small variants", small_line}));
+                t.add("summary", plot::json_list(summary));
                 std::vector<std::string> rows;
                 std::size_t total = 0;
                 for (const Event& e : shown) {
@@ -1843,13 +2701,18 @@ int main(int argc, char** argv) {
                         rows.push_back(plot::json_strings({e.type_raw, fmt_int(static_cast<std::int64_t>(e.length)),
                                                            std::isnan(e.support) ? "NA" : fmt_int(static_cast<std::int64_t>(e.support)),
                                                            std::isnan(e.af) ? "NA" : fmt_double(e.af, "%.2f"),
-                                                           coordinate(e.chrom1, e.pos1), e.low_conf ? "low_confidence" : ""}));
+                                                           coordinate(e.chrom1, e.pos1),
+                                                           genes.loaded() ? (e.gene1.empty() ? "" : e.gene1) : (e.low_conf ? "low_confidence" : "")}));
                     }
                 }
-                t.add("small_header", plot::json_strings({"Type", "Length (bp)", "Molecules", "AF", "Coordinate", "Note"}));
+                t.add("small_header", plot::json_strings({"Type", "Length (bp)", "Molecules", "AF", "Coordinate",
+                                                          genes.loaded() ? "Gene" : "Note"}));
                 t.add("small_rows", plot::json_list(rows));
                 t.add("small_total", plot::json_int(static_cast<std::int64_t>(total)));
                 t.add("small_min_support", plot::json_number(args.small_min_support));
+                t.add("small_title", plot::json_string("Small variants shown: " + std::to_string(total) + " of " +
+                                                       fmt_int(rc.small_passing) + " with support >= " +
+                                                       fmt_double(args.small_min_support, "%g") + " (priority order)"));
             }
             t.add("filter", plot::json_string("Genome wide pages: layers both and matrix_only, and read_only events with support >= " +
                                               fmt_double(args.genome_min_support, "%g") + " and partners <= " +

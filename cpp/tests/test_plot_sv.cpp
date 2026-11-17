@@ -264,7 +264,9 @@ TEST_CASE("hicPlotSV draws the events of a synthetic matrix in the order of the 
     }
     // The ITD gets a page; its file name comes from the generated id.
     const auto rows = read_tsv(out1 + "/events.tsv");
-    REQUIRE(rows.size() == 14);  // header, nine pages, four events without a page
+    // header, nine pages, three events without a page; the small variant below --smallMinSupport is not
+    // read into the report
+    REQUIRE(rows.size() == 13);
     const std::vector<std::string> expected = {"m_only", "t_long_name_ins_11_9", "del3M", "del300k"};
     for (std::size_t k = 0; k < expected.size(); ++k) {
         CHECK(rows[k + 1][0] == std::to_string(6 + k));
@@ -284,7 +286,6 @@ TEST_CASE("hicPlotSV draws the events of a synthetic matrix in the order of the 
     CHECK(by_id.at("excl")[14] == "excluded_region");
     CHECK(by_id.at("excl")[16] == "excluded_region");
     CHECK(by_id.at("excl")[15] == "no");
-    CHECK(by_id.at("small_chr2_2500100")[14] == "below_filter");
     CHECK(by_id.at("manypartners")[14] == "excluded_region");  // by the second BED file
     CHECK(by_id.at("manypartners")[16] == "excluded_region");
     CHECK(rows[1][15] == "yes");
@@ -329,4 +330,164 @@ TEST_CASE("hicPlotSV draws the events of a synthetic matrix in the order of the 
     CHECK(slurp(out1 + "/events.tsv") == slurp(out4 + "/events.tsv"));
     CHECK(slurp(out1 + "/report.pdf") == slurp(out4 + "/report.pdf"));
     CHECK(slurp(out1 + "/events/del3M.pdf") == slurp(out4 + "/events/del3M.pdf"));
+}
+
+namespace {
+
+std::vector<std::string> split_fields(const std::string& line) {
+    std::vector<std::string> fields;
+    std::string field;
+    std::stringstream stream(line);
+    while (std::getline(stream, field, '\t')) fields.push_back(field);
+    if (!line.empty() && line.back() == '\t') fields.emplace_back();
+    return fields;
+}
+
+std::size_t column_of(const std::vector<std::string>& header, const std::string& name) {
+    for (std::size_t i = 0; i < header.size(); ++i) {
+        if (header[i] == name) return i;
+    }
+    FAIL("missing column " << name);
+    return 0;
+}
+
+}  // namespace
+
+TEST_CASE("hicPlotSV keeps the report an overview and writes the complete tables") {
+    const std::string dir = work_dir();
+    const std::string path = dir + "/syn.mcool";
+    if (!fs::exists(path)) write_mcool(path);
+    write_tables(dir);
+    // 150 small variants with at least 10 molecules (one of them an ITD with the highest support), 30 below
+    {
+        std::ofstream small(dir + "/small_many.tsv");
+        small << "chrom\tstart0\ttype\tlength\tins_seq\tsupport\tcigar_reads\tclip_reads\tref_reads\taf\tflag\n";
+        small << "chr2\t1000260\tDUP\t21\t\t500\t1\t1\t1\t0.40\t\n";
+        for (int i = 0; i < 149; ++i) {
+            const char* type = i % 3 == 0 ? "DEL" : (i % 3 == 1 ? "DUP" : "INS");
+            small << "chr1\t" << 100000 + 1000 * i << "\t" << type << "\t" << 2 + i % 7 << "\t\t" << 10 + i % 40
+                  << "\t1\t1\t1\t0." << 10 + i % 80 << "\t" << (i % 11 == 0 ? "ligation_fillin?" : "") << "\n";
+        }
+        for (int i = 0; i < 30; ++i) {
+            small << "chr3\t" << 200000 + 1000 * i << "\tDEL\t3\t\t" << 1 + i % 9 << "\t1\t1\t1\t0.5\t\n";
+        }
+        std::ofstream genes(dir + "/genes.gtf");
+        genes << "##description: synthetic\n"
+              << "chr2\ttest\tgene\t1000001\t1002000\t.\t+\t.\tgene_id \"G1\"; gene_name \"ITDGENE\";\n"
+              << "chr2\ttest\texon\t1000001\t1000500\t.\t+\t.\tgene_id \"G1\"; gene_name \"ITDGENE\";\n"
+              << "chr3\ttest\tgene\t998501\t999500\t.\t-\t.\tgene_id \"G2\"; gene_name \"NEARGENE\";\n";
+    }
+    const std::string out = dir + "/out_many";
+    fs::remove_all(out);
+    const std::string python = std::getenv("HICX_PLOT_PYTHON") ? std::getenv("HICX_PLOT_PYTHON") : "python3";
+    const std::string command = "HICX_PLOT_PYTHON='" + python + "' '" HICX_PLOT_SV_EXE "' --matrix " + dir +
+                                "/syn.mcool --svs " + dir + "/svs.tsv --smallVariants " + dir + "/small_many.tsv --genes " +
+                                dir + "/genes.gtf --maxSmallEvents 3 --maxEvents 3 --sampleName synthetic --dpi 60 "
+                                "--outFolder " + out + " --plotData " + out + ".json > " + out + ".log 2>&1";
+    REQUIRE(std::system(command.c_str()) == 0);
+
+    // small_variants.tsv: every row with at least 10 molecules, the ITD first
+    const auto small = read_tsv(out + "/small_variants.tsv");
+    REQUIRE(small.size() == 151);
+    const std::size_t c_rank = column_of(small[0], "rank"), c_shown = column_of(small[0], "shown_genome"),
+                      c_page = column_of(small[0], "event_page"), c_gene = column_of(small[0], "gene"),
+                      c_reason = column_of(small[0], "hidden_reason"), c_dist = column_of(small[0], "gene_distance");
+    CHECK(small[1][c_rank] == "1");
+    CHECK(small[1][c_gene] == "ITDGENE");
+    CHECK(small[1][c_dist] == "0");
+    CHECK(small[1][c_shown] == "yes");
+    CHECK(small[1][c_page] == "9");  // after the three pages of structural events
+    int shown = 0, pages = 0;
+    for (std::size_t k = 1; k < small.size(); ++k) {
+        CHECK(small[k].size() == small[0].size());
+        shown += small[k][c_shown] == "yes";
+        pages += small[k][c_page] != ".";
+        if (small[k][c_shown] == "no") CHECK(small[k][c_reason] == "above_genomeMaxSmall");
+    }
+    CHECK(shown == 40);  // --genomeMaxSmall default
+    CHECK(pages == 3);   // --maxSmallEvents
+
+    // events.tsv: the structural events (all) and the small variants that are drawn
+    const auto events = read_tsv(out + "/events.tsv");
+    const std::size_t e_source = column_of(events[0], "source"), e_shown = column_of(events[0], "shown_genome"),
+                      e_id = column_of(events[0], "id"), e_gene1 = column_of(events[0], "gene1"),
+                      e_dist1 = column_of(events[0], "gene_distance1"), e_reason = column_of(events[0], "hidden_reason");
+    int sv_rows = 0, small_shown = 0, small_not_shown = 0;
+    for (std::size_t k = 1; k < events.size(); ++k) {
+        CHECK(events[k].size() == events[0].size());
+        if (events[k][e_source] == "sv") ++sv_rows;
+        else if (events[k][e_shown] == "yes") ++small_shown;
+        else ++small_not_shown;
+        if (events[k][e_id] == "del300k") {
+            CHECK(events[k][e_gene1] == "NEARGENE");
+            CHECK(events[k][e_dist1] == "501");
+        }
+        if (events[k][e_id] == "elsewhere") CHECK(events[k][e_reason] == "chromosome_not_in_matrix");
+    }
+    CHECK(sv_rows == 8);  // every structural event of the table, also those without a page
+    CHECK(small_shown == 40);
+    CHECK(small_not_shown == 0);
+
+    // VCF: header and one record per small variant, 1-based positions
+    std::ifstream vcf(out + "/small_variants.vcf");
+    std::string line;
+    int records = 0;
+    bool fileformat = false, contig = false, header = false, itd = false;
+    while (std::getline(vcf, line)) {
+        if (line.rfind("##fileformat=VCFv4.3", 0) == 0) fileformat = true;
+        if (line.rfind("##contig=<ID=chr1,length=6000000>", 0) == 0) contig = true;
+        if (line.rfind("#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO", 0) == 0) header = true;
+        if (line.empty() || line[0] == '#') continue;
+        ++records;
+        CHECK(split_fields(line).size() == 8);
+        if (line.rfind("chr2\t1000261\t", 0) == 0) {
+            itd = true;
+            CHECK(line.find("SVTYPE=DUP;SVLEN=21;END=1000281;SUPPORT=500;AF=0.4;RANK=1") != std::string::npos);
+            CHECK(line.find("GENE=ITDGENE;GENEDIST=0") != std::string::npos);
+        }
+    }
+    CHECK(fileformat);
+    CHECK(contig);
+    CHECK(header);
+    CHECK(itd);
+    CHECK(records == 150);
+    if (std::system("command -v bcftools > /dev/null 2>&1") == 0) {
+        CHECK(std::system(("bcftools view -H " + out + "/small_variants.vcf | wc -l | grep -q -x 150").c_str()) == 0);
+    }
+
+    // BEDPE: a header line with # and ten standard columns plus the named ones in every row
+    std::ifstream bedpe(out + "/events.bedpe");
+    std::getline(bedpe, line);
+    CHECK(line.rfind("#chrom1\tstart1\tend1\tchrom2\tstart2\tend2\tname\tscore\tstrand1\tstrand2\t", 0) == 0);
+    const std::size_t width = split_fields(line).size();
+    CHECK(width > 10);
+    int bedpe_rows = 0;
+    while (std::getline(bedpe, line)) {
+        CHECK(split_fields(line).size() == width);
+        ++bedpe_rows;
+    }
+    CHECK(bedpe_rows == 8);  // every structural event of the table
+
+    // report.html: one file with the data, without a reference to the network
+    const std::string html = slurp(out + "/report.html");
+    CHECK(html.find("id=\"hicplotsv-data\"") != std::string::npos);
+    CHECK(html.find("ITDGENE") != std::string::npos);
+    CHECK(html.find("http://") == std::string::npos);
+    CHECK(html.find("https://") == std::string::npos);
+
+    // The title page states totals, the number passing, the number shown and where the complete list is.
+    const std::string plot_data = slurp(out + ".json");
+    CHECK(plot_data.find("180 small variants in the input, 150 with at least 10 molecules, 40 shown") != std::string::npos);
+    CHECK(plot_data.find("small_variants.tsv and report.html") != std::string::npos);
+
+    // --noHtml
+    const std::string out_no = dir + "/out_nohtml";
+    fs::remove_all(out_no);
+    const std::string command2 = "HICX_PLOT_PYTHON='" + python + "' '" HICX_PLOT_SV_EXE "' --matrix " + dir +
+                                 "/syn.mcool --svs " + dir + "/svs.tsv --noHtml --outFolder " + out_no + " --plotData " +
+                                 out_no + ".json > " + out_no + ".log 2>&1";
+    REQUIRE(std::system(command2.c_str()) == 0);
+    CHECK(!fs::exists(out_no + "/report.html"));
+    CHECK(fs::exists(out_no + "/events.bedpe"));
+    CHECK(!fs::exists(out_no + "/small_variants.tsv"));
 }

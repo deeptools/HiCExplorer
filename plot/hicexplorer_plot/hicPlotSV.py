@@ -123,8 +123,7 @@ def title_page(data):
         ("Sample", data["sampleName"] or "NA"),
         ("Matrix", data["matrix"]),
         ("Tool", "hicPlotSV " + data["version"]),
-        ("Events shown", "{} on the genome pages, {} with an event page".format(page["events"], page["event_pages"])),
-    ]
+    ] + [tuple(row) for row in page["summary"]]
     y = 0.84
     for label, value in lines:
         figure.text(0.06, y, label, fontsize=10.5, weight="bold", va="top")
@@ -147,8 +146,7 @@ def title_page(data):
                 cell.set_text_props(weight="bold")
     axis2 = figure.add_axes([0.53, 0.26, 0.44, top - 0.26])
     axis2.axis("off")
-    axis2.set_title("Small variants (support >= {:g} molecules; {} in total)".format(
-        page["small_min_support"], page["small_total"]), fontsize=10, loc="left")
+    axis2.set_title(page["small_title"], fontsize=10, loc="left")
     if page["small_rows"]:
         table = axis2.table(cellText=page["small_rows"], colLabels=page["small_header"], loc="upper left",
                             cellLoc="left", colWidths=[0.1, 0.15, 0.15, 0.09, 0.28, 0.23])
@@ -158,8 +156,8 @@ def title_page(data):
         for cell in table.get_celld().values():
             cell.set_linewidth(0.4)
         if page["small_total"] > len(page["small_rows"]):
-            figure.text(0.53, 0.228, "{} more not listed.".format(page["small_total"] - len(page["small_rows"])),
-                        fontsize=8)
+            figure.text(0.53, 0.228, "{} more shown on the genome pages are not listed here.".format(
+                page["small_total"] - len(page["small_rows"])), fontsize=8)
     figure.text(0.06, 0.21, _wrap(page["caption"], 150), fontsize=8.5, va="top")
     figure.text(0.06, 0.13, _wrap("Size classes: interchromosomal, < 1 kb, 1 kb to 100 kb, 100 kb to 1 Mb, "
                                   "1 Mb to 10 Mb, >= 10 Mb. " + page["filter"], 150), fontsize=8.5, va="top")
