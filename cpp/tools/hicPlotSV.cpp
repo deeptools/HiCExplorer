@@ -1959,7 +1959,7 @@ void write_vcf(const fs::path& path, const std::vector<const Event*>& rows, cons
         << "##INFO=<ID=SVLEN,Number=1,Type=Integer,Description=\"Length of the variant, negative for a deletion\">\n"
         << "##INFO=<ID=END,Number=1,Type=Integer,Description=\"1-based end position\">\n"
         << "##INFO=<ID=SUPPORT,Number=1,Type=Integer,Description=\"Supporting molecules\">\n"
-        << "##INFO=<ID=AF,Number=1,Type=Float,Description=\"Allele fraction\">\n"
+        << "##INFO=<ID=AF,Number=A,Type=Float,Description=\"Allele fraction\">\n"
         << "##INFO=<ID=RANK,Number=1,Type=Integer,Description=\"Position in the priority of hicPlotSV (1 first)\">\n"
         << "##INFO=<ID=TIER,Number=1,Type=String,Description=\"itd_like, af_positive or low_confidence\">\n"
         << "##INFO=<ID=GENE,Number=.,Type=String,Description=\"Overlapping genes, else the nearest gene within 50 kb\">\n"
@@ -2621,12 +2621,12 @@ int main(int argc, char** argv) {
         }
         rc.count_rows = count_rows;
         const std::string sv_line =
-            fmt_int(rc.sv_shown) + " of " + fmt_int(rc.sv_input) + " structural events are shown on the genome pages, " +
+            fmt_int(rc.sv_shown) + " of " + fmt_int(rc.sv_input) + " in the input are shown on the genome pages, " +
             fmt_int(rc.sv_pages) + " have an event page. The complete list is in events.tsv" +
             (args.no_html ? "." : " and report.html.");
         std::string small_line;
         if (rc.have_small) {
-            small_line = fmt_int(rc.small_input) + " small variants in the input, " + fmt_int(rc.small_passing) +
+            small_line = fmt_int(rc.small_input) + " in the input, " + fmt_int(rc.small_passing) +
                          " with at least " + fmt_double(args.small_min_support, "%g") + " molecules, " +
                          fmt_int(rc.small_shown) + " shown (at most " + fmt_int(args.genome_max_small) +
                          " by priority), " + fmt_int(rc.small_pages) + " with an event page. The complete list is in small_variants.tsv" +

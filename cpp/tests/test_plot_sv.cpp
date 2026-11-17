@@ -481,7 +481,7 @@ TEST_CASE("hicPlotSV keeps the report an overview and writes the complete tables
 
     // The title page states totals, the number passing, the number shown and where the complete list is.
     const std::string plot_data = slurp(out + ".json");
-    CHECK(plot_data.find("180 small variants in the input, 150 with at least 10 molecules, 40 shown") != std::string::npos);
+    CHECK(plot_data.find("180 in the input, 150 with at least 10 molecules, 40 shown") != std::string::npos);
     CHECK(plot_data.find("small_variants.tsv and report.html") != std::string::npos);
 
     // --noHtml

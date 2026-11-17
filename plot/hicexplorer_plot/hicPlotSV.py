@@ -158,9 +158,9 @@ def title_page(data):
         for cell in table.get_celld().values():
             cell.set_linewidth(0.4)
         if page["small_total"] > len(page["small_rows"]):
-            figure.text(0.53, 0.2, "{} more shown on the genome pages are not listed here.".format(
+            figure.text(0.53, 0.188, "{} more shown on the genome pages are not listed here.".format(
                 page["small_total"] - len(page["small_rows"])), fontsize=8)
-    figure.text(0.06, 0.175, _wrap(page["caption"], 150), fontsize=8.5, va="top")
+    figure.text(0.06, 0.165, _wrap(page["caption"], 150), fontsize=8.5, va="top")
     figure.text(0.06, 0.085, _wrap("Size classes: interchromosomal, < 1 kb, 1 kb to 100 kb, 100 kb to 1 Mb, "
                                   "1 Mb to 10 Mb, >= 10 Mb. " + page["filter"], 150), fontsize=8.5, va="top")
     return figure
