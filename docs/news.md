@@ -16,6 +16,8 @@ New tools:
   and detects matrix-only candidates (translocations, deletions, duplications, inversions).
   The balanced and raw counts of a pixel come together from the new `for_each_balanced_raw_pixel_chunk` of the cool layer.
 
+- `--assay {hic,microc}` of `hicFindJunctions`, `hicFindSmallVariants`, `hicMoleculeWalks` and `hicFindInsertions` adds a Micro-C and Omni-C mode to the read layer. Without a restriction motif a ligation and a genomic junction look the same in one read, so in `microc` mode a junction is genomic when independent molecules (read pairs) split at the identical base pair more often than the ligation null of the library predicts (a Poisson test with Benjamini-Hochberg q-values, an independence model of the two MNase ends beyond 1 kb and the measured collision rate below). `hicFindJunctions` adds the columns `exact_molecules`, `position_spread`, `partner_loci`, `multi_joint_molecules`, `ligation_expected`, `p_recurrence`, `q_recurrence`, `assay_class` and `cluster_molecules`, and reports the multi-joint rate of the library. `hicFindSmallVariants` tests the clip evidence of deletions and duplications the same way, and `hicMoleculeWalks` calls an edge genomic only when it matches a called junction. The default `--assay hic` leaves every output byte-identical.
+
 ### Release 4.0.0
 **November 2026**
 

@@ -50,6 +50,29 @@ The first line starts with `#` and lists how many pieces and reads each filter r
 
 The output does not depend on `--threads` or `--chunkSize`.
 
+## Micro-C and Omni-C (`--assay microc`)
+
+Restriction enzyme Hi-C separates ligations from genomic junctions by the filled-in ligation motif at the split point and by restriction sites at both breakends. Micro-C and Omni-C fragment the chromatin with MNase or DNase, so there is no motif and no site: a ligation and a genomic junction look identical in a single read (the read stops mapping and continues elsewhere). With `--enzyme none` every split is a candidate and the read layer floods; short ligations below 1 kb dominate.
+
+`--assay microc` uses the signal across molecules. A genomic junction is part of the DNA sequence, so every independent molecule splits at the identical base pair on both breakends, usually with different outer ends and different ligation partners. A ligation joins two random MNase ends, so independent molecules rarely share both exact positions.
+
+**Candidates and molecules.** Every split of consecutive pieces is a candidate (no motif or site test, `--enzyme` is ignored). A microhomology at the split is left-normalised: the cut is moved over every base that agrees with both reference placements, and of the two extreme placements the one with the smaller breakend pair is used, so reads of the same junction agree in either read orientation. A molecule is a read pair, identified by the read name (a suffix after `/` is ignored). A junction read by both overlapping mates counts once, and reads with identical outer ends are PCR duplicates of one molecule. (With `--assay hic` the molecules are counted as before, from the outer ends of one mate, for byte-identical output.)
+
+**Recurrence.** Junctions are clustered as usual (`--clusterDistance`). For each cluster the modal position of both breakends is the pair (`pos1`, `pos2`) with the most molecules, and `exact_molecules` is their number.
+
+**The null.** Let `n` be the number of molecules whose breakends lie in the windows of `--nullWindow` bases around the two breakends of the call. If all of them were ligations, the number of other molecules that share both exact positions with a given molecule would be Poisson with mean `ligation_expected = (n - 1) rho`. `rho`, the chance that two independent ligation molecules of the two windows share both exact positions, is measured from the library:
+
+- Beyond the window size (and for trans pairs) the two ends of a ligation are independent, so `rho` is the product of the frequencies with which the two breakend positions are hit by the splits of any partner in their windows. The molecules of the call are left out of both frequencies, and a window is counted as at least as many positions as it is wide, so that an empty window does not make the call insignificant.
+- Below the window size the two ends are not independent (the two ends of one nucleosomal fragment), and `rho` is the collision rate of the library: of all pairs of molecules that share a cell of `--nullWindow` bases on both axes, the fraction that share both exact positions, per cis distance bin (two bins per octave). Bins with fewer than 5000 pairs borrow from the neighbouring bins. With `--nullCalibration heldout` the chromosomes of one index parity use the rate of the other parity, so that a call does not enter its own null.
+
+`--nullCurve` writes, per distance bin, the pairs and collisions of the two halves and of all chromosomes, `rho_all` and `rho_independent` (the collisions that independence of the ends would predict for the same pairs). Where `rho_all` far exceeds `rho_independent` (large distances, sparse cells) the observed collisions are real junctions and duplicates, which is why the independence model is used there.
+
+**Test and classes.** `p_recurrence` is the Poisson upper tail of at least `exact_molecules - 1` other molecules, times the number of distinct exact positions in the two windows (any of them could have been the anchor). `q_recurrence` is the Benjamini-Hochberg value over all clusters with at least two exact molecules. `assay_class` is `genomic` (at least `--minExactMolecules` molecules and q at most `--assayFDR`), `uncertain` (two or more exact molecules, not genomic) or `ligation` (one exact molecule). By default the genomic and uncertain calls with at least `--minSupport` molecules are written; `--keepLigation` adds the ligation clusters.
+
+**More columns.** `position_spread` (the larger median absolute deviation of the two breakend positions in the cluster, bp), `partner_loci` (distinct 10 kb loci of the mates and other pieces of the molecules of the call), `multi_joint_molecules` (molecules of the call with two or more joints over both mates), `cluster_molecules` (molecules of the whole cluster). Partner loci and joints of the mates come from a second pass over the whole BAM, which looks the records of the called molecules up by name. `partner_loci` and `multi_joint_molecules` are reported only and do not enter the classification. The summary (`--assaySummary`) gives the library's multi-joint rate: the fraction of read pairs with a split that have two or more joints over both mates, in all pairs and outside the pairs of genomic calls. A ligation molecule with two visible joints is a multi-way ligation, so the rate measures how often a second joint is expected beside a ligation.
+
+The columns appear after the columns of the other options. The first line lists the usual counters and, additionally, `records_primary`, `assay_clusters`, `assay_points`, `assay_tested`, `assay_genomic`, `assay_uncertain`, `split_pairs` and `multi_joint_pairs`. The output does not depend on `--threads` or `--chunkSize`.
+
 ## Required arguments
 
 | Flag | Meaning |
@@ -63,6 +86,14 @@ The output does not depend on `--threads` or `--chunkSize`.
 | Flag | Meaning |
 |---|---|
 | `--enzyme` | `arima`, `mboi`, `dpnii`, `nlaiii`, `hindiii` or `none`. (Default: arima). |
+| `--assay {hic,microc}` | Library type. `hic` (default): restriction enzyme Hi-C, nothing changes. `microc`: Micro-C and Omni-C (MNase or DNase fragmentation, no restriction motif); see [Micro-C and Omni-C](#micro-c-and-omni-c-assay-microc). `--enzyme` is ignored. |
+| `--minExactMolecules N` | (`microc`) Molecules at the modal position needed for a genomic call. (Default: 3). |
+| `--assayFDR FDR` | (`microc`) Largest q-value of a genomic call. (Default: 0.01). |
+| `--nullWindow BP` | (`microc`) Width of the window around each breakend and cell size of the empirical null. (Default: 1000). |
+| `--nullCalibration {heldout,all}` | (`microc`) The empirical short-range null of the chromosomes of one index parity is estimated from the other parity (`heldout`, default) or from all. |
+| `--keepLigation` | (`microc`) Also write the clusters classified as ligation. |
+| `--nullCurve FILE` | (`microc`) Write the null model per distance bin. |
+| `--assaySummary FILE` | (`microc`) Write the library summary (also printed on standard error). |
 | `--regions REGIONS [REGIONS ...]` | Only reads that overlap these regions (`chr` or `chr:start-end`, 1-based). Default: all reference sequences of the BAM header. |
 | `--clipWindow CLIPWINDOW` | Realign soft clips within this many bases of the clip point; 0 switches the realignment off. (Default: 0). |
 | `--clusterDistance CLUSTERDISTANCE` | Distance in bases within which junctions form one call. (Default: 10). |

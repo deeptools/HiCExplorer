@@ -75,6 +75,8 @@ The summary of the counts is printed on standard output. The content of the four
 |---|---|
 | `--reference REFERENCE, -r REFERENCE` | Indexed reference FASTA for the restriction site tests. Without it only the read motif (and for tables the distance columns) can detect a ligation. |
 | `--enzyme` | `arima`, `mboi`, `dpnii`, `nlaiii`, `hindiii` or `none`. (Default: arima). |
+| `--assay {hic,microc}` | `microc`: a split is a genomic edge only when it matches a genomic junction of `--junctions`, otherwise a ligation. Needs `--junctions`; BAM input only. (Default: hic). |
+| `--junctions TSV` | (`microc`) Table of `hicFindJunctions --assay microc`. |
 | `--readMotif` | Also call ligations from the motif in the read (long reads; always on for `--hic`). |
 | `--minMapq MINMAPQ` | Minimum mapping quality of a segment. (Default: 20). |
 | `--minLength MINLENGTH` | Minimum aligned length on the read of a segment. (Default: 20). |
@@ -87,6 +89,10 @@ The summary of the counts is printed on standard output. The content of the four
 | `--maxMolecules MAXMOLECULES` | Stop after this many molecules; 0 reads all. (Default: 0). |
 | `--batchSize BATCHSIZE` | Molecules per task and per gzip member of the walks file. The content of the output does not depend on it. (Default: 2000). |
 | `--threads THREADS, -t THREADS` | Number of threads. (Default: 4). |
+
+## Micro-C and Omni-C (`--assay microc`)
+
+Micro-C and Omni-C have no ligation motif and no restriction site, so the ligation tests above cannot call a ligation. With `--assay microc` (BAM input; `--enzyme` and `--readMotif` are ignored) every contiguous split is a ligation (`~`) unless it matches a junction that `hicFindJunctions --assay microc` called as genomic: `--junctions` is the table of that tool (rows with `assay_class` `genomic`; all rows when the column is absent), and an edge matches when both of its breakends lie within `--clusterDistance` bases of the breakends of a row, with the same chromosomes and sides. Matching edges are genomic (`=`). The junctions are not computed internally, because the recurrence test needs the whole library and the walks are built molecule by molecule. `--assay hic` (the default) is unchanged.
 
 ## Examples
 

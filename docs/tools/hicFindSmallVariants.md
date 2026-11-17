@@ -29,6 +29,12 @@ Soft clips with a ligation motif of the enzyme within 10 bases of the clip point
 
 **Fill-in flag.** A 4 bp `INS` or `DUP` that is a rotation of the fill-in of a restriction site end (GATC, GANTC) is flagged `ligation_fillin?`. It can be a ligation product, or a true insertion next to a restriction site such as the NPM1 type A mutation.
 
+## Micro-C and Omni-C (`--assay microc`)
+
+Without a restriction motif, the short range ligations that dominate Micro-C (below 1 kb) look like deletions and duplications in the soft clips of a single read: the read stops mapping and continues a few hundred bases further. With `--assay microc` (`--enzyme` is ignored) the evidence of a soft clip counts only when independent molecules clip at the identical pair of positions more often than the ligations of the library predict. The test is that of `hicFindJunctions --assay microc`: the clip events of the library (type, start and length, from the 12 base search) are the observations, molecules are read pairs (read names; PCR duplicates collapsed by the outer ends), the null below the window size is the collision rate of molecule pairs per distance bin of the library itself, and the call needs `--minExactMolecules` molecules with q at most `--assayFDR`. Insertions and deletions inside one alignment (CIGAR `I`, `D`) are not affected. `INS?` events (a clip that matches nothing nearby) are not reported, because in this assay every ligation partner produces one.
+
+`support` is the number of molecules of the CIGAR evidence plus the clip molecules when the clip evidence is genomic. The table has the extra columns `clip_molecules` (exact molecules of the clip evidence), `ligation_expected`, `p_recurrence`, `q_recurrence` and `assay_class` (`genomic`, `uncertain`, `ligation`, or `cigar` for an event without clip evidence). Events whose support falls below `--minSupport` are not written. `--assay hic` (the default) leaves the table unchanged.
+
 ## Output
 
 One tab separated line per event after a header line, by decreasing support:
