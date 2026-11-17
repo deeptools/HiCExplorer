@@ -4,6 +4,7 @@
 #include <array>
 #include <charconv>
 #include <cstdlib>
+#include <cstdio>
 #include <future>
 #include <memory>
 #include <stdexcept>
@@ -19,6 +20,7 @@
 #include "hicx/sv/junction.hpp"
 #include "hicx/sv/reference.hpp"
 #include "hicx/sv/walk.hpp"
+#include "hicx/sv/walk_table.hpp"
 
 namespace hicx::sv {
 namespace {
@@ -43,8 +45,18 @@ struct Fragment {
     std::int32_t right_dist = 0;
 };
 
+// XA tag of a supplementary record (--outWalks): the alternative placements of an SA piece.
+struct SuppXa {
+    std::int32_t tid = -1;
+    std::int64_t pos = 0;
+    bool reverse = false;
+    std::string xa;
+};
+
 // The raw input of a run of molecules, in file order.
 struct RawBatch {
+    std::vector<SuppXa> supp;               // --outWalks: supplementary records with an XA tag
+    std::vector<std::size_t> supp_end;      // end offset in supp per record
     std::int64_t first_index = 0;
     std::size_t molecules = 0;
     NameListPtr chrom_names;
@@ -77,6 +89,37 @@ bool next_primary(BamReader& reader, BamRecord& record) {
     return false;
 }
 
+// --outWalks: the next primary record, and the supplementary records with an XA
+// tag that follow it. One primary record is read ahead in `pending`.
+bool next_primary_with_supp(BamReader& reader, BamRecord& pending, bool& has_pending, BamRecord& out,
+                            std::vector<SuppXa>& supp) {
+    if (!has_pending) {
+        if (!next_primary(reader, pending)) {
+            return false;
+        }
+        has_pending = true;
+    }
+    out = std::move(pending);
+    pending = BamRecord();
+    has_pending = false;
+    BamRecord other;
+    while (reader.read(other)) {
+        if ((other.flag() & kNotPrimary) == 0) {
+            pending = std::move(other);
+            has_pending = true;
+            break;
+        }
+        if ((other.flag() & 0x900) == 0x800) {
+            const char* xa = other.tag_z("XA");
+            if (xa != nullptr && other.qname_cstr() == out.qname()) {
+                supp.push_back(SuppXa{other.tid(), other.pos(), (other.flag() & 0x10) != 0, xa});
+            }
+        }
+        other = BamRecord();
+    }
+    return true;
+}
+
 NameListPtr table_names(const ChromTable& chroms) {
     auto names = std::make_shared<NameList>();
     for (std::size_t i = 0; i < chroms.size(); ++i) {
@@ -87,8 +130,8 @@ NameListPtr table_names(const ChromTable& chroms) {
 
 class HicSource final : public Source {
   public:
-    HicSource(const std::string& mate1, const std::string& mate2, std::int64_t limit)
-        : reader1_(mate1), reader2_(mate2), limit_(limit) {
+    HicSource(const std::string& mate1, const std::string& mate2, std::int64_t limit, bool want_supp)
+        : reader1_(mate1), reader2_(mate2), limit_(limit), want_supp_(want_supp) {
         std::vector<std::string> all = reader1_.references();
         all.insert(all.end(), reader2_.references().begin(), reader2_.references().end());
         chroms_ = std::make_unique<ChromTable>(all);
@@ -111,7 +154,14 @@ class HicSource final : public Source {
         BamRecord a;
         BamRecord b;
         while (batch.molecules < molecules && (limit_ == 0 || yielded_ < limit_)) {
-            if (!next_primary(reader1_, a) || !next_primary(reader2_, b)) {
+            std::vector<SuppXa> supp_a;
+            std::vector<SuppXa> supp_b;
+            if (want_supp_) {
+                if (!next_primary_with_supp(reader1_, pending1_, has_pending1_, a, supp_a) ||
+                    !next_primary_with_supp(reader2_, pending2_, has_pending2_, b, supp_b)) {
+                    break;
+                }
+            } else if (!next_primary(reader1_, a) || !next_primary(reader2_, b)) {
                 break;
             }
             if (a.qname() != b.qname()) {
@@ -119,6 +169,12 @@ class HicSource final : public Source {
             }
             if ((a.flag() & kUnmapped) != 0 && (b.flag() & kUnmapped) != 0) {
                 continue;
+            }
+            if (want_supp_) {
+                batch.supp.insert(batch.supp.end(), supp_a.begin(), supp_a.end());
+                batch.supp_end.push_back(batch.supp.size());
+                batch.supp.insert(batch.supp.end(), supp_b.begin(), supp_b.end());
+                batch.supp_end.push_back(batch.supp.size());
             }
             batch.records.push_back(std::move(a));
             batch.records.push_back(std::move(b));
@@ -136,11 +192,17 @@ class HicSource final : public Source {
     NameListPtr names_;
     std::int64_t limit_;
     std::int64_t yielded_ = 0;
+    bool want_supp_ = false;
+    BamRecord pending1_;
+    BamRecord pending2_;
+    bool has_pending1_ = false;
+    bool has_pending2_ = false;
 };
 
 class LongReadSource final : public Source {
   public:
-    LongReadSource(const std::string& path, std::int64_t limit) : reader_(path), limit_(limit) {
+    LongReadSource(const std::string& path, std::int64_t limit, bool want_supp)
+        : reader_(path), limit_(limit), want_supp_(want_supp) {
         chroms_ = std::make_unique<ChromTable>(reader_.references());
         names_ = table_names(*chroms_);
     }
@@ -159,11 +221,51 @@ class LongReadSource final : public Source {
         batch.chrom_names = names_;
         BamRecord record;
         while (batch.molecules < molecules && (limit_ == 0 || yielded_ < limit_)) {
-            if (!reader_.read(record)) {
-                break;
-            }
-            if ((record.flag() & (kNotPrimary | kUnmapped)) != 0) {
-                continue;
+            if (want_supp_) {
+                // --outWalks: the supplementary records with an XA tag follow their primary record.
+                std::vector<SuppXa> supp;
+                while (true) {
+                    if (!has_pending_) {
+                        if (!next_primary(reader_, pending_)) {
+                            break;
+                        }
+                        has_pending_ = true;
+                    }
+                    if ((pending_.flag() & kUnmapped) == 0) {
+                        break;
+                    }
+                    has_pending_ = false;
+                }
+                if (!has_pending_) {
+                    break;
+                }
+                record = std::move(pending_);
+                pending_ = BamRecord();
+                has_pending_ = false;
+                BamRecord other;
+                while (reader_.read(other)) {
+                    if ((other.flag() & kNotPrimary) == 0) {
+                        pending_ = std::move(other);
+                        has_pending_ = true;
+                        break;
+                    }
+                    if ((other.flag() & 0x900) == 0x800) {
+                        const char* xa = other.tag_z("XA");
+                        if (xa != nullptr && other.qname_cstr() == record.qname()) {
+                            supp.push_back(SuppXa{other.tid(), other.pos(), (other.flag() & 0x10) != 0, xa});
+                        }
+                    }
+                    other = BamRecord();
+                }
+                batch.supp.insert(batch.supp.end(), supp.begin(), supp.end());
+                batch.supp_end.push_back(batch.supp.size());
+            } else {
+                if (!reader_.read(record)) {
+                    break;
+                }
+                if ((record.flag() & (kNotPrimary | kUnmapped)) != 0) {
+                    continue;
+                }
             }
             batch.records.push_back(std::move(record));
             record = BamRecord();
@@ -178,6 +280,9 @@ class LongReadSource final : public Source {
     NameListPtr names_;
     std::int64_t limit_;
     std::int64_t yielded_ = 0;
+    bool want_supp_ = false;
+    BamRecord pending_;
+    bool has_pending_ = false;
 };
 
 // csv.DictReader semantics for the plain tables: comma separated, double quotes
@@ -446,6 +551,13 @@ struct BatchOutput {
     std::vector<JunctionObservation> observations;
     std::vector<ObsInfo> info;
     std::vector<KeptWalk> kept;
+    std::string table;     // --outWalks: rows of the walk table (junction column holds placeholders)
+};
+
+// --outWalks: what record_walk / fragment_walk drop or have before filtering.
+struct WalkHook {
+    std::vector<Segment> pieces;  // BAM: all pieces in read frame, primary first; Pore-C: multi pieces
+    std::int32_t read_length = 0;
 };
 
 struct Context {
@@ -470,7 +582,8 @@ struct Scratch {
 // merged where contiguous, with the edge symbols. `seq` receives the read in
 // sequencing orientation when the motif test needs it.
 void record_walk(const Context& ctx, Scratch& scratch, const BamRecord& record,
-                 const std::vector<std::int32_t>& tid_map, const NameList& names, Walk& walk) {
+                 const std::vector<std::int32_t>& tid_map, const NameList& names, Walk& walk,
+                 WalkHook* hook = nullptr) {
     walk.segments.clear();
     walk.edges.clear();
     const MoleculeWalkOptions& o = *ctx.options;
@@ -497,6 +610,10 @@ void record_walk(const Context& ctx, Scratch& scratch, const BamRecord& record,
     const std::string_view sa = sa_text != nullptr ? std::string_view(sa_text) : std::string_view();
     read_segments(primary, sa, *ctx.chroms, walk.segments, scratch.sa_scratch, scratch.cigar_scratch, false);
     to_read_frame(walk.segments, read_length, reverse);
+    if (hook != nullptr) {
+        hook->pieces = walk.segments;
+        hook->read_length = read_length;
+    }
     filter_pieces(walk.segments, o.min_mapq, o.min_len);
     sort_by_query_start(walk.segments);
     merge_contiguous(walk.segments, o.min_event);
@@ -531,9 +648,13 @@ void record_walk(const Context& ctx, Scratch& scratch, const BamRecord& record,
 }
 
 void fragment_walk(const Context& ctx, Scratch& scratch, const Fragment* begin, const Fragment* end,
-                   const NameList& names, Walk& walk) {
+                   const NameList& names, Walk& walk, WalkHook* hook = nullptr) {
     walk.segments.clear();
     walk.edges.clear();
+    if (hook != nullptr) {
+        hook->pieces.clear();
+        hook->read_length = -1;
+    }
     const MoleculeWalkOptions& o = *ctx.options;
     std::vector<const Fragment*> rows;
     for (const Fragment* g = begin; g != end; ++g) {
@@ -543,6 +664,17 @@ void fragment_walk(const Context& ctx, Scratch& scratch, const Fragment* begin, 
                      [](const Fragment* a, const Fragment* b) { return a->read_start < b->read_start; });
     std::vector<std::pair<std::int32_t, std::int32_t>> ends;  // distance of entry and exit to a site
     for (const Fragment* g : rows) {
+        if (hook != nullptr && g->read_end - g->read_start >= o.min_len) {
+            Segment m;
+            m.chrom = g->chrom;
+            m.rs = g->start;
+            m.re = g->end;
+            m.same_strand = g->plus;
+            m.qs = g->read_start;
+            m.qe = g->read_end;
+            m.mapq = g->mapq;
+            hook->pieces.push_back(m);
+        }
         if (g->mapq < o.min_mapq || g->read_end - g->read_start < o.min_len) {
             continue;
         }
@@ -581,7 +713,10 @@ void fragment_walk(const Context& ctx, Scratch& scratch, const Fragment* begin, 
 }
 
 void emit(const Context& ctx, BatchOutput& out, std::int64_t index, const std::string& name, const Walk& walk,
-          const NameList& names) {
+          const NameList& names, std::vector<std::int32_t>* edge_obs = nullptr) {
+    if (edge_obs != nullptr) {
+        edge_obs->assign(walk.edges.size(), -1);
+    }
     ++out.molecules;
     if (walk.segments.empty()) {
         return;
@@ -606,6 +741,9 @@ void emit(const Context& ctx, BatchOutput& out, std::int64_t index, const std::s
             ++out.trivial;
             continue;
         }
+        if (edge_obs != nullptr) {
+            (*edge_obs)[i] = static_cast<std::int32_t>(out.observations.size());
+        }
         out.observations.push_back(observation);
         out.info.push_back(ObsInfo{index, static_cast<std::int32_t>(i), loci});
         has_genomic = true;
@@ -615,8 +753,52 @@ void emit(const Context& ctx, BatchOutput& out, std::int64_t index, const std::s
     }
 }
 
+// --outWalks: the items of one BAM record. `walk_uniques` is the number of segments of its walk.
+WalkTableOptions table_options_of(const MoleculeWalkOptions& o) {
+    return WalkTableOptions{o.min_mapq, o.min_len, o.min_event, o.max_gap, o.max_unplaced_seq};
+}
+
+void record_items(const Context& ctx, const BamRecord& record, const std::vector<std::int32_t>& tid_map,
+                  const RawBatch& batch, std::size_t record_index, bool mapped, const WalkHook& hook,
+                  std::size_t walk_uniques, std::string& sequenced, std::vector<WalkItem>& items) {
+    const std::int32_t read_length = mapped ? hook.read_length : record.sequence_length();
+    const std::size_t supp_begin = record_index == 0 ? 0 : batch.supp_end[record_index - 1];
+    const std::size_t supp_end = batch.supp_end[record_index];
+    std::vector<std::string> alts(hook.pieces.size());
+    for (std::size_t j = 0; j < hook.pieces.size(); ++j) {
+        const Segment& piece = hook.pieces[j];
+        if (j == 0) {
+            const char* xa = record.tag_z("XA");
+            if (xa != nullptr) {
+                alts[j] = xa;
+            }
+            continue;
+        }
+        for (std::size_t k = supp_begin; k < supp_end; ++k) {
+            const SuppXa& x = batch.supp[k];
+            if (x.tid >= 0 && tid_map[static_cast<std::size_t>(x.tid)] == piece.chrom && x.pos == piece.rs &&
+                x.reverse == !piece.same_strand) {
+                alts[j] = x.xa;
+                break;
+            }
+        }
+    }
+    const bool have_sequence = record.sequence_length() == read_length && read_length > 0;
+    sequenced.clear();
+    if (have_sequence) {
+        record.sequence_into(sequenced);
+        if (mapped && (record.flag() & 0x10) != 0) {
+            sequenced = reverse_complement_acgtn(sequenced);
+        }
+    }
+    make_walk_items(hook.pieces, alts, walk_uniques, read_length, have_sequence ? &sequenced : nullptr,
+                    table_options_of(*ctx.options), items);
+}
+
 void process_batch(const Context& ctx, const RawBatch& batch, BatchOutput& out) {
     const MoleculeWalkOptions& o = *ctx.options;
+    const bool table = !o.out_walks.empty();
+    const WalkTableOptions table_options = table_options_of(o);
     Scratch scratch;
     if (!o.reference.empty()) {
         scratch.reference = std::make_unique<ReferenceFasta>(o.reference);
@@ -624,6 +806,12 @@ void process_batch(const Context& ctx, const RawBatch& batch, BatchOutput& out) 
     scratch.site = std::make_unique<SiteTest>(scratch.reference.get(), *ctx.enzyme, o.site_tolerance);
     const NameList& names = *batch.chrom_names;
     Walk walk;
+    WalkHook hook1;
+    WalkHook hook2;
+    std::vector<std::int32_t> edge_obs;
+    std::vector<WalkItem> items1;
+    std::vector<WalkItem> items2;
+    std::string sequenced;
     if (o.input == WalkInput::HicMates) {
         Walk read1;
         Walk read2;
@@ -634,26 +822,53 @@ void process_batch(const Context& ctx, const RawBatch& batch, BatchOutput& out) 
             read1.edges.clear();
             read2.segments.clear();
             read2.edges.clear();
-            if ((r1.flag() & kUnmapped) == 0) {
-                record_walk(ctx, scratch, r1, *ctx.tid_map1, names, read1);
+            hook1.pieces.clear();
+            hook2.pieces.clear();
+            const bool mapped1 = (r1.flag() & kUnmapped) == 0;
+            const bool mapped2 = (r2.flag() & kUnmapped) == 0;
+            if (mapped1) {
+                record_walk(ctx, scratch, r1, *ctx.tid_map1, names, read1, table ? &hook1 : nullptr);
             }
-            if ((r2.flag() & kUnmapped) == 0) {
-                record_walk(ctx, scratch, r2, *ctx.tid_map2, names, read2);
+            if (mapped2) {
+                record_walk(ctx, scratch, r2, *ctx.tid_map2, names, read2, table ? &hook2 : nullptr);
             }
             walk = join_mates(read1, read2, o.min_event);
-            emit(ctx, out, batch.first_index + static_cast<std::int64_t>(m), r1.qname(), walk, names);
+            const std::int64_t index = batch.first_index + static_cast<std::int64_t>(m);
+            emit(ctx, out, index, r1.qname(), walk, names, table ? &edge_obs : nullptr);
+            if (table) {
+                record_items(ctx, r1, *ctx.tid_map1, batch, 2 * m, mapped1, hook1, read1.segments.size(), sequenced,
+                             items1);
+                record_items(ctx, r2, *ctx.tid_map2, batch, 2 * m + 1, mapped2, hook2, read2.segments.size(), sequenced,
+                             items2);
+                append_walk_rows(out.table, index, r1.qname(), items1, &items2, walk, edge_obs, names,
+                                 table_options);
+            }
         }
     } else if (o.input == WalkInput::LongReads) {
         for (std::size_t m = 0; m < batch.molecules; ++m) {
-            record_walk(ctx, scratch, batch.records[m], *ctx.tid_map1, names, walk);
-            emit(ctx, out, batch.first_index + static_cast<std::int64_t>(m), batch.records[m].qname(), walk, names);
+            record_walk(ctx, scratch, batch.records[m], *ctx.tid_map1, names, walk, table ? &hook1 : nullptr);
+            const std::int64_t index = batch.first_index + static_cast<std::int64_t>(m);
+            emit(ctx, out, index, batch.records[m].qname(), walk, names, table ? &edge_obs : nullptr);
+            if (table) {
+                record_items(ctx, batch.records[m], *ctx.tid_map1, batch, m, true, hook1, walk.segments.size(), sequenced,
+                             items1);
+                append_walk_rows(out.table, index, batch.records[m].qname(), items1, nullptr, walk, edge_obs, names,
+                                 table_options);
+            }
         }
     } else {
         std::size_t begin = 0;
         for (std::size_t m = 0; m < batch.molecules; ++m) {
             const std::size_t end = batch.fragment_end[m];
-            fragment_walk(ctx, scratch, batch.fragments.data() + begin, batch.fragments.data() + end, names, walk);
-            emit(ctx, out, batch.first_index + static_cast<std::int64_t>(m), batch.names[m], walk, names);
+            fragment_walk(ctx, scratch, batch.fragments.data() + begin, batch.fragments.data() + end, names, walk,
+                          table ? &hook1 : nullptr);
+            const std::int64_t index = batch.first_index + static_cast<std::int64_t>(m);
+            emit(ctx, out, index, batch.names[m], walk, names, table ? &edge_obs : nullptr);
+            if (table) {
+                make_walk_items(hook1.pieces, {}, walk.segments.size(), -1, nullptr, table_options, items1);
+                append_walk_rows(out.table, index, batch.names[m], items1, nullptr, walk, edge_obs, names,
+                                 table_options);
+            }
             begin = end;
         }
     }
@@ -674,6 +889,90 @@ std::string joined_counters(const std::map<std::string, std::int64_t>& counters)
     return line;
 }
 
+// --outWalks: the final walk table. Reads the spilled rows, replaces the junction
+// placeholders by the id of the called junction (or '.'), writes the header and
+// counts segments per status, edges per symbol and molecules with two or more
+// called junctions.
+void write_walk_table(const MoleculeWalkOptions& o, const std::string& spill, std::size_t observation_count,
+                      const std::vector<std::int32_t>& cluster_of, const std::vector<std::string>& junction_id,
+                      std::map<std::string, std::int64_t>& stats) {
+    const bool gz = o.out_walks.size() > 3 && o.out_walks.compare(o.out_walks.size() - 3, 3, ".gz") == 0;
+    text::TextWriter writer(o.out_walks, gz);
+    const char* source = o.input == WalkInput::HicMates ? "hic" : (o.input == WalkInput::LongReads ? "bam" : "porec");
+    writer.write(std::string("#format=hicexplorer-walks version=1 source=") + source + " enzyme=" + o.enzyme +
+                 " minMapq=" + std::to_string(o.min_mapq) + "\n");
+    writer.write(std::string("#molecule_id\tread_name\tseg_index\tpart\tstatus\tchrom\tstart\tend\tstrand\t"
+                             "query_start\tquery_end\tmapq\talt\tedge_next\tjunction_next\tseq\n"));
+    text::LineReader reader(spill);
+    std::string line;
+    std::string rewritten;
+    std::string last_molecule;
+    std::int64_t junctions_in_molecule = 0;
+    const auto close_molecule = [&]() {
+        if (junctions_in_molecule >= 2) {
+            ++stats["molecules_with_2plus_junctions"];
+        }
+        junctions_in_molecule = 0;
+    };
+    while (reader.next(line)) {
+        // fields: 0 molecule, 3 part, 4 status, 13 edge, 14 junction
+        std::size_t field_start[17];
+        std::size_t n = 0;
+        field_start[n++] = 0;
+        for (std::size_t i = 0; i < line.size() && n < 17; ++i) {
+            if (line[i] == '\t') {
+                field_start[n++] = i + 1;
+            }
+        }
+        if (n < 16) {
+            fail("internal error: malformed walk table row");
+        }
+        field_start[n] = line.size() + 1;
+        const auto field = [&](std::size_t k) {
+            return std::string_view(line).substr(field_start[k], field_start[k + 1] - field_start[k] - 1);
+        };
+        const std::string_view molecule = field(0);
+        if (molecule != last_molecule) {
+            if (!last_molecule.empty()) {
+                close_molecule();
+            }
+            last_molecule.assign(molecule);
+            ++stats["molecules"];
+        }
+        ++stats[std::string("segments_") + std::string(field(4))];
+        const std::string_view edge = field(13);
+        if (edge != "-") {
+            ++stats[std::string("edge") + std::string(edge)];
+        }
+        std::string_view junction = field(14);
+        std::string id = ".";
+        if (!junction.empty() && junction[0] == '\x01') {
+            std::size_t index = 0;
+            for (std::size_t k = 1; k < junction.size(); ++k) {
+                index = index * 10 + static_cast<std::size_t>(junction[k] - '0');
+            }
+            if (index >= observation_count) {
+                fail("internal error: junction placeholder out of range");
+            }
+            const std::int32_t cluster = cluster_of[index];
+            if (cluster >= 0 && !junction_id[static_cast<std::size_t>(cluster)].empty()) {
+                id = junction_id[static_cast<std::size_t>(cluster)];
+                ++junctions_in_molecule;
+                ++stats["edges_with_called_junction"];
+            }
+        }
+        rewritten.assign(line, 0, field_start[14]);
+        rewritten += id;
+        rewritten.append(line, field_start[15] - 1, std::string::npos);
+        rewritten.push_back('\n');
+        writer.write(rewritten);
+    }
+    if (!last_molecule.empty()) {
+        close_molecule();
+    }
+    writer.close();
+}
+
 }  // namespace
 
 MoleculeWalkResult run_molecule_walks(const MoleculeWalkOptions& o) {
@@ -688,13 +987,13 @@ MoleculeWalkResult run_molecule_walks(const MoleculeWalkOptions& o) {
     const ChromTable* chroms = nullptr;
     TableSource* table = nullptr;
     if (o.input == WalkInput::HicMates) {
-        auto hic = std::make_unique<HicSource>(o.files[0], o.files[1], o.max_molecules);
+        auto hic = std::make_unique<HicSource>(o.files[0], o.files[1], o.max_molecules, !o.out_walks.empty());
         map1 = std::make_unique<std::vector<std::int32_t>>(hic->tid_map(1));
         map2 = std::make_unique<std::vector<std::int32_t>>(hic->tid_map(2));
         chroms = &hic->chroms();
         source = std::move(hic);
     } else if (o.input == WalkInput::LongReads) {
-        auto reads = std::make_unique<LongReadSource>(o.files[0], o.max_molecules);
+        auto reads = std::make_unique<LongReadSource>(o.files[0], o.max_molecules, !o.out_walks.empty());
         map1 = std::make_unique<std::vector<std::int32_t>>(reads->tid_map());
         chroms = &reads->chroms();
         source = std::move(reads);
@@ -713,6 +1012,14 @@ MoleculeWalkResult run_molecule_walks(const MoleculeWalkOptions& o) {
     // batch, compressed by the worker that made the batch.
     text::TextWriter walks(o.out_prefix + ".walks.tsv.gz", false);
     walks.write(text::gzip_member("molecule\tn_loci\twalk\n"));
+
+    // --outWalks: the rows are spilled to a temporary file, junction ids are filled in after calling.
+    const bool want_table = !o.out_walks.empty();
+    const std::string table_tmp = o.out_walks + ".tmp";
+    std::unique_ptr<text::TextWriter> table_writer;
+    if (want_table) {
+        table_writer = std::make_unique<text::TextWriter>(table_tmp, false);
+    }
 
     MoleculeWalkResult result;
     std::array<std::int64_t, 256> edge_totals{};
@@ -763,6 +1070,30 @@ MoleculeWalkResult run_molecule_walks(const MoleculeWalkOptions& o) {
                 if (out.loci[l] != 0) {
                     result.loci_histogram[static_cast<std::int32_t>(l)] += out.loci[l];
                 }
+            }
+            if (want_table) {
+                // Batch-local observation numbers behind \x01 become global ones.
+                std::string& t = out.table;
+                std::string renumbered;
+                renumbered.reserve(t.size() + 64);
+                std::size_t from = 0;
+                while (true) {
+                    const std::size_t mark = t.find('\x01', from);
+                    if (mark == std::string::npos) {
+                        renumbered.append(t, from, std::string::npos);
+                        break;
+                    }
+                    renumbered.append(t, from, mark - from + 1);
+                    std::size_t digits = mark + 1;
+                    std::int64_t local = 0;
+                    while (digits < t.size() && t[digits] >= '0' && t[digits] <= '9') {
+                        local = local * 10 + (t[digits] - '0');
+                        ++digits;
+                    }
+                    renumbered += std::to_string(static_cast<std::int64_t>(observations.size()) + local);
+                    from = digits;
+                }
+                table_writer->write(renumbered);
             }
             observations.insert(observations.end(), out.observations.begin(), out.observations.end());
             info.insert(info.end(), out.info.begin(), out.info.end());
@@ -852,6 +1183,13 @@ MoleculeWalkResult run_molecule_walks(const MoleculeWalkOptions& o) {
         rows.push_back(Called{c, support, static_cast<std::int32_t>(multi.size())});
     }
     result.called = rows.size();
+
+    if (want_table) {
+        table_writer->close();
+        table_writer.reset();
+        write_walk_table(o, table_tmp, observations.size(), cluster_of, junction_id, result.walks_stats);
+        std::remove(table_tmp.c_str());
+    }
 
     std::string& jt = result.junctions_text;
     jt = "#" + joined_counters(result.counters) + " loci_per_molecule=";
