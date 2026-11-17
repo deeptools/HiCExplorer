@@ -49,6 +49,7 @@ nav:
       - Pre-processing:
           - Overview: tools/preprocessing.md
           - hicFindRestSite: tools/hicFindRestSite.md
+          - hicAllocateMultimappers: tools/hicAllocateMultimappers.md
           - hicBuildMatrix: tools/hicBuildMatrix.md
           - hicBuildMatrixMicroC: tools/hicBuildMatrixMicroC.md
           - hicSumMatrices: tools/hicSumMatrices.md
@@ -79,7 +80,6 @@ nav:
           - hicMoleculeWalks: tools/hicMoleculeWalks.md
           - hicSVHaplotype: tools/hicSVHaplotype.md
           - hicHaplotypeContacts: tools/hicHaplotypeContacts.md
-          - hicAllocateMultimappers: tools/hicAllocateMultimappers.md
           - hicChainSV: tools/hicChainSV.md
           - hicMatrixSV: tools/hicMatrixSV.md
           - hicValidateLocations: tools/hicValidateLocations.md

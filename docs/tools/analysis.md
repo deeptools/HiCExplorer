@@ -16,7 +16,6 @@
 | [hicMoleculeWalks](hicMoleculeWalks.md) | Reconstructs multi-fragment molecule walks from Hi-C pairs, long reads or Pore-C tables; calls junctions and their contacts. New in v4.2. |
 | [hicSVHaplotype](hicSVHaplotype.md) | Assigns structural variants and small variants to a haplotype with Hi-C read pairs. New in v4.2. |
 | [hicHaplotypeContacts](hicHaplotypeContacts.md) | Haplotype resolved Hi-C contacts, one cool file per haplotype. New in v4.2. |
-| [hicAllocateMultimappers](hicAllocateMultimappers.md) | Allocates multimapping Hi-C read pairs with the mHi-C model, on the reference or the rearranged genome. New in v4.2. |
 | [hicChainSV](hicChainSV.md) | Links junction calls into rearrangement chains with Hi-C contacts as evidence. New in v4.2. |
 | [hicValidateLocations](hicValidateLocations.md) | Compares called loops with known protein peak positions. |
 | [hicMergeLoops](hicMergeLoops.md) | Merges loop calls made at different resolutions. |

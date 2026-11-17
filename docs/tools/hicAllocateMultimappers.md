@@ -1,6 +1,6 @@
 # hicAllocateMultimappers
 
-Allocates multimapping Hi-C read pairs with the model of mHi-C, on the reference genome or on the rearranged genome of called junctions. New in HiCExplorer 4.2.
+Adds multimapping Hi-C read pairs to the contact matrix. The pairs have a mate with alternative alignments, as in repeats and segmental duplications; the tool allocates each to one of its candidate positions with the model of mHi-C, on the reference genome or on the rearranged genome of called junctions. It runs before [hicBuildMatrix](hicBuildMatrix.md). New in HiCExplorer 4.2.
 
 ```text
 usage: hicAllocateMultimappers --samFiles MATE1 MATE2 --outFilePrefix OUTFILEPREFIX
@@ -13,11 +13,27 @@ usage: hicAllocateMultimappers --samFiles MATE1 MATE2 --outFilePrefix OUTFILEPRE
                                [--priorFile PRIORFILE]
                                [--junctions JUNCTIONS [JUNCTIONS ...]] [--minSupport MINSUPPORT]
                                [--derivativeWindow DERIVATIVEWINDOW] [--noBam]
-                               [--allocatedMapq ALLOCATEDMAPQ] [--mhicDirectory MHICDIRECTORY]
+                               [--allocatedMapq ALLOCATEDMAPQ] [--unallocatedMapq UNALLOCATEDMAPQ]
+                               [--mhicDirectory MHICDIRECTORY]
                                [--threads THREADS] [--help] [--version]
 ```
 
 Hi-C reads that map to several places, in repeats and segmental duplications, are lost to most pipelines: their mapping quality is 0 and they are filtered. In a library of 100 bp reads about one pair in ten has one unique mate and one mate with alternative hits. `hicAllocateMultimappers` gives such a pair to one of its candidate positions when the data support it, with the generative model of Zheng, Ay and Keles (eLife 2019, [mHi-C](https://github.com/yezhengSTAT/mHiC), MIT licence). The tool is a C++ implementation of steps 4 to 6 of mHi-C; the original is the oracle the tables and posteriors are checked against. With junction tables of [hicFindJunctions](hicFindJunctions.md) the prior is computed on the rearranged genome.
+
+## Use with hicBuildMatrix
+
+The allocated BAM files go into [hicBuildMatrix](hicBuildMatrix.md) (or [hicBuildMatrixMicroC](hicBuildMatrixMicroC.md)) in place of the original ones. The pairs are filtered there by mapping quality, `--minMappingQuality` (default 15). The tool sets the mapping quality of every multimapping mate it allocated, the mates that are moved and the mates that stay at their primary alignment, to `--allocatedMapq` (default 30), so that these pairs pass the filter. The multimapping mates of the other pairs keep the quality of the aligner, which is below 15 for most of them, and are removed as before. `--unallocatedMapq 0` removes all of them, including the mates of the unallocated pairs that the aligner gave a mapping quality of 15 or more.
+
+```text
+hicAllocateMultimappers --samFiles mate1.bam mate2.bam --outFilePrefix alloc \
+    --binSize 10000 --threads 16
+hicBuildMatrix --samFiles alloc.mate1.bam alloc.mate2.bam \
+    --restrictionCutFile restriction_sites.bed --restrictionSequence GATC GA.TC \
+    --danglingSequence GATC A.T --binSize 10000 25000 50000 --genomeAssembly hg19 \
+    --QCfolder QC --outFileName matrix.mcool
+```
+
+For Micro-C, `hicBuildMatrixMicroC --samFiles alloc.mate1.bam alloc.mate2.bam --binSize 10000 ...` takes the same files. The input of `hicAllocateMultimappers` are the two per-mate BAM files of the aligner with the alternative hits in the XA tag (see Input); `--binSize` is the bin of the model and of the candidate positions, and is best the finest bin size of the matrix. With `--junctions` the same command allocates on the rearranged genome. The QC log of `hicBuildMatrix` counts the added pairs under "Hi-C contacts". Pairs of a unique mate with a multimapping mate whose candidates lie in one bin pair, or that have one valid candidate, are allocated as well and are counted as allocated by the mapping quality.
 
 ## Input
 
@@ -45,7 +61,7 @@ With `--junctions` the genomic distance of a candidate contact is computed along
 - `PREFIX.allocations.tsv`: one row per multimapping pair: `kind` (`anchor_multi`: one unique mate, `multi_multi`), number of valid candidates, number of bin pairs, `status`, the best bin pair, its posterior, and the candidate of each mate (0 the primary alignment, i the i-th XA hit). Status is `allocated`, `ambiguous` (best posterior below the threshold), `one_bin_pair` (all candidates in one bin pair), `single_valid_candidate`, `duplicate_of_unique`, `not_in_model` or `no_valid_candidate`.
 - `PREFIX.prior.tsv`: distance and probability.
 - `PREFIX.summary.tsv` and the standard output: the counters.
-- `PREFIX.mate1.bam`, `PREFIX.mate2.bam` (unless `--noBam`): the records of the input in the input order. Of an allocated pair the mates that were not at the allocated candidate are moved: position, strand, CIGAR and NM are those of the XA hit, the sequence and qualities are reverse complemented when the strand changes, the mapping quality is `--allocatedMapq`, XA, MD, AS and XS are removed, and the tags `YP` (posterior) and `YO` (the former chromosome, position and strand) are added. SA tags are kept. A mate is not moved when the CIGAR of the hit does not fit the read.
+- `PREFIX.mate1.bam`, `PREFIX.mate2.bam` (unless `--noBam`): the records of the input in the input order. Of an allocated pair the mates that were not at the allocated candidate are moved: position, strand, CIGAR and NM are those of the XA hit, the sequence and qualities are reverse complemented when the strand changes, the mapping quality is `--allocatedMapq`, XA, MD, AS and XS are removed, and the tags `YP` (posterior) and `YO` (the former chromosome, position and strand) are added. SA tags are kept. A mate is not moved when the CIGAR of the hit does not fit the read. A multimapping mate of an allocated pair that is at the allocated candidate already (the primary alignment) is not moved: it gets the mapping quality `--allocatedMapq`, loses its XA tag and gets `YP`. With `--unallocatedMapq N` the primary alignment of every mate with an XA tag in a pair that is not allocated gets mapping quality N; without it these records are unchanged.
 - `--mhicDirectory`: the files of the mHi-C pipeline (`sample.validPairs` and the tables of step 4) for comparison with the original.
 
 ## Parallelism

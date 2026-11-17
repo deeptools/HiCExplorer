@@ -3,6 +3,7 @@
 | Tool | Description |
 |---|---|
 | [hicFindRestSite](hicFindRestSite.md) | Identifies the genomic locations of restriction sites. |
+| [hicAllocateMultimappers](hicAllocateMultimappers.md) | Adds multimapping Hi-C read pairs (repeats, segmental duplications) to the contact matrix: allocates them with the mHi-C model before hicBuildMatrix, on the reference or the rearranged genome. New in HiCExplorer 4.2. |
 | [hicBuildMatrix](hicBuildMatrix.md) | Creates a Hi-C matrix from the aligned BAM/SAM files (or a .pairs file) of the Hi-C sequencing reads. |
 | [hicBuildMatrixMicroC](hicBuildMatrixMicroC.md) | Creates a Hi-C matrix from Micro-C data (hicBuildMatrix without the restriction-site machinery). |
 | [hicSumMatrices](hicSumMatrices.md) | Adds Hi-C matrices of the same size. |
