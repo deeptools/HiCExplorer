@@ -366,6 +366,14 @@ MicrocStage1 microc_stage1(const std::vector<JunctionObservation>& observations,
             c.cluster.support_dedup = support_dedup;
             c.cluster.support_reads = static_cast<std::int32_t>(mem.size());
             c.exact_molecules = best_k;
+            {
+                std::vector<std::uint32_t> all;
+                all.reserve(mem.size());
+                for (std::uint32_t e : mem) {
+                    all.push_back(entries[e].index);
+                }
+                c.cluster_molecules = count_molecules(all, observations, extras, nullptr);
+            }
             // gap: most frequent among the modal point's observations (first seen on ties)
             std::vector<std::pair<std::int32_t, std::int32_t>> gaps;
             for (std::uint32_t e = point_begin[best_point]; e < point_begin[best_point + 1]; ++e) {

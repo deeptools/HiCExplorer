@@ -615,7 +615,7 @@ void run_microc_assay(const JunctionCallOptions& options, Context& ctx, const Ba
         }
     }
     for (const char* name : {"exact_molecules", "position_spread", "partner_loci", "multi_joint_molecules",
-                             "ligation_expected", "p_recurrence", "q_recurrence", "assay_class"}) {
+                             "ligation_expected", "p_recurrence", "q_recurrence", "assay_class", "cluster_molecules"}) {
         result.extra_columns.emplace_back(name);
     }
     result.extra_values.resize(reported.size());
@@ -630,6 +630,7 @@ void run_microc_assay(const JunctionCallOptions& options, Context& ctx, const Ba
         row.push_back(format_number("%.4g", c.p));
         row.push_back(format_number("%.4g", c.q));
         row.push_back(assay_class_name(c.klass));
+        row.push_back(std::to_string(c.cluster_molecules));
     }
 
     result.null_curve_text = format_null_curve(stage.null_curve);

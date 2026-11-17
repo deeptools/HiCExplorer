@@ -41,17 +41,17 @@ done
 expect "microc output is identical for 1 and 4 threads and two task sizes" bash -c \
     "cmp -s '$work/m_t1_c8000000.tsv' '$work/m_t4_c8000000.tsv' && cmp -s '$work/m_t1_c8000000.tsv' '$work/m_t1_c5000.tsv' && cmp -s '$work/m_t1_c8000000.tsv' '$work/m_t4_c5000.tsv'"
 m=$work/m_t1_c8000000.tsv
-expect "the table has the assay columns" bash -c "sed -n 2p '$m' | grep -q 'exact_molecules.position_spread.partner_loci.multi_joint_molecules.ligation_expected.p_recurrence.q_recurrence.assay_class\$'"
+expect "the table has the assay columns" bash -c "sed -n 2p '$m' | grep -q 'exact_molecules.position_spread.partner_loci.multi_joint_molecules.ligation_expected.p_recurrence.q_recurrence.assay_class.cluster_molecules\$'"
 expect "two calls: the deletion and the translocation, both genomic" bash -c \
-    "[ \$(grep -vc '^#' '$m') -eq 3 ] && awk -F'\t' 'NR>2 && \$NF!=\"genomic\"{bad=1} END{exit bad}' '$m'"
+    "[ \$(grep -vc '^#' '$m') -eq 3 ] && awk -F'\t' 'NR>2 && \$20!=\"genomic\"{bad=1} END{exit bad}' '$m'"
 expect "deletion chrA:9999 L - chrA:20000 R has 5 exact molecules" bash -c \
-    "awk -F'\t' '\$1==\"chrA\" && \$2==9999 && \$5==20000 && \$13==5 && \$NF==\"genomic\"{f=1} END{exit !f}' '$m'"
+    "awk -F'\t' '\$1==\"chrA\" && \$2==9999 && \$5==20000 && \$13==5 && \$20==\"genomic\"{f=1} END{exit !f}' '$m'"
 expect "a molecule with both mates on the translocation counts once (exact 3, support_dedup 4)" bash -c \
-    "awk -F'\t' '\$1==\"chrA\" && \$2==11999 && \$4==\"chrB\" && \$5==5000 && \$13==3 && \$8==4{f=1} END{exit !f}' '$m'"
+    "awk -F'\t' '\$1==\"chrA\" && \$2==11999 && \$4==\"chrB\" && \$5==5000 && \$13==3 && \$8==4 && \$21==3{f=1} END{exit !f}' '$m'"
 
 "$fj" -b "$bam" -r "$ref" --assay microc --keepLigation --minSupport 1 -o "$work/keep.tsv" --threads 2 2> "$work/err.txt"
 expect "--keepLigation also writes the ligation clusters" bash -c \
-    "[ \$(awk -F'\t' 'NR>2 && \$NF==\"ligation\"' '$work/keep.tsv' | wc -l) -gt 100 ]"
+    "[ \$(awk -F'\t' 'NR>2 && \$20==\"ligation\"' '$work/keep.tsv' | wc -l) -gt 100 ]"
 "$fj" -b "$bam" -r "$ref" --assay microc --nullCurve "$work/null.tsv" --assaySummary "$work/summary.txt" \
     -o "$work/x.tsv" --threads 2 2> "$work/err.txt"
 expect "null curve and summary are written" bash -c \

@@ -109,6 +109,7 @@ inline constexpr int kNullBins = 64;
 struct MicrocCall {
     JunctionCluster cluster;                  // modal position, support_dedup and support_reads of the cluster
     std::int32_t exact_molecules = 0;
+    std::int32_t cluster_molecules = 0;       // molecules over the whole cluster (any position within the tolerance)
     double position_spread = 0;               // bp, larger MAD of the two breakends over the cluster
     std::int32_t window_molecules = 0;        // molecules whose breakends lie in the windows around the call
     std::int32_t window_points = 0;           // distinct exact positions among them
