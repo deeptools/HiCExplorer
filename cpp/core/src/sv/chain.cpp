@@ -698,6 +698,9 @@ ChainResult chain_junctions(const ChainOptions& options) {
             continue;
         }
         const char* kind = "contacts";
+        if (!have_bam && !s.molecule_ok) {  // no contacts to judge, no molecules: nothing shows the link
+            continue;
+        }
         if (informative(c)) {
             const bool contacts_ok =
                 have_bam && !(s.enrich < options.min_enrich || s.rr < options.min_contacts ||

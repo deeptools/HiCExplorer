@@ -80,6 +80,7 @@ for threads in 1 4; do
 done
 
 expect "the decoy junction is not linked" bash -c "! grep -q 'chr6' '$work/p1.links.tsv'"
+expect "without a BAM only links with molecules are kept" bash -c "! grep -q 'uninformative' '$work/p1.links.tsv'"
 expect "three junctions form one chain" bash -c "grep -q '^C1	3	' '$work/p1.chains.tsv'"
 expect "walk table counts four molecules for J1-J2 (reversed walk included, off-segment walk not)" \
     bash -c "grep -q 'chr1:1000000-1000800	800	chr1:3000000R	templated_insertion	9	8	NA	NA	NA	NA	molecules	4	800' '$work/w1.links.tsv'"
