@@ -366,6 +366,11 @@ add_test(NAME hicAggregateContacts_no_plot
 add_executable(sv_fixture_gen sv_fixture_gen.cpp)
 target_link_libraries(sv_fixture_gen PRIVATE hicx::core hicx_compile_options)
 
+# Not a HiCExplorer tool: a command line over the read API of the multi-way
+# extension (hicx/multiway.hpp), for the validation of hicBuildMatrixPoreC.
+add_executable(multiway_query multiway_query.cpp)
+target_link_libraries(multiway_query PRIVATE hicx::core hicx_compile_options)
+
 # Not a HiCExplorer tool: the smallest driver that exercises the tier 0 file
 # layer end to end, used by cpp/scripts/equiv.py against its Python twin
 # cpp/scripts/py_roundtrip.py.
