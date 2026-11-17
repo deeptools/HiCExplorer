@@ -19,8 +19,12 @@
 
 #include <cstdint>
 #include <map>
+#include <memory>
 #include <string>
 #include <vector>
+
+#include "hicx/sv/chrom_table.hpp"
+#include "hicx/sv/walk.hpp"
 
 namespace hicx::sv {
 
@@ -59,6 +63,48 @@ struct MoleculeWalkResult {
     std::size_t called = 0;
     std::size_t pair_count = 0;
 };
+
+// ---------------------------------------------------------------------------
+// The walk stream. The reading of the input, the segment filters, the merging
+// of contiguous segments and the edge classification are one pipeline that
+// hands every molecule's walk to a consumer: hicMoleculeWalks (the junction
+// tables) and hicBuildMatrixPoreC (the contact matrix) are consumers of it.
+
+// The state a consumer keeps for one batch of molecules.
+struct WalkBatchState {
+    virtual ~WalkBatchState() = default;
+};
+
+// Batches of molecules are read in file order, processed by several threads and
+// merged in order, so the sequence of merge_batch calls and the content of every
+// batch do not depend on the number of threads (batch_molecules fixes the cut).
+class WalkConsumer {
+  public:
+    virtual ~WalkConsumer() = default;
+    // Worker thread: the state of a new batch.
+    virtual std::unique_ptr<WalkBatchState> begin_batch() = 0;
+    // Worker thread: one molecule of the batch, in file order, also one without a
+    // walk (no segments). `names` is indexed by the provisional chromosome id of
+    // the segments of the walk (a Pore-C table numbers the chromosomes in the
+    // order of first appearance, a BAM uses the final ids).
+    virtual void molecule(WalkBatchState& state, std::int64_t index, const std::string& name, const Walk& walk,
+                          const std::vector<std::string>& names) = 0;
+    // Worker thread: all molecules of the batch were given.
+    virtual void end_batch(WalkBatchState&) {}
+    // The thread of the caller: batches in file order.
+    virtual void merge_batch(WalkBatchState& state) = 0;
+};
+
+struct WalkRun {
+    std::vector<std::string> names;         // provisional chromosome id -> name
+    std::vector<std::int64_t> lengths;      // by the same id, 0 where the input does not state it
+    std::shared_ptr<const ChromTable> chroms;  // BAM input (final ids), null for tables
+};
+
+// Reads the input of `options` (files, input kind, filters; out_prefix, the
+// junction settings and resolution are not used) and gives every molecule to the
+// consumer. Throws std::runtime_error on bad input.
+WalkRun run_walk_pipeline(const MoleculeWalkOptions& options, WalkConsumer& consumer);
 
 // Runs the analysis; writes PREFIX.walks.tsv.gz and returns the other tables as
 // text. Throws std::runtime_error on bad input.

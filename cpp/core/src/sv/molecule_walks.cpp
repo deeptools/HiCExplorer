@@ -66,6 +66,10 @@ class Source {
     virtual void fill(RawBatch& batch, std::size_t molecules) = 0;
     // Names of the chromosomes by provisional id (BAM: the final ids).
     [[nodiscard]] virtual NameListPtr names() const = 0;
+    // Length of every chromosome by the same id, 0 where the input does not state it.
+    [[nodiscard]] virtual std::vector<std::int64_t> lengths() const = 0;
+    // The ChromTable of a BAM source (final ids), null for tables.
+    [[nodiscard]] virtual std::shared_ptr<const ChromTable> chroms_shared() const { return nullptr; }
 };
 
 bool next_primary(BamReader& reader, BamRecord& record) {
@@ -91,11 +95,24 @@ class HicSource final : public Source {
         : reader1_(mate1), reader2_(mate2), limit_(limit) {
         std::vector<std::string> all = reader1_.references();
         all.insert(all.end(), reader2_.references().begin(), reader2_.references().end());
-        chroms_ = std::make_unique<ChromTable>(all);
+        chroms_ = std::make_shared<ChromTable>(all);
         names_ = table_names(*chroms_);
     }
     [[nodiscard]] const ChromTable& chroms() const { return *chroms_; }
+    [[nodiscard]] std::shared_ptr<const ChromTable> chroms_shared() const override { return chroms_; }
     [[nodiscard]] NameListPtr names() const override { return names_; }
+    [[nodiscard]] std::vector<std::int64_t> lengths() const override {
+        std::vector<std::int64_t> out(chroms_->size(), 0);
+        for (const BamReader* reader : {&reader1_, &reader2_}) {
+            for (std::size_t i = 0; i < reader->references().size(); ++i) {
+                const std::int32_t id = chroms_->id(reader->references()[i]);
+                if (id >= 0 && out[static_cast<std::size_t>(id)] == 0) {
+                    out[static_cast<std::size_t>(id)] = reader->lengths()[i];
+                }
+            }
+        }
+        return out;
+    }
     [[nodiscard]] std::vector<std::int32_t> tid_map(int mate) const {
         const BamReader& reader = mate == 1 ? reader1_ : reader2_;
         std::vector<std::int32_t> map;
@@ -132,7 +149,7 @@ class HicSource final : public Source {
   private:
     BamReader reader1_;
     BamReader reader2_;
-    std::unique_ptr<ChromTable> chroms_;
+    std::shared_ptr<ChromTable> chroms_;
     NameListPtr names_;
     std::int64_t limit_;
     std::int64_t yielded_ = 0;
@@ -141,11 +158,22 @@ class HicSource final : public Source {
 class LongReadSource final : public Source {
   public:
     LongReadSource(const std::string& path, std::int64_t limit) : reader_(path), limit_(limit) {
-        chroms_ = std::make_unique<ChromTable>(reader_.references());
+        chroms_ = std::make_shared<ChromTable>(reader_.references());
         names_ = table_names(*chroms_);
     }
     [[nodiscard]] const ChromTable& chroms() const { return *chroms_; }
+    [[nodiscard]] std::shared_ptr<const ChromTable> chroms_shared() const override { return chroms_; }
     [[nodiscard]] NameListPtr names() const override { return names_; }
+    [[nodiscard]] std::vector<std::int64_t> lengths() const override {
+        std::vector<std::int64_t> out(chroms_->size(), 0);
+        for (std::size_t i = 0; i < reader_.references().size(); ++i) {
+            const std::int32_t id = chroms_->id(reader_.references()[i]);
+            if (id >= 0) {
+                out[static_cast<std::size_t>(id)] = reader_.lengths()[i];
+            }
+        }
+        return out;
+    }
     [[nodiscard]] std::vector<std::int32_t> tid_map() const {
         std::vector<std::int32_t> map;
         for (const std::string& name : reader_.references()) {
@@ -174,7 +202,7 @@ class LongReadSource final : public Source {
 
   private:
     BamReader reader_;
-    std::unique_ptr<ChromTable> chroms_;
+    std::shared_ptr<ChromTable> chroms_;
     NameListPtr names_;
     std::int64_t limit_;
     std::int64_t yielded_ = 0;
@@ -261,6 +289,11 @@ class TableSource final : public Source {
 
     [[nodiscard]] NameListPtr names() const override { return names_; }
     [[nodiscard]] const NameList& all_names() const { return *names_; }
+    [[nodiscard]] std::vector<std::int64_t> lengths() const override {
+        std::vector<std::int64_t> out = lengths_;
+        out.resize(names_->size(), 0);
+        return out;
+    }
 
     void fill(RawBatch& batch, std::size_t molecules) override {
         batch.first_index = yielded_;
@@ -313,6 +346,7 @@ class TableSource final : public Source {
         column_mapq_ = find("MapQual", true);
         column_left_ = find("LvdF_pdist", false);
         column_right_ = find("RvdF_pdist", false);
+        column_length_ = find("chrom_length", false);
         column_count_ = columns.size();
     }
 
@@ -346,6 +380,15 @@ class TableSource final : public Source {
         }
         g.plus = strand == "+";
         g.chrom = chrom_id(f[static_cast<std::size_t>(column_chrom_)]);
+        if (column_length_ >= 0) {
+            const auto id = static_cast<std::size_t>(g.chrom);
+            if (lengths_.size() <= id) {
+                lengths_.resize(id + 1, 0);
+            }
+            if (lengths_[id] == 0) {
+                lengths_[id] = to_integer(f[static_cast<std::size_t>(column_length_)], "chrom_length");
+            }
+        }
         g.start = to_integer(f[static_cast<std::size_t>(column_start_)], "start");
         g.end = to_integer(f[static_cast<std::size_t>(column_end_)], "end");
         g.mapq = static_cast<std::int32_t>(to_integer(f[static_cast<std::size_t>(column_mapq_)], "MapQual"));
@@ -419,7 +462,8 @@ class TableSource final : public Source {
     std::int32_t last_chrom_id_ = -1;
     int column_name_ = -1, column_read_start_ = -1, column_read_end_ = -1, column_strand_ = -1;
     int column_chrom_ = -1, column_start_ = -1, column_end_ = -1, column_mapq_ = -1;
-    int column_left_ = -1, column_right_ = -1;
+    int column_left_ = -1, column_right_ = -1, column_length_ = -1;
+    std::vector<std::int64_t> lengths_;
     std::size_t column_count_ = 0;
 };
 
@@ -580,8 +624,8 @@ void fragment_walk(const Context& ctx, Scratch& scratch, const Fragment* begin, 
     }
 }
 
-void emit(const Context& ctx, BatchOutput& out, std::int64_t index, const std::string& name, const Walk& walk,
-          const NameList& names) {
+void emit(const MoleculeWalkOptions& options, BatchOutput& out, std::int64_t index, const std::string& name,
+          const Walk& walk, const NameList& names) {
     ++out.molecules;
     if (walk.segments.empty()) {
         return;
@@ -602,7 +646,7 @@ void emit(const Context& ctx, BatchOutput& out, std::int64_t index, const std::s
             continue;
         }
         JunctionObservation observation;
-        if (!genomic_edge_observation(walk.segments, i, ctx.options->min_event, observation)) {
+        if (!genomic_edge_observation(walk.segments, i, options.min_event, observation)) {
             ++out.trivial;
             continue;
         }
@@ -615,7 +659,10 @@ void emit(const Context& ctx, BatchOutput& out, std::int64_t index, const std::s
     }
 }
 
-void process_batch(const Context& ctx, const RawBatch& batch, BatchOutput& out) {
+// The walk of every molecule of the batch, in file order; on_molecule(index, name, walk, names)
+// is called for every molecule, also one without a walk.
+template <class OnMolecule>
+void process_batch(const Context& ctx, const RawBatch& batch, OnMolecule&& on_molecule) {
     const MoleculeWalkOptions& o = *ctx.options;
     Scratch scratch;
     if (!o.reference.empty()) {
@@ -641,19 +688,19 @@ void process_batch(const Context& ctx, const RawBatch& batch, BatchOutput& out) 
                 record_walk(ctx, scratch, r2, *ctx.tid_map2, names, read2);
             }
             walk = join_mates(read1, read2, o.min_event);
-            emit(ctx, out, batch.first_index + static_cast<std::int64_t>(m), r1.qname(), walk, names);
+            on_molecule(batch.first_index + static_cast<std::int64_t>(m), r1.qname(), walk, names);
         }
     } else if (o.input == WalkInput::LongReads) {
         for (std::size_t m = 0; m < batch.molecules; ++m) {
             record_walk(ctx, scratch, batch.records[m], *ctx.tid_map1, names, walk);
-            emit(ctx, out, batch.first_index + static_cast<std::int64_t>(m), batch.records[m].qname(), walk, names);
+            on_molecule(batch.first_index + static_cast<std::int64_t>(m), batch.records[m].qname(), walk, names);
         }
     } else {
         std::size_t begin = 0;
         for (std::size_t m = 0; m < batch.molecules; ++m) {
             const std::size_t end = batch.fragment_end[m];
             fragment_walk(ctx, scratch, batch.fragments.data() + begin, batch.fragments.data() + end, names, walk);
-            emit(ctx, out, batch.first_index + static_cast<std::int64_t>(m), batch.names[m], walk, names);
+            on_molecule(batch.first_index + static_cast<std::int64_t>(m), batch.names[m], walk, names);
             begin = end;
         }
     }
@@ -676,7 +723,7 @@ std::string joined_counters(const std::map<std::string, std::int64_t>& counters)
 
 }  // namespace
 
-MoleculeWalkResult run_molecule_walks(const MoleculeWalkOptions& o) {
+WalkRun run_walk_pipeline(const MoleculeWalkOptions& o, WalkConsumer& consumer) {
     const Enzyme& enzyme = enzyme_by_name(o.enzyme);
     if (o.files.empty() || (o.input == WalkInput::HicMates && o.files.size() != 2) ||
         (o.input == WalkInput::LongReads && o.files.size() != 1)) {
@@ -686,7 +733,6 @@ MoleculeWalkResult run_molecule_walks(const MoleculeWalkOptions& o) {
     std::unique_ptr<std::vector<std::int32_t>> map1;
     std::unique_ptr<std::vector<std::int32_t>> map2;
     const ChromTable* chroms = nullptr;
-    TableSource* table = nullptr;
     if (o.input == WalkInput::HicMates) {
         auto hic = std::make_unique<HicSource>(o.files[0], o.files[1], o.max_molecules);
         map1 = std::make_unique<std::vector<std::int32_t>>(hic->tid_map(1));
@@ -699,28 +745,13 @@ MoleculeWalkResult run_molecule_walks(const MoleculeWalkOptions& o) {
         chroms = &reads->chroms();
         source = std::move(reads);
     } else {
-        auto tables = std::make_unique<TableSource>(o.files, o.max_molecules);
-        table = tables.get();
-        source = std::move(tables);
+        source = std::make_unique<TableSource>(o.files, o.max_molecules);
     }
     Context ctx{&o, &enzyme, o.input == WalkInput::HicMates || o.read_motif, chroms, map1.get(), map2.get()};
     // Only a Hi-C read pair or a long read BAM with --read-motif has a motif test.
     if (o.input == WalkInput::PoreCTable) {
         ctx.read_motif = false;
     }
-
-    // The walks file is a sequence of gzip members: the header and one member per
-    // batch, compressed by the worker that made the batch.
-    text::TextWriter walks(o.out_prefix + ".walks.tsv.gz", false);
-    walks.write(text::gzip_member("molecule\tn_loci\twalk\n"));
-
-    MoleculeWalkResult result;
-    std::array<std::int64_t, 256> edge_totals{};
-    std::int64_t trivial = 0;
-    std::int64_t molecule_total = 0;
-    std::vector<JunctionObservation> observations;
-    std::vector<ObsInfo> info;
-    std::vector<KeptWalk> kept;
 
     const std::size_t per_round = std::max<std::size_t>(1, o.threads) * 2;
     const std::size_t batch_size = static_cast<std::size_t>(std::max<std::int64_t>(1, o.batch_molecules));
@@ -740,48 +771,124 @@ MoleculeWalkResult run_molecule_walks(const MoleculeWalkOptions& o) {
     while (!current.empty()) {
         // The next round is read while this one is processed.
         auto next = std::async(std::launch::async, read_round);
-        std::vector<BatchOutput> outputs(current.size());
+        std::vector<std::unique_ptr<WalkBatchState>> states(current.size());
         try {
             parallel_for(current.size(), o.threads, [&](std::size_t i) {
-                process_batch(ctx, current[i], outputs[i]);
-                if (!outputs[i].walks.empty()) {
-                    outputs[i].walks = text::gzip_member(outputs[i].walks);
-                }
+                states[i] = consumer.begin_batch();
+                WalkBatchState& state = *states[i];
+                process_batch(ctx, current[i], [&](std::int64_t index, const std::string& name, const Walk& walk,
+                                                   const NameList& names) {
+                    consumer.molecule(state, index, name, walk, names);
+                });
+                consumer.end_batch(state);
             });
         } catch (...) {
             next.wait();
             throw;
         }
-        for (BatchOutput& out : outputs) {
-            walks.write(out.walks);
-            molecule_total += out.molecules;
-            for (std::size_t e = 0; e < edge_totals.size(); ++e) {
-                edge_totals[e] += out.edges[e];
-            }
-            trivial += out.trivial;
-            for (std::size_t l = 0; l < out.loci.size(); ++l) {
-                if (out.loci[l] != 0) {
-                    result.loci_histogram[static_cast<std::int32_t>(l)] += out.loci[l];
-                }
-            }
-            observations.insert(observations.end(), out.observations.begin(), out.observations.end());
-            info.insert(info.end(), out.info.begin(), out.info.end());
-            for (KeptWalk& k : out.kept) {
-                kept.push_back(std::move(k));
-            }
-            out = BatchOutput();
+        for (auto& state : states) {
+            consumer.merge_batch(*state);
+            state.reset();
         }
         current = next.get();
     }
-    walks.close();
+
+    WalkRun run;
+    run.names = *source->names();
+    run.lengths = source->lengths();
+    run.chroms = source->chroms_shared();
+    return run;
+}
+
+namespace {
+
+// The consumer of hicMoleculeWalks: the walks file, the counters and the
+// junction observations.
+class TableConsumer final : public WalkConsumer {
+  public:
+    struct State final : WalkBatchState {
+        BatchOutput out;
+    };
+
+    explicit TableConsumer(const MoleculeWalkOptions& o)
+        : options_(o), walks_(o.out_prefix + ".walks.tsv.gz", false) {
+        // The walks file is a sequence of gzip members: the header and one member per
+        // batch, compressed by the worker that made the batch.
+        walks_.write(text::gzip_member("molecule\tn_loci\twalk\n"));
+    }
+
+    std::unique_ptr<WalkBatchState> begin_batch() override { return std::make_unique<State>(); }
+
+    void molecule(WalkBatchState& state, std::int64_t index, const std::string& name, const Walk& walk,
+                  const std::vector<std::string>& names) override {
+        emit(options_, static_cast<State&>(state).out, index, name, walk, names);
+    }
+
+    void end_batch(WalkBatchState& state) override {
+        BatchOutput& out = static_cast<State&>(state).out;
+        if (!out.walks.empty()) {
+            out.walks = text::gzip_member(out.walks);
+        }
+    }
+
+    void merge_batch(WalkBatchState& state) override {
+        BatchOutput& out = static_cast<State&>(state).out;
+        walks_.write(out.walks);
+        molecule_total += out.molecules;
+        for (std::size_t e = 0; e < edge_totals.size(); ++e) {
+            edge_totals[e] += out.edges[e];
+        }
+        trivial += out.trivial;
+        for (std::size_t l = 0; l < out.loci.size(); ++l) {
+            if (out.loci[l] != 0) {
+                loci_histogram[static_cast<std::int32_t>(l)] += out.loci[l];
+            }
+        }
+        observations.insert(observations.end(), out.observations.begin(), out.observations.end());
+        info.insert(info.end(), out.info.begin(), out.info.end());
+        for (KeptWalk& k : out.kept) {
+            kept.push_back(std::move(k));
+        }
+        out = BatchOutput();
+    }
+
+    void close() { walks_.close(); }
+
+    std::array<std::int64_t, 256> edge_totals{};
+    std::int64_t trivial = 0;
+    std::int64_t molecule_total = 0;
+    std::map<std::int32_t, std::int64_t> loci_histogram;
+    std::vector<JunctionObservation> observations;
+    std::vector<ObsInfo> info;
+    std::vector<KeptWalk> kept;
+
+  private:
+    const MoleculeWalkOptions& options_;
+    text::TextWriter walks_;
+};
+
+}  // namespace
+
+MoleculeWalkResult run_molecule_walks(const MoleculeWalkOptions& o) {
+    MoleculeWalkResult result;
+    TableConsumer consumer(o);
+    const WalkRun run = run_walk_pipeline(o, consumer);
+    consumer.close();
+    result.loci_histogram = consumer.loci_histogram;
+    const std::array<std::int64_t, 256>& edge_totals = consumer.edge_totals;
+    const std::int64_t trivial = consumer.trivial;
+    const std::int64_t molecule_total = consumer.molecule_total;
+    std::vector<JunctionObservation>& observations = consumer.observations;
+    std::vector<ObsInfo>& info = consumer.info;
+    std::vector<KeptWalk>& kept = consumer.kept;
 
     // Final chromosome ids: the byte order of the names.
-    std::vector<std::string> provisional = *source->names();
-    std::unique_ptr<ChromTable> own_table;
-    if (table != nullptr) {
-        own_table = std::make_unique<ChromTable>(provisional);
-        chroms = own_table.get();
+    const std::vector<std::string>& provisional = run.names;
+    std::shared_ptr<const ChromTable> own_table = run.chroms;
+    if (own_table == nullptr) {
+        own_table = std::make_shared<ChromTable>(provisional);
     }
+    const ChromTable* chroms = own_table.get();
     std::vector<std::int32_t> remap;
     for (const std::string& name : provisional) {
         remap.push_back(chroms->id(name));
