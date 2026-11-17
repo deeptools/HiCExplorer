@@ -95,6 +95,13 @@ if [ -n "$h5dump" ]; then
     expect "the molecules group carries the format attributes" bash -c "'$h5dump' -A -g /resolutions/20000/molecules '$work/a.mcool' | grep -q 'hicexplorer-multiway'"
 fi
 
+# BAM and Hi-C mate input (the fixtures of hicMoleculeWalks); lengths from the BAM header
+sv=$fx/../sv_walks
+expect "a long read BAM is built (chromosome lengths from the header)" \
+    bash -c "'$tool' --bam '$sv/long.bam' -r '$sv/synthetic.fa' --enzyme arima --readMotif --resolutions 2000 -o '$work/long.cool' > '$work/long.txt' && grep -q '^molecules read.80' '$work/long.txt' && grep -q '^pixels at 2000 bp' '$work/long.txt'"
+expect "Hi-C mates are built" \
+    bash -c "'$tool' --hic '$sv/hic_m1.bam' '$sv/hic_m2.bam' -r '$sv/synthetic.fa' --enzyme mboi --resolutions 2000 5000 -o '$work/hic.mcool' > '$work/hic.txt' && grep -q '^molecules read.200' '$work/hic.txt'"
+
 # pairs file
 expect "pairs file starts with the 4DN format line" bash -c "head -1 '$work/a.pairs' | grep -q '^## pairs format v1.0'"
 expect "pairs file declares the walk_distance column" bash -c "grep -q '^#columns: readID chrom1 pos1 chrom2 pos2 strand1 strand2 pair_type walk_distance\$' '$work/a.pairs'"
