@@ -20,6 +20,7 @@
 #include "hicx/bam_file.hpp"
 #include "hicx/cool_adapter.hpp"
 #include "hicx/gz_text.hpp"
+#include "hicx/correct_ops.hpp"
 #include "hicx/math/ice.hpp"
 #include "hicx/multiway.hpp"
 #include "hicx/parallel.hpp"
@@ -890,20 +891,46 @@ void write_ice_weights(const std::string& file, const std::string& group, const 
     CoolLoadOptions load;
     load.apply_correction = false;
     CoolLoadResult loaded = read_cool(uri, load);
-    kernels::DiagonalBlock block(loaded.data.matrix);
+    // As hicCorrectMatrix: the bins without a contact are removed, then the bins whose
+    // coverage has a modified z-score outside --filterThreshold; ICE runs on the
+    // remaining bins and the removed ones get weight 0.
+    MatrixData& data = loaded.data;
+    const std::int64_t n_bins = data.matrix.rows();
+    std::vector<std::int64_t> original(static_cast<std::size_t>(n_bins));
+    for (std::int64_t i = 0; i < n_bins; ++i) {
+        original[static_cast<std::size_t>(i)] = i;
+    }
+    const auto remove_bins = [&](const std::vector<std::int64_t>& bins) {
+        if (bins.empty()) {
+            return;
+        }
+        std::vector<char> masked(static_cast<std::size_t>(data.matrix.rows()), 0);
+        for (const std::int64_t bin : bins) {
+            masked[static_cast<std::size_t>(bin)] = 1;
+        }
+        const correct::MaskState state = correct::mask_bins_in_place(data, masked);
+        std::vector<std::int64_t> kept;
+        for (const std::int64_t k : state.kept) {
+            kept.push_back(original[static_cast<std::size_t>(k)]);
+        }
+        original = std::move(kept);
+    };
+    const int threads = static_cast<int>(o.walk.threads);
+    remove_bins(correct::zero_coverage_bins(data.matrix, threads));
+    const std::vector<std::pair<std::string, BinRange>> whole{{"all", BinRange{0, data.matrix.rows()}}};
+    remove_bins(correct::filter_by_zscore(data.matrix, whole, o.filter_lower, o.filter_upper, false, threads, nullptr));
+    kernels::DiagonalBlock block(data.matrix);
     ice::Options options;
     options.max_iterations = o.ice_iterations;
-    options.threads = static_cast<int>(o.walk.threads);
+    options.threads = threads;
     const ice::Result result = ice::correct(block, options);
     if (result.failed) {
         fail("iterative correction failed: " + result.message);
     }
-    std::vector<double> weights = result.correction_factors;
-    for (double& w : weights) {
-        w = 1.0 / w;
-        if (!std::isfinite(w)) {
-            w = 0.0;
-        }
+    std::vector<double> weights(static_cast<std::size_t>(n_bins), 0.0);
+    for (std::size_t i = 0; i < original.size(); ++i) {
+        const double w = 1.0 / result.correction_factors[i];
+        weights[static_cast<std::size_t>(original[i])] = std::isfinite(w) ? w : 0.0;
     }
     h5::FileWriter out(file, h5::WriteMode::Append);
     h5::Handle ds = out.create_dataset(group + "/bins/weight", H5T_IEEE_F64LE, weights.size(), weights.size(),

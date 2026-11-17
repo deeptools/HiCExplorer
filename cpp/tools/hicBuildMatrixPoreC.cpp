@@ -22,6 +22,7 @@ const char* const kUsage =
     "                           [--chromosomeSizes FILE] [--chromosomes CHR [CHR ...]]\n"
     "                           [--decomposition {all,adjacent,weighted}]\n"
     "                           [--correctionMethod {none,ICE}] [--iterNum ITERNUM]\n"
+    "                           [--filterThreshold LOWER UPPER]\n"
     "                           [--keepReadNames] [--triplets MINCOUNT]\n"
     "                           [--tripletsMinResolution BP] [--tripletsMaxFragments N]\n"
     "                           [--outPairs FILE] [--QCfolder FOLDER] [--genomeAssembly ASSEMBLY]\n"
@@ -85,6 +86,9 @@ const char* const kHelp =
     "                        balanced matrix (hicMatrixSV) read the file as it is.\n"
     "                        (Default: none).\n"
     "  --iterNum ITERNUM     Maximum number of ICE iterations. (Default: 500).\n"
+    "  --filterThreshold LOWER UPPER\n"
+    "                        Bins whose coverage has a modified z-score outside these limits\n"
+    "                        get weight 0, as in hicCorrectMatrix. (Default: -1.5 5).\n"
     "  --keepReadNames       Store the read name of every molecule.\n"
     "  --triplets MINCOUNT   Also write the distinct bin triples of the molecules that are\n"
     "                        seen in at least MINCOUNT molecules. Needs memory in\n"
@@ -163,6 +167,7 @@ int main(int argc, char** argv) {
         .default_value("adjacent")
         .help("Decomposition stored as count.");
     optional.add({"--correctionMethod"}).choices({"none", "ICE"}).default_value("none").help("Balance count with ICE.");
+    optional.add({"--filterThreshold"}).metavar("THRESHOLD").type("float").nargs(2).help("Lower and upper z-score limit of the coverage.");
     optional.add({"--iterNum"}).type("int").default_value(500).help("Maximum number of ICE iterations.");
     optional.add({"--keepReadNames"}).action(cli::Action::StoreTrue).help("Store the read name of every molecule.");
     optional.add({"--triplets"}).metavar("MINCOUNT").type("int").default_value(0).help("Write bin triples seen in at least this many molecules.");
@@ -234,6 +239,11 @@ int main(int argc, char** argv) {
                                                           : hicx::porec::Decomposition::Adjacent;
     options.correction = ns.str("correctionMethod") == "ICE" ? hicx::porec::Correction::Ice : hicx::porec::Correction::None;
     options.ice_iterations = ns.integer("iterNum");
+    if (ns.given("filterThreshold")) {
+        const std::vector<double> limits = ns.reals("filterThreshold");
+        options.filter_lower = limits[0];
+        options.filter_upper = limits[1];
+    }
     options.keep_read_names = ns.flag("keepReadNames");
     options.triplets_min_count = ns.integer("triplets");
     options.triplets_min_resolution = ns.integer("tripletsMinResolution");

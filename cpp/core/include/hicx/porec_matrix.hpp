@@ -57,6 +57,9 @@ struct MatrixOptions {
     std::string genome_assembly;
     Correction correction = Correction::None;
     std::int64_t ice_iterations = 500;
+    // Bins whose coverage has a modified z-score outside these limits get weight 0 (hicCorrectMatrix --filterThreshold).
+    double filter_lower = -1.5;
+    double filter_upper = 5.0;
 };
 
 struct MatrixResult {
