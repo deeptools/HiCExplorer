@@ -68,6 +68,10 @@ struct BinPairCount {
 struct MultiRead {
     std::uint32_t read = 0;
     std::vector<BinPair> pairs;
+    // Optional (hicAllocateMultimappers --walks): extra[k] are the bin pairs between candidate k and the further
+    // unique segments of the same molecule. The weight of candidate k is then pi(pairs[k]) times the product of the
+    // pi of extra[k]. Empty for every read: the model of mHi-C.
+    std::vector<std::vector<BinPair>> extra;
 };
 
 // Output of step 4.

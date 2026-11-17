@@ -27,7 +27,7 @@ const char* const kUsage =
     "                               [--priorMaxDistance PRIORMAXDISTANCE] [--biasFile BIASFILE]\n"
     "                               [--priorFile PRIORFILE]\n"
     "                               [--junctions JUNCTIONS [JUNCTIONS ...]] [--minSupport MINSUPPORT]\n"
-    "                               [--derivativeWindow DERIVATIVEWINDOW] [--noBam]\n"
+    "                               [--derivativeWindow DERIVATIVEWINDOW] [--walks WALKS] [--noBam]\n"
     "                               [--allocatedMapq ALLOCATEDMAPQ] [--mhicDirectory MHICDIRECTORY]\n"
     "                               [--threads THREADS] [--help] [--version]\n";
 
@@ -91,6 +91,10 @@ const char* const kHelp =
     "                        Junctions with fewer deduplicated molecules are not used. (Default: 3).\n"
     "  --derivativeWindow DERIVATIVEWINDOW\n"
     "                        Reach of a breakend on its retained side in bp. (Default: 2000000).\n"
+    "  --walks WALKS         Molecule walk table (format hicexplorer-walks, as written by\n"
+    "                        hicMoleculeWalks --outWalks, optionally gzip). All unique\n"
+    "                        segments of a molecule are anchors of its multimapping\n"
+    "                        segments, see below.\n"
     "  --noBam               Do not write the BAM files.\n"
     "  --allocatedMapq ALLOCATEDMAPQ\n"
     "                        Mapping quality of an allocated mate that is moved. (Default: 30).\n"
@@ -105,7 +109,14 @@ const char* const kHelp =
     "Output tables: .posteriors.tsv has the format of mHi-C (read name, chromosome, bin,\n"
     "chromosome, bin, posterior); .allocations.tsv has one row per multimapping read pair\n"
     "(kind, valid candidates, bin pairs, status, allocated bin pair, posterior and the\n"
-    "candidate of each mate: 0 the primary alignment, i the i-th XA hit).\n";
+    "candidate of each mate: 0 the primary alignment, i the i-th XA hit).\n"
+    "\n"
+    "With --walks the prior of a candidate of a multimapping segment is the product of the\n"
+    "contact probabilities (prior, unique counts and EM as above) between the candidate and every\n"
+    "unique segment of the same molecule; with one unique segment (the mate of a read pair) this\n"
+    "is the model above. Multimapping segments that are not the primary alignment of a mate\n"
+    "(for example the 3' piece of a mate after a ligation) are allocated for the first time; they\n"
+    "are listed in PREFIX.walk_allocations.tsv. The BAM files change as without --walks.\n";
 
 }  // namespace
 
@@ -115,7 +126,7 @@ int main(int argc, char** argv) {
     parser.set_usage(kUsage).set_help(kHelp).set_version_string(hicx::kVersion);
 
     cli::ArgumentGroup& required = parser.group("Required arguments");
-    required.add({"--samFiles", "-s"}).required().nargs("2").input({"bam"}).help("The two per-mate BAM files.");
+    required.add({"--samFiles", "-s"}).nargs("2").input({"bam"}).help("The two per-mate BAM files.");
     required.add({"--outFilePrefix", "-o"}).required().help("Prefix of the output files.");
 
     cli::ArgumentGroup& optional = parser.group("Optional arguments");
@@ -135,6 +146,7 @@ int main(int argc, char** argv) {
     optional.add({"--derivativeWindow"}).type("int").default_value(2000000).help("Reach of a breakend in bp.");
     optional.add({"--noBam"}).action(cli::Action::StoreTrue).help("Do not write the BAM files.");
     optional.add({"--allocatedMapq"}).type("int").default_value(30).help("MAPQ of a moved mate.");
+    optional.add({"--walks"}).input({"tsv"}).help("Molecule walk table (hicMoleculeWalks --outWalks).");
     optional.add({"--mhicDirectory"}).help("Directory for the files of the mHi-C pipeline.");
     optional.add({"--threads", "-t"}).type("int").default_value(4).help("Number of threads to use.");
     optional.add({"--help", "-h"}).action(cli::Action::Help).help("show this help message and exit");
@@ -142,9 +154,17 @@ int main(int argc, char** argv) {
 
     const cli::Namespace ns = parser.parse(argc, argv);
     hicx::sv::AllocateOptions options;
-    const std::vector<std::string> sam = ns.strs("samFiles");
-    options.mate1 = sam.at(0);
-    options.mate2 = sam.at(1);
+    if (ns.given("samFiles")) {
+        const std::vector<std::string> sam = ns.strs("samFiles");
+        options.mate1 = sam.at(0);
+        options.mate2 = sam.at(1);
+    } else if (!ns.given("walks")) {
+        std::fprintf(stderr, "hicAllocateMultimappers: error: the following arguments are required: --samFiles/-s\n");
+        return 2;
+    }
+    if (ns.given("walks")) {
+        options.walks = ns.str("walks");
+    }
     options.out_prefix = ns.str("outFilePrefix");
     options.bin_size = ns.integer("binSize");
     if (ns.given("minDistance")) {

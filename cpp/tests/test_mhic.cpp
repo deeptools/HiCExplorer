@@ -105,7 +105,7 @@ TEST_CASE("mhic: EM allocates a read to the candidate with unique support, indep
     std::vector<mhic::BinPairCount> unique = {{a, 0 + 1}, {b, 40}};
     std::vector<mhic::MultiRead> reads;
     for (std::uint32_t i = 0; i < 30; ++i) {
-        reads.push_back({i, {a, b}});
+        reads.push_back({i, {a, b}, {}});
     }
     mhic::Prior prior;
     for (std::int64_t d = 10000; d <= 400000; d += 10000) {
@@ -128,6 +128,37 @@ TEST_CASE("mhic: EM allocates a read to the candidate with unique support, indep
     CHECK(one.iterations == four.iterations);
     // total read number as in the original: number of multi reads - 1 + unique counts of the bin pairs of the multi reads
     CHECK(one.total_read_number == 29 + 41);
+}
+
+TEST_CASE("mhic: a further anchor of the molecule decides between candidates of equal prior") {
+    const std::vector<std::string> names = {"chrA"};
+    // two candidate bin pairs with the same distance to the first anchor (bin 5000); a second anchor lies 20 kb from
+    // candidate A and 120 kb from candidate B
+    const mhic::BinPair a{0, 5000, 0, 205000};
+    const mhic::BinPair b{0, 5000, 0, 305000};
+    const mhic::BinPair a_far{0, 205000, 0, 225000};
+    const mhic::BinPair b_far{0, 225000, 0, 305000};
+    mhic::Prior prior;
+    for (std::int64_t d = 10000; d <= 400000; d += 10000) {
+        prior.distance.push_back(d);
+        prior.probability.push_back(1e-4 / static_cast<double>(d / 10000));
+    }
+    prior.inter = 1e-9;
+    std::vector<mhic::BinPairCount> unique = {{a, 1}, {b, 1}};
+    mhic::EmOptions options;
+    options.threads = 1;
+    std::vector<mhic::MultiRead> plain = {{0, {a, b}, {}}};
+    const mhic::EmResult without = mhic::run_em(plain, unique, names, prior, nullptr, options);
+    CHECK(without.posterior[0][0] == doctest::Approx(without.posterior[0][1]).epsilon(0.5));
+    std::vector<mhic::MultiRead> anchored = {{0, {a, b}, {{a_far}, {b_far}}}};
+    const mhic::EmResult with = mhic::run_em(anchored, unique, names, prior, nullptr, options);
+    CHECK(with.posterior[0][0] + with.posterior[0][1] == doctest::Approx(1.0));
+    CHECK(with.posterior[0][0] > 0.9);
+    // a read without further anchors next to a read with: the model of the read without is unchanged in form
+    std::vector<mhic::MultiRead> both = {{0, {a, b}, {{a_far}, {b_far}}}, {1, {a, b}, {}}};
+    const mhic::EmResult mixed = mhic::run_em(both, unique, names, prior, nullptr, options);
+    CHECK(mixed.posterior[1][0] + mixed.posterior[1][1] == doctest::Approx(1.0));
+    CHECK(mixed.posterior[0][0] > mixed.posterior[1][0]);
 }
 
 TEST_CASE("mhic: the derivative prior moves a candidate near a breakend") {

@@ -13,6 +13,7 @@
 #include <memory>
 #include <tuple>
 #include <stdexcept>
+#include <string_view>
 #include <unordered_map>
 
 #include "hicx/bam_file.hpp"
@@ -45,7 +46,7 @@ struct Mate {
     std::vector<Candidate> candidates;  // [0] is the primary alignment
 };
 
-enum class Kind : std::uint8_t { UniUni, AnchorMulti, MultiMulti };
+enum class Kind : std::uint8_t { UniUni, AnchorMulti, MultiMulti, Segment };
 
 struct PairInfo {
     std::uint32_t ordinal = 0;
@@ -251,6 +252,178 @@ bool relocate(const BamRecord& source, const Candidate& cand, double posterior, 
     return true;
 }
 
+
+// ---- molecule walks (--walks) ------------------------------------------------------------------
+
+struct WalkSegment {
+    std::int32_t tid = -1;       // -1: unplaced or a chromosome that is not in the BAM header
+    std::int64_t start = 0;
+    std::int64_t end = 0;
+    char strand = '+';
+    std::int32_t seg_index = 0;
+    std::uint8_t part = 2;       // 0 m1, 1 m2, 2 read
+    std::uint8_t status = 0;     // 0 unique, 1 multi, 2 unplaced
+    std::string alt;             // XA text or empty
+};
+
+struct WalkMolecule {
+    std::int64_t id = 0;
+    std::string name;
+    std::size_t first = 0;
+    std::size_t last = 0;        // one past
+};
+
+struct WalkTable {
+    std::string source;
+    std::vector<WalkSegment> segments;
+    std::vector<WalkMolecule> molecules;
+};
+
+std::vector<std::string_view> split_tabs(const std::string& line) {
+    std::vector<std::string_view> out;
+    std::size_t begin = 0;
+    for (;;) {
+        const std::size_t tab = line.find('\t', begin);
+        if (tab == std::string::npos) {
+            out.emplace_back(line.data() + begin, line.size() - begin);
+            return out;
+        }
+        out.emplace_back(line.data() + begin, tab - begin);
+        begin = tab + 1;
+    }
+}
+
+std::int64_t walk_int(std::string_view text, const char* what) {
+    try {
+        return std::stoll(std::string(text));
+    } catch (const std::exception&) {
+        throw std::runtime_error(std::string("--walks: cannot read ") + what + " '" + std::string(text) + "'");
+    }
+}
+
+WalkTable read_walks(const std::string& path, const std::unordered_map<std::string, std::int32_t>& ids,
+                     std::map<std::string, std::int64_t>& counters) {
+    WalkTable table;
+    text::LineReader lines(path);
+    std::string line;
+    bool have_header = false;
+    std::int64_t last_molecule = -1;
+    while (lines.next(line)) {
+        if (line.empty()) {
+            continue;
+        }
+        if (line[0] == '#') {
+            if (!have_header) {
+                if (line.rfind("#format=hicexplorer-walks", 0) != 0) {
+                    throw std::runtime_error("--walks: the first line is not '#format=hicexplorer-walks version=1 ...'");
+                }
+                if (line.find("version=1") == std::string::npos) {
+                    throw std::runtime_error("--walks: only version 1 of the walk table is supported");
+                }
+                const std::size_t at = line.find("source=");
+                if (at != std::string::npos) {
+                    const std::size_t stop = line.find_first_of(" \t", at);
+                    table.source = line.substr(at + 7, stop == std::string::npos ? std::string::npos : stop - at - 7);
+                }
+                have_header = true;
+            }
+            continue;
+        }
+        if (!have_header) {
+            throw std::runtime_error("--walks: missing the '#format=hicexplorer-walks' line");
+        }
+        const std::vector<std::string_view> f = split_tabs(line);
+        if (f.size() < 16) {
+            throw std::runtime_error("--walks: a row has " + std::to_string(f.size()) + " columns, 16 are required");
+        }
+        WalkSegment seg;
+        const std::int64_t molecule = walk_int(f[0], "molecule_id");
+        seg.seg_index = static_cast<std::int32_t>(walk_int(f[2], "seg_index"));
+        seg.part = f[3] == "m1" ? 0 : (f[3] == "m2" ? 1 : 2);
+        seg.status = f[4] == "unique" ? 0 : (f[4] == "multi" ? 1 : 2);
+        if (seg.status != 2) {
+            const auto it = ids.find(std::string(f[5]));
+            if (it == ids.end()) {
+                ++counters["walks_segments_unknown_chromosome"];
+            } else {
+                seg.tid = it->second;
+            }
+            seg.start = walk_int(f[6], "start");
+            seg.end = walk_int(f[7], "end");
+        }
+        seg.strand = f[8].empty() ? '+' : (f[8][0] == '-' ? '-' : '+');
+        if (f[12] != ".") {
+            seg.alt = std::string(f[12]);
+        }
+        if (table.molecules.empty() || molecule != last_molecule) {
+            WalkMolecule m;
+            m.id = molecule;
+            m.name = std::string(f[1]);
+            m.first = table.segments.size();
+            if (!table.molecules.empty()) {
+                table.molecules.back().last = table.segments.size();
+            }
+            table.molecules.push_back(std::move(m));
+            last_molecule = molecule;
+        }
+        table.segments.push_back(std::move(seg));
+    }
+    if (!have_header) {
+        throw std::runtime_error("--walks: '" + path + "' is empty or not a walk table");
+    }
+    if (!table.molecules.empty()) {
+        table.molecules.back().last = table.segments.size();
+    }
+    counters["walks_molecules"] = static_cast<std::int64_t>(table.molecules.size());
+    counters["walks_segments"] = static_cast<std::int64_t>(table.segments.size());
+    for (const WalkSegment& s : table.segments) {
+        if (s.status == 0) {
+            ++counters[s.alt.empty() ? "walks_segments_unique" : "walks_segments_unique_with_alt"];
+        } else if (s.status == 1) {
+            ++counters["walks_segments_multi"];
+            if (!s.alt.empty()) {
+                ++counters["walks_segments_multi_with_alt"];
+            }
+        } else {
+            ++counters["walks_segments_unplaced"];
+        }
+    }
+    return table;
+}
+
+// Anchor: a unique segment without alternative placements (the mate rule of the pair model).
+bool is_anchor(const WalkSegment& s) { return s.status == 0 && s.alt.empty() && s.tid >= 0; }
+// Allocatable: a placed segment with alternative placements.
+bool is_allocatable(const WalkSegment& s) { return s.status != 2 && !s.alt.empty() && s.tid >= 0; }
+
+// The primary placement and the XA hits of a segment, in the order of Mate::candidates.
+std::vector<Candidate> segment_candidates(const WalkSegment& seg, const std::unordered_map<std::string, std::int32_t>& ids,
+                                          Scratch& scratch) {
+    std::vector<Candidate> out;
+    Candidate c;
+    c.tid = seg.tid;
+    c.pos = seg.start;
+    c.alen = seg.end - seg.start;
+    c.reverse = seg.strand == '-';
+    out.push_back(c);
+    parse_xa(seg.alt, scratch.xa);
+    for (const XaHit& hit : scratch.xa) {
+        const auto it = ids.find(std::string(hit.chrom));
+        if (it == ids.end()) {
+            continue;
+        }
+        parse_cigar_text(hit.cigar, scratch.cigar);
+        Candidate h;
+        h.tid = it->second;
+        h.pos = hit.pos;
+        h.alen = cigar_extent(scratch.cigar).reference_length;
+        h.reverse = hit.strand == '-';
+        h.nm = hit.nm;
+        out.push_back(std::move(h));
+    }
+    return out;
+}
+
 struct Decision {
     std::uint16_t cand1 = 0;
     std::uint16_t cand2 = 0;
@@ -263,6 +436,8 @@ const char* kind_name(Kind k) {
             return "unique";
         case Kind::AnchorMulti:
             return "anchor_multi";
+        case Kind::Segment:
+            return "segment";
         default:
             return "multi_multi";
     }
@@ -278,6 +453,25 @@ AllocateResult allocate_multimappers(const AllocateOptions& opt) {
     }
     const std::int64_t min_distance = opt.min_distance >= 0 ? opt.min_distance : 2 * opt.bin_size;
 
+    const bool use_walks = !opt.walks.empty();
+    if (opt.mate1.empty() || opt.mate2.empty()) {
+        if (!use_walks) {
+            throw std::runtime_error("--samFiles is required");
+        }
+        // Walks without mate files: only the survey of the segments is possible.
+        std::map<std::string, std::int64_t> survey;
+        const WalkTable only = read_walks(opt.walks, {}, survey);
+        std::string text;
+        for (const auto& [key, value] : survey) {
+            text += key + '\t' + std::to_string(value) + '\n';
+        }
+        if (!opt.out_prefix.empty()) {
+            std::ofstream(opt.out_prefix + ".summary.tsv", std::ios::binary) << text;
+        }
+        throw std::runtime_error("--walks of source '" + only.source + "' without --samFiles: the allocation uses the Hi-C mate files; " +
+                                 std::to_string(survey["walks_segments_multi_with_alt"]) + " of " +
+                                 std::to_string(survey["walks_segments_multi"]) + " multi segments carry alternative placements");
+    }
     GroupReader reader1(opt.mate1, opt.threads);
     GroupReader reader2(opt.mate2, opt.threads);
     const std::vector<std::string>& names = reader1.reader().references();
@@ -296,6 +490,40 @@ AllocateResult allocate_multimappers(const AllocateOptions& opt) {
         }
         allowed.push_back(it->second);
     }
+
+    WalkTable walk;
+    struct WalkCursor {
+        std::vector<std::size_t> molecules;
+        std::size_t used = 0;
+    };
+    std::unordered_map<std::string, WalkCursor> walk_by_name;
+    std::vector<char> handled;  // per walk segment: allocated as the multimapping mate of a read pair
+    if (use_walks) {
+        walk = read_walks(opt.walks, ids, counters);
+        if (walk.source != "hic") {
+            std::string text;
+            for (const auto& [key, value] : counters) {
+                text += key + '\t' + std::to_string(value) + '\n';
+            }
+            if (!opt.out_prefix.empty()) {
+                std::ofstream(opt.out_prefix + ".summary.tsv", std::ios::binary) << text;
+            }
+            throw std::runtime_error("--walks of source '" + walk.source + "': " +
+                                     std::to_string(counters["walks_segments_multi_with_alt"]) + " of " +
+                                     std::to_string(counters["walks_segments_multi"]) +
+                                     " multi segments carry alternative placements (XA); the allocation of long-read walks is not available");
+        }
+        handled.assign(walk.segments.size(), 0);
+        for (std::size_t i = 0; i < walk.molecules.size(); ++i) {
+            walk_by_name[walk.molecules[i].name].molecules.push_back(i);
+        }
+    }
+    struct ExtraAnchor {
+        std::int32_t tid;
+        std::int64_t pos2;  // start + end
+        std::int64_t bin;
+    };
+    std::unordered_map<std::uint32_t, std::vector<std::pair<BinPair, std::vector<BinPair>>>> row_extras;
 
     // ---- step 3: the candidate alignment pairs of every read pair -------------------------------
     std::vector<PairRow> rows;
@@ -322,6 +550,13 @@ AllocateResult allocate_multimappers(const AllocateOptions& opt) {
         (void)p2;
         const std::uint32_t this_ordinal = ordinal++;
         ++counters["pairs"];
+        std::size_t molecule = walk.molecules.size();
+        if (use_walks) {
+            const auto found = walk_by_name.find(name1);
+            if (found != walk_by_name.end() && found->second.used < found->second.molecules.size()) {
+                molecule = found->second.molecules[found->second.used++];
+            }
+        }
         const Mate m1 = describe(g1, reader1.reader(), scratch);
         const Mate m2 = describe(g2, reader2.reader(), scratch);
         if (!m1.mapped && !m2.mapped) {
@@ -346,6 +581,52 @@ AllocateResult allocate_multimappers(const AllocateOptions& opt) {
             kind = (m1.has_xa && m2.has_xa) ? Kind::MultiMulti : Kind::AnchorMulti;
             ++counters[kind == Kind::MultiMulti ? "pairs_multi_multi" : "pairs_anchor_multi"];
         }
+        // Walks: the unique segments of the molecule other than the unique mate are further anchors of the
+        // multimapping mate.
+        std::vector<ExtraAnchor> extras;
+        int multi_mate = -1;
+        if (use_walks && kind != Kind::UniUni) {
+            if (molecule == walk.molecules.size()) {
+                ++counters["pairs_without_walk"];
+            } else {
+                const WalkMolecule& wm = walk.molecules[molecule];
+                const auto matches = [&](const WalkSegment& g, int part, const Candidate& c) {
+                    return g.part == part && g.tid == c.tid && g.start == c.pos;
+                };
+                multi_mate = kind == Kind::AnchorMulti ? (m1.has_xa ? 0 : 1) : -1;
+                bool found_multi = false;
+                for (std::size_t g = wm.first; g < wm.last; ++g) {
+                    const WalkSegment& seg = walk.segments[g];
+                    if (m1.has_xa && matches(seg, 0, m1.candidates[0])) {
+                        handled[g] = 1;
+                        found_multi = true;
+                    }
+                    if (m2.has_xa && matches(seg, 1, m2.candidates[0])) {
+                        handled[g] = 1;
+                        found_multi = true;
+                    }
+                }
+                if (!found_multi) {
+                    ++counters["pairs_multi_segment_not_in_walk"];
+                }
+                if (kind == Kind::AnchorMulti) {
+                    const Candidate& unique_primary = (multi_mate == 0 ? m2 : m1).candidates[0];
+                    const int unique_part = multi_mate == 0 ? 1 : 0;
+                    for (std::size_t g = wm.first; g < wm.last; ++g) {
+                        const WalkSegment& seg = walk.segments[g];
+                        if (!is_anchor(seg) || matches(seg, unique_part, unique_primary)) {
+                            continue;
+                        }
+                        const std::int64_t pos2 = seg.start + seg.end;
+                        extras.push_back({seg.tid, pos2, bin_mid(pos2, opt.bin_size)});
+                    }
+                    if (!extras.empty()) {
+                        ++counters["pairs_anchor_multi_with_further_anchors"];
+                    }
+                }
+            }
+        }
+        std::vector<std::vector<BinPair>> pair_extra;
         pair_rows.clear();
         for (std::size_t i1 = 0; i1 < m1.candidates.size(); ++i1) {
             for (std::size_t i2 = 0; i2 < m2.candidates.size(); ++i2) {
@@ -361,7 +642,20 @@ AllocateResult allocate_multimappers(const AllocateOptions& opt) {
                 if (a.tid == b.tid && ma == mb) {
                     continue;
                 }
+                std::vector<BinPair> row_extra;
+                if (!extras.empty()) {
+                    const Candidate& moved = multi_mate == 0 ? a : b;
+                    const std::int64_t pc = multi_mate == 0 ? pa : pb;
+                    const std::int64_t mc = multi_mate == 0 ? ma : mb;
+                    // The distance floor of the pair applies to the two mates only: a further anchor close to a
+                    // candidate is evidence for it, and its factor is the prior at the smallest modelled distance.
+                    for (const ExtraAnchor& e : extras) {
+                        const bool c_first = (moved.tid == e.tid) ? (pc < e.pos2) : (moved.tid < e.tid);
+                        row_extra.push_back(c_first ? BinPair{moved.tid, mc, e.tid, e.bin} : BinPair{e.tid, e.bin, moved.tid, mc});
+                    }
+                }
                 const bool a_first = (a.tid == b.tid) ? (pa < pb) : (a.tid < b.tid);
+                pair_extra.push_back(std::move(row_extra));
                 PairRow r;
                 r.read = this_ordinal;
                 r.cand1 = static_cast<std::uint16_t>(i1);
@@ -402,9 +696,13 @@ AllocateResult allocate_multimappers(const AllocateOptions& opt) {
             ++counters["pairs_unique_dropped"];
         }
         const bool unique_row = pair_rows.size() == 1;
-        for (PairRow& r : pair_rows) {
+        for (std::size_t k = 0; k < pair_rows.size(); ++k) {
+            PairRow& r = pair_rows[k];
             r.uni = unique_row;
             rows.push_back(r);
+            if (!pair_extra[k].empty()) {
+                row_extras[this_ordinal].emplace_back(BinPair{r.chrom1, r.bin1, r.chrom2, r.bin2}, std::move(pair_extra[k]));
+            }
         }
         if (!opt.mhic_dir.empty()) {
             if (dump_names.size() <= this_ordinal) {
@@ -417,13 +715,147 @@ AllocateResult allocate_multimappers(const AllocateOptions& opt) {
         throw std::runtime_error("mate file 2 has more reads than mate file 1");
     }
 
+    // ---- walks: the multimapping segments that are not the multimapping mate of a read pair -------------
+    // (pieces of a mate after a ligation, segments of molecules without a matching read pair). Their anchors
+    // are all unique segments of the molecule.
+    struct SegmentItem {
+        std::uint32_t ordinal;
+        std::size_t molecule;
+        std::size_t segment;
+        std::size_t n_anchors;
+        std::vector<Candidate> candidates;
+    };
+    std::vector<SegmentItem> segment_items;
+    struct SegmentSkipped {
+        std::size_t molecule;
+        std::size_t segment;
+        const char* status;
+        std::size_t n_anchors;
+        std::size_t n_candidates;
+    };
+    std::vector<SegmentSkipped> segments_skipped;
+    if (use_walks) {
+        for (std::size_t mi = 0; mi < walk.molecules.size(); ++mi) {
+            const WalkMolecule& wm = walk.molecules[mi];
+            std::vector<std::size_t> anchors;
+            for (std::size_t g = wm.first; g < wm.last; ++g) {
+                if (is_anchor(walk.segments[g])) {
+                    anchors.push_back(g);
+                }
+            }
+            for (std::size_t g = wm.first; g < wm.last; ++g) {
+                const WalkSegment& seg = walk.segments[g];
+                if (!is_allocatable(seg) || handled[g] != 0) {
+                    continue;
+                }
+                ++counters["walk_segments_allocatable"];
+                if (anchors.empty()) {
+                    ++counters["walk_segments_without_anchor"];
+                    segments_skipped.push_back({mi, g, "no_anchor", 0, 0});
+                    continue;
+                }
+                // main anchor: the nearest unique segment in the walk (the earlier one on a tie)
+                std::size_t main = anchors.front();
+                for (const std::size_t a : anchors) {
+                    const auto gap = [&](std::size_t x) { return x > g ? x - g : g - x; };
+                    if (gap(a) < gap(main)) {
+                        main = a;
+                    }
+                }
+                std::vector<Candidate> cands = segment_candidates(seg, ids, scratch);
+                const std::uint32_t this_ordinal = ordinal++;
+                pair_rows.clear();
+                std::vector<std::vector<BinPair>> pair_extra;
+                for (std::size_t ci = 0; ci < cands.size(); ++ci) {
+                    const Candidate& c = cands[ci];
+                    const std::int64_t pc = 2 * c.pos + c.alen;
+                    const std::int64_t mc = bin_mid(pc, opt.bin_size);
+                    std::vector<BinPair> row_extra;
+                    BinPair main_pair;
+                    for (const std::size_t a : anchors) {
+                        const WalkSegment& as = walk.segments[a];
+                        const std::int64_t pe = as.start + as.end;
+                        const std::int64_t me = bin_mid(pe, opt.bin_size);
+                        const bool c_first = (c.tid == as.tid) ? (pc < pe) : (c.tid < as.tid);
+                        const BinPair bp = c_first ? BinPair{c.tid, mc, as.tid, me} : BinPair{as.tid, me, c.tid, mc};
+                        if (a == main) {
+                            main_pair = bp;
+                        } else {
+                            row_extra.push_back(bp);
+                        }
+                    }
+                    const WalkSegment& ms = walk.segments[main];
+                    PairRow r;
+                    r.read = this_ordinal;
+                    r.cand1 = static_cast<std::uint16_t>(ci);
+                    r.cand2 = 0;
+                    r.chrom1 = main_pair.chrom1;
+                    r.chrom2 = main_pair.chrom2;
+                    r.bin1 = main_pair.bin1;
+                    r.bin2 = main_pair.bin2;
+                    const bool c_first = (c.tid == ms.tid) ? (pc < ms.start + ms.end) : (c.tid < ms.tid);
+                    r.pos1x2 = c_first ? pc : ms.start + ms.end;
+                    r.pos2x2 = c_first ? ms.start + ms.end : pc;
+                    r.strand1 = c_first ? (c.reverse ? '-' : '+') : ms.strand;
+                    r.strand2 = c_first ? ms.strand : (c.reverse ? '-' : '+');
+                    pair_rows.push_back(r);
+                    pair_extra.push_back(std::move(row_extra));
+                }
+                const std::string item_name = wm.name + "#seg" + std::to_string(seg.seg_index);
+                multi_names.emplace(this_ordinal, item_name);
+                multi_pairs.push_back({this_ordinal, Kind::Segment, static_cast<std::uint16_t>(std::min<std::size_t>(pair_rows.size(), 65535))});
+                segment_items.push_back({this_ordinal, mi, g, anchors.size(), std::move(cands)});
+                if (pair_rows.empty()) {
+                    ++counters["walk_segments_without_valid_candidate"];
+                } else if (pair_rows.size() == 1) {
+                    ++counters["walk_segments_single_valid_candidate"];
+                } else {
+                    ++counters["walk_segments_several_valid_candidates"];
+                }
+                const bool unique_row = pair_rows.size() == 1;
+                for (std::size_t k = 0; k < pair_rows.size(); ++k) {
+                    PairRow& r = pair_rows[k];
+                    r.uni = unique_row;
+                    rows.push_back(r);
+                    if (!pair_extra[k].empty()) {
+                        row_extras[this_ordinal].emplace_back(BinPair{r.chrom1, r.bin1, r.chrom2, r.bin2}, std::move(pair_extra[k]));
+                    }
+                }
+                if (!opt.mhic_dir.empty()) {
+                    if (dump_names.size() <= this_ordinal) {
+                        dump_names.resize(this_ordinal + 1);
+                    }
+                    dump_names[this_ordinal] = item_name;
+                }
+            }
+        }
+    }
+
     // ---- step 4 ---------------------------------------------------------------------------------
     mhic::TableInput input;
     input.rows = &rows;
     input.chrom_names = &names;
     input.read_names = &multi_names;
     input.allowed_chroms = allowed;
-    const mhic::Tables tables = mhic::build_tables(input);
+    mhic::Tables tables = mhic::build_tables(input);
+    if (!row_extras.empty()) {
+        // Candidates of walk molecules with further anchors.
+        for (mhic::MultiRead& read : tables.multi) {
+            const auto it = row_extras.find(read.read);
+            if (it == row_extras.end()) {
+                continue;
+            }
+            read.extra.assign(read.pairs.size(), {});
+            for (std::size_t k = 0; k < read.pairs.size(); ++k) {
+                for (const auto& [bins, list] : it->second) {
+                    if (bins == read.pairs[k]) {
+                        read.extra[k] = list;
+                        break;
+                    }
+                }
+            }
+        }
+    }
     counters["unique_alignment_pairs"] = tables.unique_rows;
     counters["multi_alignment_pairs"] = tables.multi_rows;
     counters["multi_pairs_duplicate_of_unique"] = static_cast<std::int64_t>(tables.duplicate_of_unique.size());
@@ -635,6 +1067,10 @@ AllocateResult allocate_multimappers(const AllocateOptions& opt) {
         std::string text = "qname\tkind\tvalid_candidates\tbin_pairs\tstatus\tchrom1\tbin1\tchrom2\tbin2\tposterior\tcand_mate1\tcand_mate2\n";
         for (const PairInfo& info : multi_pairs) {
             const Outcome& o = outcome.at(info.ordinal);
+            if (info.kind == Kind::Segment) {
+                ++counters[std::string("walk_segment_") + o.status];
+                continue;
+            }
             ++counters[std::string("status_") + o.status];
             if (info.kind == Kind::AnchorMulti) {
                 ++counters[std::string("anchor_multi_") + o.status];
@@ -655,6 +1091,51 @@ AllocateResult allocate_multimappers(const AllocateOptions& opt) {
         }
         if (!opt.out_prefix.empty()) {
             std::ofstream(opt.out_prefix + ".allocations.tsv", std::ios::binary) << text;
+        }
+    }
+
+    // table of the allocations of the walk segments that are not the multimapping mate of a read pair
+    if (use_walks) {
+        std::string text =
+            "molecule_id\tread_name\tseg_index\tstatus\tn_candidates\tn_anchors\tchosen_candidate\tchrom\tstart\tend\tposterior\n";
+        const auto emit = [&](std::size_t molecule, std::size_t segment, const char* status, std::size_t n_anchors,
+                              std::size_t n_candidates, const Outcome* o, const std::vector<Candidate>* cands) {
+            const WalkMolecule& wm = walk.molecules[molecule];
+            text += std::to_string(wm.id) + '\t' + wm.name + '\t' + std::to_string(walk.segments[segment].seg_index) + '\t' +
+                    status + '\t' + std::to_string(n_candidates) + '\t' + std::to_string(n_anchors);
+            if (o != nullptr && o->chosen && cands != nullptr && o->cand1 < cands->size()) {
+                const Candidate& c = (*cands)[o->cand1];
+                char buffer[64];
+                std::snprintf(buffer, sizeof(buffer), "%.6f", o->posterior);
+                text += '\t' + std::to_string(o->cand1) + '\t' + names[static_cast<std::size_t>(c.tid)] + '\t' +
+                        std::to_string(c.pos) + '\t' + std::to_string(c.pos + c.alen) + '\t' + buffer;
+            } else {
+                text += "\t-\t-\t-\t-\t-";
+            }
+            text += '\n';
+        };
+        // in molecule order: merge the skipped segments and the items by segment index
+        std::vector<std::pair<std::size_t, std::size_t>> order;  // (segment, 0 item / 1 skipped), index in the vectors
+        std::vector<std::size_t> item_of(walk.segments.size(), static_cast<std::size_t>(-1));
+        std::vector<std::size_t> skip_of(walk.segments.size(), static_cast<std::size_t>(-1));
+        for (std::size_t i = 0; i < segment_items.size(); ++i) {
+            item_of[segment_items[i].segment] = i;
+        }
+        for (std::size_t i = 0; i < segments_skipped.size(); ++i) {
+            skip_of[segments_skipped[i].segment] = i;
+        }
+        for (std::size_t g = 0; g < walk.segments.size(); ++g) {
+            if (item_of[g] != static_cast<std::size_t>(-1)) {
+                const SegmentItem& it = segment_items[item_of[g]];
+                const Outcome& o = outcome.at(it.ordinal);
+                emit(it.molecule, g, o.status, it.n_anchors, it.candidates.size(), &o, &it.candidates);
+            } else if (skip_of[g] != static_cast<std::size_t>(-1)) {
+                const SegmentSkipped& sk = segments_skipped[skip_of[g]];
+                emit(sk.molecule, g, sk.status, sk.n_anchors, sk.n_candidates, nullptr, nullptr);
+            }
+        }
+        if (!opt.out_prefix.empty()) {
+            std::ofstream(opt.out_prefix + ".walk_allocations.tsv", std::ios::binary) << text;
         }
     }
 

@@ -24,7 +24,7 @@
 namespace hicx::sv {
 
 struct AllocateOptions {
-    std::string mate1;
+    std::string mate1;                     // empty with walks of a long-read source
     std::string mate2;
     std::string out_prefix;
     std::int64_t bin_size = 10000;
@@ -43,6 +43,7 @@ struct AllocateOptions {
     std::int64_t derivative_window = 2'000'000;
     bool write_bam = true;
     std::int32_t allocated_mapq = 30;
+    std::string walks;                     // molecule walk table (hicexplorer-walks): all unique segments of a molecule anchor
     std::string mhic_dir;                  // when not empty: the files of the mHi-C pipeline (validPairs, step 4)
     unsigned int threads = 4;
 };
