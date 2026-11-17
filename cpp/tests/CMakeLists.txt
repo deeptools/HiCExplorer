@@ -161,6 +161,15 @@ add_test(NAME hicMoleculeWalks_cli
          COMMAND ${HICX_BASH} "${CMAKE_CURRENT_SOURCE_DIR}/cli/hicMoleculeWalks_cli.sh"
                  $<TARGET_FILE:hicMoleculeWalks> "${CMAKE_CURRENT_SOURCE_DIR}/fixtures/sv_walks")
 
+# hicBuildMatrixPoreC (no Python counterpart): the pixel columns and the multi-way
+# extension of a synthetic HiPore-C table equal the values of fixtures/porec_matrix/oracle.py,
+# the output does not depend on the threads, and the pairs file is sorted.
+add_test(NAME hicBuildMatrixPoreC_cli
+         COMMAND ${HICX_BASH} "${CMAKE_CURRENT_SOURCE_DIR}/cli/hicBuildMatrixPoreC_cli.sh"
+                 $<TARGET_FILE:hicBuildMatrixPoreC> "${CMAKE_CURRENT_SOURCE_DIR}/fixtures/porec_matrix"
+                 "${HICX_DEPS_ROOT}")
+set_tests_properties(hicBuildMatrixPoreC_cli PROPERTIES DEPENDS hicInfo)
+
 # hicFindSmallVariants (no Python counterpart): its output equals the tables the
 # prototype call_small_indels.py wrote for the same synthetic library.
 add_test(NAME hicFindSmallVariants_cli

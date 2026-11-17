@@ -32,6 +32,9 @@ namespace hicx::porec {
 
 enum class Decomposition { All, Adjacent, Weighted };
 
+// Balancing of count, stored as the bin column "weight" of every resolution.
+enum class Correction { None, Ice };
+
 [[nodiscard]] const char* decomposition_name(Decomposition decomposition);
 
 struct MatrixOptions {
@@ -52,6 +55,8 @@ struct MatrixOptions {
     std::string tmp_dir;                        // sorting runs; empty: next to the output
     double memory_gb = 8.0;                     // in-memory budget of the pixel sorting
     std::string genome_assembly;
+    Correction correction = Correction::None;
+    std::int64_t ice_iterations = 500;
 };
 
 struct MatrixResult {

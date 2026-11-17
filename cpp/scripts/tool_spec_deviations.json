@@ -187,6 +187,17 @@
             "reason": "No Python counterpart: new in 4.2, the read level junction caller of the Hi-C discarded reads work (caller/call_junctions.py there is the oracle; the equivalence script lives in that repository, tests/equiv_cpp_junctions.py) and the ctest hicFindJunctions_cli. tool_specs.py checks the structure of its spec only."
         }
     ],
+    "hicBuildMatrixPoreC": [
+        {
+            "where": "",
+            "dest": "",
+            "fields": [
+                "tool"
+            ],
+            "kind": "cpp_only_tool",
+            "reason": "No Python counterpart: new in 4.2, the contact matrix of the molecule walks of hicMoleculeWalks (ctest hicBuildMatrixPoreC_cli and the unit test test_porec_matrix.cpp, values from fixtures/porec_matrix/oracle.py). tool_specs.py checks the structure of its spec only."
+        }
+    ],
     "hicMoleculeWalks": [
         {
             "where": "",

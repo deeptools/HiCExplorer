@@ -20,6 +20,7 @@
 #include "hicx/bam_file.hpp"
 #include "hicx/cool_adapter.hpp"
 #include "hicx/gz_text.hpp"
+#include "hicx/math/ice.hpp"
 #include "hicx/multiway.hpp"
 #include "hicx/parallel.hpp"
 #include "hicx/version.hpp"
@@ -881,6 +882,35 @@ void write_pairs(const MatrixOptions& o, const std::vector<Chromosome>& chroms, 
     out.close();
 }
 
+// Iterative correction of the count column of one finished resolution; the
+// weights (reciprocals of the factors, 0 for a bin without a factor, as
+// hicCorrectMatrix stores them in a cool) go to the bin column "weight".
+void write_ice_weights(const std::string& file, const std::string& group, const std::string& uri,
+                       const MatrixOptions& o) {
+    CoolLoadOptions load;
+    load.apply_correction = false;
+    CoolLoadResult loaded = read_cool(uri, load);
+    kernels::DiagonalBlock block(loaded.data.matrix);
+    ice::Options options;
+    options.max_iterations = o.ice_iterations;
+    options.threads = static_cast<int>(o.walk.threads);
+    const ice::Result result = ice::correct(block, options);
+    if (result.failed) {
+        fail("iterative correction failed: " + result.message);
+    }
+    std::vector<double> weights = result.correction_factors;
+    for (double& w : weights) {
+        w = 1.0 / w;
+        if (!std::isfinite(w)) {
+            w = 0.0;
+        }
+    }
+    h5::FileWriter out(file, h5::WriteMode::Append);
+    h5::Handle ds = out.create_dataset(group + "/bins/weight", H5T_IEEE_F64LE, weights.size(), weights.size(),
+                                       h5::Filter::Hic2cool);
+    h5::FileWriter::write_block(ds.get(), H5T_NATIVE_DOUBLE, 0, weights.size(), weights.data());
+}
+
 bool ends_with(const std::string& text, const std::string& suffix) {
     return text.size() >= suffix.size() && text.compare(text.size() - suffix.size(), suffix.size(), suffix) == 0;
 }
@@ -1077,6 +1107,12 @@ MatrixResult build_porec_matrix(const MatrixOptions& options) {
         multiway::write_group_attributes(o.out_file, group, attributes);
     }
 
+    if (o.correction == Correction::Ice) {
+        for (const Resolution& res : resolutions) {
+            const std::string cooler_group = mcool ? "/resolutions/" + std::to_string(res.size) : std::string();
+            write_ice_weights(o.out_file, cooler_group, mcool ? o.out_file + "::" + cooler_group : o.out_file, o);
+        }
+    }
     if (!o.out_pairs.empty()) {
         write_pairs(o, chromosomes, consumer.pairs_, consumer.pair_names_);
     }

@@ -21,6 +21,7 @@ const char* const kUsage =
     "                           --outFileName FILENAME --resolutions RESOLUTION [RESOLUTION ...]\n"
     "                           [--chromosomeSizes FILE] [--chromosomes CHR [CHR ...]]\n"
     "                           [--decomposition {all,adjacent,weighted}]\n"
+    "                           [--correctionMethod {none,ICE}] [--iterNum ITERNUM]\n"
     "                           [--keepReadNames] [--triplets MINCOUNT]\n"
     "                           [--tripletsMinResolution BP] [--tripletsMaxFragments N]\n"
     "                           [--outPairs FILE] [--QCfolder FOLDER] [--genomeAssembly ASSEMBLY]\n"
@@ -77,6 +78,13 @@ const char* const kHelp =
     "                        natural order for tables, in header order for BAM files).\n"
     "  --decomposition {all,adjacent,weighted}\n"
     "                        Decomposition stored as count. (Default: adjacent).\n"
+    "  --correctionMethod {none,ICE}\n"
+    "                        Balance count with the iterative correction (ICE) of\n"
+    "                        hicCorrectMatrix and store the factors as the bin column\n"
+    "                        weight of every resolution, so that tools that need a\n"
+    "                        balanced matrix (hicMatrixSV) read the file as it is.\n"
+    "                        (Default: none).\n"
+    "  --iterNum ITERNUM     Maximum number of ICE iterations. (Default: 500).\n"
     "  --keepReadNames       Store the read name of every molecule.\n"
     "  --triplets MINCOUNT   Also write the distinct bin triples of the molecules that are\n"
     "                        seen in at least MINCOUNT molecules. Needs memory in\n"
@@ -154,6 +162,8 @@ int main(int argc, char** argv) {
         .choices({"all", "adjacent", "weighted"})
         .default_value("adjacent")
         .help("Decomposition stored as count.");
+    optional.add({"--correctionMethod"}).choices({"none", "ICE"}).default_value("none").help("Balance count with ICE.");
+    optional.add({"--iterNum"}).type("int").default_value(500).help("Maximum number of ICE iterations.");
     optional.add({"--keepReadNames"}).action(cli::Action::StoreTrue).help("Store the read name of every molecule.");
     optional.add({"--triplets"}).metavar("MINCOUNT").type("int").default_value(0).help("Write bin triples seen in at least this many molecules.");
     optional.add({"--tripletsMinResolution"}).metavar("BP").type("int").default_value(25000).help("Smallest resolution with triplets.");
@@ -222,6 +232,8 @@ int main(int argc, char** argv) {
     options.decomposition = decomposition == "all"        ? hicx::porec::Decomposition::All
                             : decomposition == "weighted" ? hicx::porec::Decomposition::Weighted
                                                           : hicx::porec::Decomposition::Adjacent;
+    options.correction = ns.str("correctionMethod") == "ICE" ? hicx::porec::Correction::Ice : hicx::porec::Correction::None;
+    options.ice_iterations = ns.integer("iterNum");
     options.keep_read_names = ns.flag("keepReadNames");
     options.triplets_min_count = ns.integer("triplets");
     options.triplets_min_resolution = ns.integer("tripletsMinResolution");
