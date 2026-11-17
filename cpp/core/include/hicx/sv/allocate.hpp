@@ -1,0 +1,60 @@
+// Allocation of multimapping Hi-C read pairs (hicAllocateMultimappers).
+//
+// (a) mHi-C (hicx/mhic.hpp) on the reference genome. (b) The same model with the
+// distance prior computed on the rearranged genome: the genomic distance of the two
+// ends of a candidate pair is the smaller of the reference distance and the distance
+// along the derivative chromosome of a called junction (Rearrangement).
+//
+// Input: the two per-mate BAM files of a Hi-C library (same reads, same order, as
+// hicBuildMatrix and hicPrepareVariantBam read them), aligned with alternative hits
+// in the XA tag. Output: the posterior of every candidate bin pair of every multi
+// read pair, one table row per multi read pair with the allocation made, and the
+// two BAM files with the allocated mates moved to the chosen alignment. The BAM
+// files have the records of the input in the input order, so that they replace the
+// input in hicPrepareVariantBam and hicFindJunctions.
+
+#ifndef HICX_SV_ALLOCATE_HPP
+#define HICX_SV_ALLOCATE_HPP
+
+#include <cstdint>
+#include <map>
+#include <string>
+#include <vector>
+
+namespace hicx::sv {
+
+struct AllocateOptions {
+    std::string mate1;
+    std::string mate2;
+    std::string out_prefix;
+    std::int64_t bin_size = 10000;
+    std::int64_t min_distance = -1;      // intra-chromosomal pairs closer than this are dropped; -1: 2 * bin_size
+    std::int32_t unique_mapq = 24;       // unique: mapped, MAPQ above this, no XA
+    std::vector<std::string> chromosomes;  // empty: every reference of the header
+    double threshold = 0.5;
+    int spline_bins = 150;
+    int passes = 2;
+    std::int64_t prior_min_distance = -1;  // -1: bin_size
+    std::int64_t prior_max_distance = -1;  // -1: none
+    std::string bias_file;                 // optional Fit-Hi-C bias file (chrom, midpoint, bias)
+    std::string prior_file;                // optional: use this prior instead of fitting one
+    std::vector<std::string> junctions;    // (b): hicFindJunctions tables
+    std::int64_t min_support = 3;
+    std::int64_t derivative_window = 2'000'000;
+    bool write_bam = true;
+    std::int32_t allocated_mapq = 30;
+    std::string mhic_dir;                  // when not empty: the files of the mHi-C pipeline (validPairs, step 4)
+    unsigned int threads = 4;
+};
+
+struct AllocateResult {
+    std::map<std::string, std::int64_t> counters;
+    std::string summary;  // text of the summary table
+};
+
+// Throws std::runtime_error.
+AllocateResult allocate_multimappers(const AllocateOptions& options);
+
+}  // namespace hicx::sv
+
+#endif  // HICX_SV_ALLOCATE_HPP

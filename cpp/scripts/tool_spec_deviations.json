@@ -165,6 +165,17 @@
             "reason": "No Python counterpart: new in 4.2, the port of caller/hap_contacts.py of the Hi-C discarded reads work (that script is the oracle; the equivalence script lives in that repository, tests/equiv_cpp_haplo.py) and the ctest hicHaplotypeContacts_cli. tool_specs.py checks the structure of its spec only."
         }
     ],
+    "hicAllocateMultimappers": [
+        {
+            "where": "",
+            "dest": "",
+            "fields": [
+                "tool"
+            ],
+            "kind": "cpp_only_tool",
+            "reason": "No Python counterpart: new in 4.2, the C++ implementation of the allocation model of mHi-C (github.com/yezhengSTAT/mHiC, MIT licence), whose steps 4 to 6 are the oracle (ctest hicAllocateMultimappers_cli compares the tables and the posteriors with its output on a synthetic library), plus the extension with the distance along derivative chromosomes. tool_specs.py checks the structure of its spec only."
+        }
+    ],
     "hicChainSV": [
         {
             "where": "",

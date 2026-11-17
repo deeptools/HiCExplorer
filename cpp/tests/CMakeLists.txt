@@ -61,6 +61,7 @@ add_executable(hicx_tests
     test_ent3c.cpp
     test_arrowhead.cpp
     test_sv.cpp
+    test_mhic.cpp
     test_python_api_core.cpp
     test_api_aggregate.cpp
     test_api_loops_correct.cpp
@@ -194,6 +195,12 @@ add_test(NAME hicHaplotypeContacts_cli
 add_test(NAME hicChainSV_cli
          COMMAND ${HICX_BASH} "${CMAKE_CURRENT_SOURCE_DIR}/cli/hicChainSV_cli.sh"
                  $<TARGET_FILE:hicChainSV> "${CMAKE_CURRENT_SOURCE_DIR}/fixtures/sv_haplo")
+
+# hicAllocateMultimappers (no Python counterpart): the model of mHi-C (github.com/yezhengSTAT/mHiC) is the
+# oracle; the expected files in fixtures/sv_multimap were written by its steps 4 to 6.
+add_test(NAME hicAllocateMultimappers_cli
+         COMMAND ${HICX_BASH} "${CMAKE_CURRENT_SOURCE_DIR}/cli/hicAllocateMultimappers_cli.sh"
+                 $<TARGET_FILE:hicAllocateMultimappers> "${CMAKE_CURRENT_SOURCE_DIR}/fixtures/sv_multimap")
 
 # hicMatrixQC (no Python counterpart): the report and the table on the shared
 # test matrices, and the round trip with hicBuildMatrix' QC statistics, checked
