@@ -329,6 +329,10 @@ TEST_CASE("hicPlotSV draws the events of a synthetic matrix in the order of the 
     // The output does not depend on the number of threads.
     CHECK(slurp(out1 + "/events.tsv") == slurp(out4 + "/events.tsv"));
     CHECK(slurp(out1 + "/report.pdf") == slurp(out4 + "/report.pdf"));
+    for (const char* name : {"events.bedpe", "small_variants.tsv", "small_variants.vcf", "report.html"}) {
+        CHECK_MESSAGE(slurp(out1 + "/" + name) == slurp(out4 + "/" + name), name);
+        CHECK_MESSAGE(!slurp(out1 + "/" + name).empty(), name);
+    }
     CHECK(slurp(out1 + "/events/del3M.pdf") == slurp(out4 + "/events/del3M.pdf"));
 }
 
