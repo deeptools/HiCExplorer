@@ -21,6 +21,7 @@
 #include <map>
 #include <memory>
 #include <string>
+#include <utility>
 #include <vector>
 
 #include "hicx/sv/chrom_table.hpp"
@@ -105,6 +106,12 @@ struct WalkRun {
 // junction settings and resolution are not used) and gives every molecule to the
 // consumer. Throws std::runtime_error on bad input.
 WalkRun run_walk_pipeline(const MoleculeWalkOptions& options, WalkConsumer& consumer);
+
+// The chromosomes (name, length) of Pore-C tables as the first `molecules`
+// molecules of the first table show them, in the order of first appearance. The
+// length is 0 for a table without the column chrom_length.
+[[nodiscard]] std::vector<std::pair<std::string, std::int64_t>> scan_table_chromosomes(
+    const std::vector<std::string>& files, std::int64_t molecules);
 
 // Runs the analysis; writes PREFIX.walks.tsv.gz and returns the other tables as
 // text. Throws std::runtime_error on bad input.

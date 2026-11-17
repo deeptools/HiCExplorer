@@ -723,6 +723,23 @@ std::string joined_counters(const std::map<std::string, std::int64_t>& counters)
 
 }  // namespace
 
+std::vector<std::pair<std::string, std::int64_t>> scan_table_chromosomes(const std::vector<std::string>& files,
+                                                                          std::int64_t molecules) {
+    if (files.empty()) {
+        fail("no table");
+    }
+    TableSource source({files.front()}, molecules);
+    RawBatch batch;
+    source.fill(batch, static_cast<std::size_t>(std::max<std::int64_t>(molecules, 1)));
+    const NameList names = *source.names();
+    const std::vector<std::int64_t> lengths = source.lengths();
+    std::vector<std::pair<std::string, std::int64_t>> out;
+    for (std::size_t i = 0; i < names.size(); ++i) {
+        out.emplace_back(names[i], lengths[i]);
+    }
+    return out;
+}
+
 WalkRun run_walk_pipeline(const MoleculeWalkOptions& o, WalkConsumer& consumer) {
     const Enzyme& enzyme = enzyme_by_name(o.enzyme);
     if (o.files.empty() || (o.input == WalkInput::HicMates && o.files.size() != 2) ||

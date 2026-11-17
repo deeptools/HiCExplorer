@@ -92,6 +92,8 @@ add_library(hicx4core
     src/chic_viewpoint.cpp
     src/chicago.cpp
     src/cool_adapter.cpp
+    src/multiway.cpp
+    src/porec_matrix.cpp
     src/correlate_api.cpp
     src/fasta_reader.cpp
     src/gz_text.cpp

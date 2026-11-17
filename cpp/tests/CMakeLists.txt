@@ -61,6 +61,7 @@ add_executable(hicx_tests
     test_ent3c.cpp
     test_arrowhead.cpp
     test_sv.cpp
+    test_porec_matrix.cpp
     test_python_api_core.cpp
     test_api_aggregate.cpp
     test_api_loops_correct.cpp
@@ -91,7 +92,8 @@ target_compile_definitions(hicx_tests PRIVATE
     HICX_STRIPES_FIXTURE_DIR="${CMAKE_CURRENT_SOURCE_DIR}/fixtures/stripenn"
     HICX_NUMPY_ORACLE_DIR="${CMAKE_CURRENT_SOURCE_DIR}/fixtures/numpy_oracle"
     HICX_SKLEARN_FIXTURE_DIR="${CMAKE_CURRENT_SOURCE_DIR}/fixtures/sklearn"
-    HICX_CPYTHON_FIXTURE_DIR="${CMAKE_CURRENT_SOURCE_DIR}/fixtures/cpython")
+    HICX_CPYTHON_FIXTURE_DIR="${CMAKE_CURRENT_SOURCE_DIR}/fixtures/cpython"
+    HICX_POREC_FIXTURE_DIR="${CMAKE_CURRENT_SOURCE_DIR}/fixtures/porec_matrix")
 
 # Real matrices from the Python test suite, used by the reader tests.
 target_compile_definitions(hicx_tests PRIVATE

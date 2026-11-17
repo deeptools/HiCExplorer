@@ -45,6 +45,7 @@ set(HICX_TOOLS
     hicChainSV
     hicPrepareVariantBam
     hicMoleculeWalks
+    hicBuildMatrixPoreC
     hicMergeLoops
     hicNormalize
     hicQuickQC

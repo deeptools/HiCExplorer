@@ -963,6 +963,63 @@ class PixelCursor {
 
 }  // namespace
 
+namespace {
+
+// The info dictionary hicmatrix builds (cool.py:375-402) in its insertion
+// order, which is also the key order of the 'metadata' JSON string.
+std::vector<std::pair<std::string, std::string>> cool_info(const CoolSaveOptions& options) {
+    std::vector<std::pair<std::string, std::string>> info{
+        {"format", "HDF5::Cooler"},
+        {"format-url", options.format_url},
+        {"generated-by", options.generated_by},
+        {"generated-by-cooler-lib", options.generated_by_cooler_lib},
+        {"tool-url", options.tool_url},
+    };
+    if (options.has_hic_metadata) {
+        for (const char* key :
+             {"matrix-generated-by", "matrix-generated-by-url", "genome-assembly"}) {
+            const auto found = options.hic_metadata.find(key);
+            if (found != options.hic_metadata.end()) {
+                info.emplace_back(key, found->second);
+            }
+        }
+    }
+    return info;
+}
+
+// Cool.save then overwrites the provenance on the *file root*, and only in
+// mode 'w' (cool.py:422-426). For a plain .cool the root is the cooler group;
+// for an mcool it is a different object, so the resolution groups keep
+// cooler's own provenance and the root becomes an mcool root. The float
+// total of the count column is put back as the group's 'sum'.
+void write_root_provenance(const std::string& uri,
+                           const std::vector<std::pair<std::string, std::string>>& info,
+                           const CoolSaveOptions& options, const std::optional<double>& float_total,
+                           const char* sum_attribute) {
+    const auto [path, group] = coolercpp::parse_cooler_uri(uri);
+    if (float_total.has_value() || !options.append) {
+        h5::FileWriter file(path, h5::WriteMode::Append);
+        if (float_total.has_value()) {
+            file.set_attribute(group, sum_attribute, *float_total);
+        }
+        if (!options.append) {
+            if (group.rfind("/resolutions/", 0) == 0) {
+                // The root of an mcool is not a cooler (issue 952): it carries
+                // the identity cooler's own zoomify writes, which makes
+                // list_coolers skip "/" and list the resolution groups only.
+                file.set_attribute("/", "format", std::string("HDF5::MCOOL"));
+                file.set_attribute("/", "format-version", std::int64_t{2});
+            } else {
+                for (const auto& [key, value] : info) {
+                    file.set_attribute("/", key, value);
+                }
+            }
+        }
+    }
+}
+
+}  // namespace
+
 void write_cool(const std::string& uri, MatrixData& data, const CoolSaveOptions& options) {
     CsrMatrix& matrix = data.matrix;
     const std::int64_t nbins = matrix.rows();
@@ -1163,24 +1220,7 @@ void write_cool(const std::string& uri, MatrixData& data, const CoolSaveOptions&
         }
     }
 
-    // The info dictionary hicmatrix builds (cool.py:375-402) in its insertion
-    // order, which is also the key order of the 'metadata' JSON string.
-    std::vector<std::pair<std::string, std::string>> info{
-        {"format", "HDF5::Cooler"},
-        {"format-url", options.format_url},
-        {"generated-by", options.generated_by},
-        {"generated-by-cooler-lib", options.generated_by_cooler_lib},
-        {"tool-url", options.tool_url},
-    };
-    if (options.has_hic_metadata) {
-        for (const char* key :
-             {"matrix-generated-by", "matrix-generated-by-url", "genome-assembly"}) {
-            const auto found = options.hic_metadata.find(key);
-            if (found != options.hic_metadata.end()) {
-                info.emplace_back(key, found->second);
-            }
-        }
-    }
+    const std::vector<std::pair<std::string, std::string>> info = cool_info(options);
 
     coolercpp::CreateOptions create;
     create.dtypes = {{"bin1_id", coolercpp::DType::Int32},
@@ -1300,30 +1340,119 @@ void write_cool(const std::string& uri, MatrixData& data, const CoolSaveOptions&
         }
     });
 
-    // Cool.save then overwrites the provenance on the *file root*, and only in
-    // mode 'w' (cool.py:422-426). For a plain .cool the root is the cooler
-    // group; for an mcool it is a different object, so the resolution groups
-    // keep cooler's own provenance and the root becomes an mcool root.
-    const auto [path, group] = coolercpp::parse_cooler_uri(uri);
-    if (float_total.has_value() || !options.append) {
-        h5::FileWriter file(path, h5::WriteMode::Append);
-        if (float_total.has_value()) {
-            file.set_attribute(group, "sum", *float_total);
+    write_root_provenance(uri, info, options, float_total, "sum");
+}
+
+void write_cool_pixels(const std::string& uri, const std::vector<CutInterval>& intervals,
+                       const std::vector<PixelColumnSpec>& columns,
+                       const std::function<bool(PixelColumnChunk&)>& next, const CoolSaveOptions& options,
+                       const std::string& mode, const std::vector<double>* weights) {
+    if (columns.empty()) {
+        throw std::runtime_error("write_cool_pixels: no value column");
+    }
+    const auto dtype_of = [](const std::string& name) {
+        if (name == "int32") {
+            return coolercpp::DType::Int32;
         }
-        if (!options.append) {
-            if (group.rfind("/resolutions/", 0) == 0) {
-                // The root of an mcool is not a cooler (issue 952): it carries
-                // the identity cooler's own zoomify writes, which makes
-                // list_coolers skip "/" and list the resolution groups only.
-                file.set_attribute("/", "format", std::string("HDF5::MCOOL"));
-                file.set_attribute("/", "format-version", std::int64_t{2});
-            } else {
-                for (const auto& [key, value] : info) {
-                    file.set_attribute("/", key, value);
-                }
+        if (name == "int64") {
+            return coolercpp::DType::Int64;
+        }
+        if (name == "float32") {
+            return coolercpp::DType::Float32;
+        }
+        if (name == "float64") {
+            return coolercpp::DType::Float64;
+        }
+        throw std::runtime_error("write_cool_pixels: unknown dtype " + name);
+    };
+    coolercpp::Table bins;
+    {
+        std::vector<std::string> names;
+        std::map<std::string, std::int32_t> code_of;
+        std::vector<std::int32_t> codes;
+        std::vector<std::int64_t> starts;
+        std::vector<std::int64_t> ends;
+        for (const CutInterval& bin : intervals) {
+            const auto [it, inserted] = code_of.emplace(bin.chrom, static_cast<std::int32_t>(names.size()));
+            if (inserted) {
+                names.push_back(bin.chrom);
             }
+            codes.push_back(it->second);
+            starts.push_back(bin.start);
+            ends.push_back(bin.end);
+        }
+        bins.set("chrom", coolercpp::Column::categorical(std::move(codes), std::move(names)));
+        bins.set("start", coolercpp::Column(std::move(starts)));
+        bins.set("end", coolercpp::Column(std::move(ends)));
+        if (weights != nullptr) {
+            bins.set("weight", coolercpp::Column(std::vector<double>(*weights)));
         }
     }
+    const std::vector<std::pair<std::string, std::string>> info = cool_info(options);
+    coolercpp::CreateOptions create;
+    std::vector<std::string> names;
+    create.dtypes = {{"bin1_id", coolercpp::DType::Int32}, {"bin2_id", coolercpp::DType::Int32}};
+    for (const PixelColumnSpec& column : columns) {
+        names.push_back(column.name);
+        create.dtypes.emplace_back(column.name, dtype_of(column.dtype));
+    }
+    create.columns = names;
+    coolercpp::json::Value metadata = coolercpp::json::Value::object();
+    for (const auto& [key, value] : info) {
+        metadata[key] = value;
+    }
+    for (const auto& [key, text] : options.metadata_json) {
+        if (std::optional<coolercpp::json::Value> parsed = coolercpp::json::parse(text)) {
+            metadata[key] = std::move(*parsed);
+        } else {
+            metadata[key] = text;
+        }
+    }
+    create.metadata = metadata;
+    create.ordered = true;
+    create.symmetric_upper = true;
+    create.mode = mode;
+    // The blocks come in storage order and are checked while they are built.
+    create.boundscheck = false;
+    create.dupcheck = false;
+    create.triucheck = false;
+    if (!options.creation_date.empty()) {
+        create.creation_date = options.creation_date;
+    }
+    create.generated_by = options.generated_by_cooler_lib;
+    const auto nbins = static_cast<std::int64_t>(intervals.size());
+    std::int64_t last_bin1 = -1;
+    std::int64_t last_bin2 = -1;
+    PixelColumnChunk chunk;
+    coolercpp::PixelChunks chunks = [&]() -> std::optional<coolercpp::Table> {
+        chunk.bin1.clear();
+        chunk.bin2.clear();
+        chunk.values.assign(columns.size(), {});
+        if (!next(chunk) || chunk.bin1.empty()) {
+            return std::nullopt;
+        }
+        for (std::size_t i = 0; i < chunk.bin1.size(); ++i) {
+            const std::int64_t a = chunk.bin1[i];
+            const std::int64_t b = chunk.bin2[i];
+            if (a < 0 || b < a || b >= nbins || a < last_bin1 || (a == last_bin1 && b <= last_bin2)) {
+                throw std::runtime_error("write_cool_pixels: pixels out of order or outside the bin table");
+            }
+            last_bin1 = a;
+            last_bin2 = b;
+        }
+        coolercpp::Table table;
+        table.set("bin1_id", coolercpp::Column(std::vector<std::int32_t>(chunk.bin1)));
+        table.set("bin2_id", coolercpp::Column(std::vector<std::int32_t>(chunk.bin2)));
+        for (std::size_t k = 0; k < columns.size(); ++k) {
+            coolercpp::Column values{std::vector<double>(chunk.values[k])};
+            table.set(columns[k].name, values.astype(dtype_of(columns[k].dtype)));
+        }
+        return table;
+    };
+    guarded([&] { coolercpp::create_cooler(uri, bins, chunks, create); });
+
+    // options.append: the file root already carries the provenance (a further resolution).
+    write_root_provenance(uri, info, options, std::nullopt, "sum");
 }
 
 void write_count_cool(const std::string& path, const std::vector<CutInterval>& bins,
