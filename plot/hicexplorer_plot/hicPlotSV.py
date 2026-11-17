@@ -15,7 +15,8 @@ cells drawn in a fixed colour).
 Data (see cpp/tools/hicPlotSV.cpp):
     outFolder, sampleName, matrix, version, dpi
     crops        .npy (2 * events, 80, 80) float32, panel A then B of each event
-    title_page   {header, rows, events, event_pages, skipped}
+    title_page   {header, rows, events, event_pages, skipped, summary [[label, text]], small_title,
+                 small_header, small_rows, small_total, caption, filter}
     circos       {arcs, ticks, labels, chords, inner, dots}  (degrees, unit circle)
     genome_matrix {tile_spec, resolution, size, chromosomes, marks, mark_radius}
     karyogram    {chromosomes, ticks, dots, size_classes, types}
@@ -124,14 +125,15 @@ def title_page(data):
         ("Matrix", data["matrix"]),
         ("Tool", "hicPlotSV " + data["version"]),
     ] + [tuple(row) for row in page["summary"]]
-    y = 0.84
+    y = 0.86
     for label, value in lines:
+        wrapped = textwrap.wrap(value, 95) or ["NA"]
         figure.text(0.06, y, label, fontsize=10.5, weight="bold", va="top")
-        figure.text(0.22, y, "\n".join(textwrap.wrap(value, 95)) or "NA", fontsize=10.5, va="top")
-        y -= 0.035 * (1 + len(textwrap.wrap(value, 95)) - 1) + 0.01
+        figure.text(0.22, y, "\n".join(wrapped), fontsize=10.5, va="top")
+        y -= 0.026 * len(wrapped) + 0.014
     rows = page["rows"]
-    top = y - 0.04
-    axis = figure.add_axes([0.06, 0.26, 0.44, top - 0.26])
+    top = y - 0.03
+    axis = figure.add_axes([0.06, 0.215, 0.44, top - 0.215])
     axis.axis("off")
     axis.set_title("Events shown by type, size class and layer", fontsize=10, loc="left")
     if rows:
@@ -139,12 +141,12 @@ def title_page(data):
                            colWidths=[0.24, 0.26, 0.1, 0.12, 0.14, 0.1])
         table.auto_set_font_size(False)
         table.set_fontsize(8)
-        table.scale(1, 1.2)
+        table.scale(1, 1.0)
         for (row, _column), cell in table.get_celld().items():
             cell.set_linewidth(0.4)
             if row == 0 or row == len(rows):
                 cell.set_text_props(weight="bold")
-    axis2 = figure.add_axes([0.53, 0.26, 0.44, top - 0.26])
+    axis2 = figure.add_axes([0.53, 0.215, 0.44, top - 0.215])
     axis2.axis("off")
     axis2.set_title(page["small_title"], fontsize=10, loc="left")
     if page["small_rows"]:
@@ -152,14 +154,14 @@ def title_page(data):
                             cellLoc="left", colWidths=[0.1, 0.15, 0.15, 0.09, 0.28, 0.23])
         table.auto_set_font_size(False)
         table.set_fontsize(8)
-        table.scale(1, 1.2)
+        table.scale(1, 1.0)
         for cell in table.get_celld().values():
             cell.set_linewidth(0.4)
         if page["small_total"] > len(page["small_rows"]):
-            figure.text(0.53, 0.228, "{} more shown on the genome pages are not listed here.".format(
+            figure.text(0.53, 0.2, "{} more shown on the genome pages are not listed here.".format(
                 page["small_total"] - len(page["small_rows"])), fontsize=8)
-    figure.text(0.06, 0.21, _wrap(page["caption"], 150), fontsize=8.5, va="top")
-    figure.text(0.06, 0.13, _wrap("Size classes: interchromosomal, < 1 kb, 1 kb to 100 kb, 100 kb to 1 Mb, "
+    figure.text(0.06, 0.175, _wrap(page["caption"], 150), fontsize=8.5, va="top")
+    figure.text(0.06, 0.085, _wrap("Size classes: interchromosomal, < 1 kb, 1 kb to 100 kb, 100 kb to 1 Mb, "
                                   "1 Mb to 10 Mb, >= 10 Mb. " + page["filter"], 150), fontsize=8.5, va="top")
     return figure
 
@@ -402,7 +404,7 @@ def _stats_panel(axis, stats):
     table = axis.table(cellText=stats["rows"], colLabels=stats["header"], loc="upper left", cellLoc="left")
     table.auto_set_font_size(False)
     table.set_fontsize(8.5)
-    table.scale(1, 1.2)
+    table.scale(1, 1.0)
     table.auto_set_column_width(list(range(len(stats["header"]))))
     for cell in table.get_celld().values():
         cell.set_linewidth(0.4)

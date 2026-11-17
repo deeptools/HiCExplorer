@@ -2334,8 +2334,13 @@ int main(int argc, char** argv) {
                               (!low_hidden && (std::isnan(e.support) || e.support >= args.genome_min_support) &&
                                (std::isnan(e.partners_max) || e.partners_max <= args.genome_max_partners));
             const bool small_ok = !e.small_table || std::isnan(e.support) || e.support >= args.small_min_support;
-            e.genome = (e.small_table ? small_ok : high) && !e.excluded;
-            if (e.excluded) {
+            // Small variants on contigs that the genome pages do not draw (unplaced, mitochondrial) are listed
+            // in the tables but take no place on the genome pages.
+            const bool undrawable = e.small_table && !canonical_name(e.chrom1);
+            e.genome = (e.small_table ? small_ok : high) && !e.excluded && !undrawable;
+            if (undrawable && !e.excluded) {
+                e.hidden = "non_canonical_chromosome";
+            } else if (e.excluded) {
                 ++(e.small_table ? n_small_excluded : n_excluded);
                 e.hidden = "excluded_region";
             } else if (!(e.small_table ? small_ok : high)) {
@@ -2439,7 +2444,8 @@ int main(int argc, char** argv) {
                 if (kept[i].small_table) small_all.push_back(i);
             }
             std::stable_sort(small_all.begin(), small_all.end(), [&](std::size_t x, std::size_t y) {
-                if (kept[x].excluded != kept[y].excluded) return !kept[x].excluded;
+                const auto group = [&](std::size_t i) { return kept[i].excluded ? 2 : (canonical_name(kept[i].chrom1) ? 0 : 1); };
+                if (group(x) != group(y)) return group(x) < group(y);
                 return small_before(kept[x], kept[y]);
             });
             const std::size_t small_limit = static_cast<std::size_t>(std::max<std::int64_t>(0, args.genome_max_small));
@@ -2697,7 +2703,7 @@ int main(int argc, char** argv) {
                 for (const Event& e : shown) {
                     if (!e.small_table) continue;
                     ++total;
-                    if (rows.size() < 14) {
+                    if (rows.size() < 16) {
                         rows.push_back(plot::json_strings({e.type_raw, fmt_int(static_cast<std::int64_t>(e.length)),
                                                            std::isnan(e.support) ? "NA" : fmt_int(static_cast<std::int64_t>(e.support)),
                                                            std::isnan(e.af) ? "NA" : fmt_double(e.af, "%.2f"),
