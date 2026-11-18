@@ -198,6 +198,20 @@ fi
     > /dev/null 2> "$work/err.txt"
 expect "segments: --segmentAllocation uniform gives every copy the weight 0.25" bash -c "
     awk -F'\t' 'NR > 1 { if (\$10 < 0.2499 || \$10 > 0.2501) bad = 1 } END { exit bad }' '$work/gu.segmentShares.tsv'"
+# segments from junctions: the five junctions of the fixture (the last one has 2 molecules, below --minSupport 5) give the segment
+# with its two copies; the allocation equals that of the table
+"$tool" -s "$g1" "$g2" -o "$work/gj" --binSize 20000 --priorFile "$gprior" --junctions "$fixtures/../sv_segments/seg.junctions.tsv" \
+    --minSupport 5 --segmentsFromJunctions --noBam > "$work/gjout.txt" 2> "$work/err.txt"
+expect "segments from junctions: one segment chrA:1000000-1200000 with the forward copy at chrA:4000000 and the reverse copy at chrB:2000000" \
+    bash -c "awk -F'\t' 'NR > 1 { print \$2, \$3, \$4, \$5, \$6, \$7 }' '$work/gj.segments.tsv' | sort | tr '\n' ';' | grep -q '^chrA 1000000 1200000 chrA 4000000 +;chrA 1000000 1200000 chrB 2000000 -;\$'"
+expect "segments from junctions: the presence test accepts both derived copies" \
+    bash -c "test \$(awk -F'\t' 'NR > 1 && \$16 == \"present\"' '$work/gj.segmentShares.tsv' | wc -l) -eq 2"
+"$tool" -s "$g1" "$g2" -o "$work/gt" --binSize 20000 --priorFile "$gprior" --junctions "$fixtures/../sv_segments/seg.tandem.junctions.tsv" \
+    --segmentsFromJunctions --noBam > /dev/null 2> "$work/err.txt"
+expect "segments from junctions: one junction that joins the end to the start of a stretch is a tandem duplication" \
+    bash -c "awk -F'\t' 'NR > 1 && \$4 == 1200000 && \$6 == 1200000 && \$7 == \"+\" && \$8 ~ /tandem/' '$work/gt.segments.tsv' | grep -q ."
+expect "--segmentsFromJunctions without --junctions fails" \
+    bash -c "! '$tool' -s '$g1' '$g2' -o '$work/x' --priorFile '$gprior' --segmentsFromJunctions --noBam 2> '$work/err.txt'"
 printf 'segment\tchrom\tstart\tend\tsiteChrom\tsitePos\torientation\nS\tchrNone\t1\t100\tchrA\t5\t+\n' > "$work/bad_segments.tsv"
 expect "segments: a table with a chromosome that is not in the header fails" \
     bash -c "! '$tool' -s '$g1' '$g2' -o '$work/x' --priorFile '$gprior' --segments '$work/bad_segments.tsv' --noBam 2> '$work/err.txt'"

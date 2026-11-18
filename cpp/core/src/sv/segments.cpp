@@ -123,23 +123,7 @@ SegmentTable derive_segments(const std::vector<mhic::Junction>& junctions, const
     const auto label_of = [&](std::int32_t tid, std::int64_t cut, bool reverse) {
         return chrom_names[static_cast<std::size_t>(tid)] + ":" + std::to_string(cut) + (reverse ? "-" : "+");
     };
-    // tandem duplications
-    for (const mhic::Junction& j : junctions) {
-        if (j.a.chrom != j.b.chrom) {
-            continue;
-        }
-        const mhic::JunctionEnd* right = j.a.side == 'R' ? &j.a : (j.b.side == 'R' ? &j.b : nullptr);
-        const mhic::JunctionEnd* left = j.a.side == 'L' ? &j.a : (j.b.side == 'L' ? &j.b : nullptr);
-        if (right == nullptr || left == nullptr || right == left || right->pos >= left->pos || !length_ok(right->pos, left->pos)) {
-            continue;
-        }
-        SegmentCopy c;
-        c.tid = j.a.chrom;
-        c.cut = left->pos;
-        c.reverse = false;
-        c.label = label_of(c.tid, c.cut, false) + " tandem";
-        found.push_back({j.a.chrom, right->pos, left->pos, std::move(c), j.support});
-    }
+    std::vector<bool> used(junctions.size(), false);
     // dispersed insertions: two junctions
     for (std::size_t i = 0; i < junctions.size(); ++i) {
         for (std::size_t k = i + 1; k < junctions.size(); ++k) {
@@ -173,9 +157,29 @@ SegmentTable derive_segments(const std::vector<mhic::Junction>& junctions, const
                     c.label = label_of(c.tid, c.cut, c.reverse);
                     found.push_back({g1.chrom, g_start.pos, g_end.pos, std::move(c), std::min(pair[0]->support, pair[1]->support)});
                     done = true;
+                    used[i] = true;
+                    used[k] = true;
                 }
             }
         }
+    }
+    // tandem duplications: a junction that is one of the two junctions of an insertion is not one
+    for (std::size_t ji = 0; ji < junctions.size(); ++ji) {
+        const mhic::Junction& j = junctions[ji];
+        if (used[ji] || j.a.chrom != j.b.chrom) {
+            continue;
+        }
+        const mhic::JunctionEnd* right = j.a.side == 'R' ? &j.a : (j.b.side == 'R' ? &j.b : nullptr);
+        const mhic::JunctionEnd* left = j.a.side == 'L' ? &j.a : (j.b.side == 'L' ? &j.b : nullptr);
+        if (right == nullptr || left == nullptr || right == left || right->pos >= left->pos || !length_ok(right->pos, left->pos)) {
+            continue;
+        }
+        SegmentCopy c;
+        c.tid = j.a.chrom;
+        c.cut = left->pos;
+        c.reverse = false;
+        c.label = label_of(c.tid, c.cut, false) + " tandem";
+        found.push_back({j.a.chrom, right->pos, left->pos, std::move(c), j.support});
     }
     std::stable_sort(found.begin(), found.end(), [](const Candidate& a, const Candidate& b) { return a.support > b.support; });
     SegmentTable table;

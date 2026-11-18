@@ -31,7 +31,10 @@ const char* const kUsage =
     "                               [--candidates {all,bestScore}] [--scoreTolerance SCORETOLERANCE]\n"
     "                               [--allocatedMapq ALLOCATEDMAPQ] [--unallocatedMapq UNALLOCATEDMAPQ]\n"
     "                               [--mhicDirectory MHICDIRECTORY]\n"
-    "                               [--segments SEGMENTS] [--segmentAllocation {em,uniform}]\n"
+    "                               [--segments SEGMENTS] [--segmentsFromJunctions]\n"
+    "                               [--segmentMinLength SEGMENTMINLENGTH] [--segmentMaxLength SEGMENTMAXLENGTH]\n"
+    "                               [--segmentSiteTolerance SEGMENTSITETOLERANCE]\n"
+    "                               [--segmentAllocation {em,uniform}]\n"
     "                               [--originalCopies ORIGINALCOPIES] [--segmentTestWindow SEGMENTTESTWINDOW]\n"
     "                               [--anchorTolerance ANCHORTOLERANCE]\n"
     "                               [--threads THREADS] [--help] [--version]\n";
@@ -129,6 +132,17 @@ const char* const kHelp =
     "                        0-based (the copy lies before this base), orientation is + or -. The original locus is\n"
     "                        implicit; lines with the same segment name add copies. Lines starting with # and a header\n"
     "                        starting with 'segment' are skipped.\n"
+    "  --segmentsFromJunctions\n"
+    "                        New in HiCExplorer 4.1. Derive the segments from the --junctions tables (with --minSupport):\n"
+    "                        two junctions that join the two sides of one site to the two ends of one segment are an\n"
+    "                        insertion (forward or reverse), one junction that joins the right end of a stretch to its\n"
+    "                        start on one chromosome is a tandem duplication. The segments used are written to\n"
+    "                        .segments.tsv; they are added to those of --segments.\n"
+    "  --segmentMinLength SEGMENTMINLENGTH, --segmentMaxLength SEGMENTMAXLENGTH\n"
+    "                        Length range in bp of the derived segments. (Default: 1000 to 10000000).\n"
+    "  --segmentSiteTolerance SEGMENTSITETOLERANCE\n"
+    "                        The two breakends at an insertion site may be this far apart (target site duplication or\n"
+    "                        small deletion); derived segments whose ends differ by less are one segment. (Default: 1000).\n"
     "  --segmentAllocation {em,uniform}\n"
     "                        em: weights of the copies by EM. uniform: equal weights and no anchors, the control of\n"
     "                        the evaluation. (Default: em).\n"
@@ -186,6 +200,10 @@ int main(int argc, char** argv) {
     optional.add({"--unallocatedMapq"}).type("int").default_value(-1).help("MAPQ of the multimapping mates of unallocated pairs.");
     optional.add({"--mhicDirectory"}).help("Directory for the files of the mHi-C pipeline.");
     optional.add({"--segments"}).input({"tsv"}).help("Table of duplicated or inserted segments and their copies.");
+    optional.add({"--segmentsFromJunctions"}).action(cli::Action::StoreTrue).help("Derive the segments from the --junctions tables.");
+    optional.add({"--segmentMinLength"}).type("int").default_value(1000).help("Minimum length of a derived segment in bp.");
+    optional.add({"--segmentMaxLength"}).type("int").default_value(10000000).help("Maximum length of a derived segment in bp.");
+    optional.add({"--segmentSiteTolerance"}).type("int").default_value(1000).help("Distance of the two breakends of a site in bp.");
     optional.add({"--segmentAllocation"}).choices({"em", "uniform"}).default_value("em").help("Weights of the copies: EM or equal (control).");
     optional.add({"--originalCopies"}).type("float").default_value(2.0).help("Copies of the original locus, for the copy number estimate.");
     optional.add({"--segmentTestWindow"}).type("int").default_value(500000).help("Half width of the window of the presence test in bp.");
@@ -239,6 +257,10 @@ int main(int argc, char** argv) {
     if (ns.given("segments")) {
         options.segments = ns.str("segments");
     }
+    options.segments_from_junctions = ns.flag("segmentsFromJunctions");
+    options.segment_min_length = ns.integer("segmentMinLength");
+    options.segment_max_length = ns.integer("segmentMaxLength");
+    options.segment_site_tolerance = ns.integer("segmentSiteTolerance");
     options.segment_allocation = ns.str("segmentAllocation");
     options.original_copies = ns.real("originalCopies");
     options.segment_test_window = ns.integer("segmentTestWindow");
