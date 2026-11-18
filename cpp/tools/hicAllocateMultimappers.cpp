@@ -31,6 +31,9 @@ const char* const kUsage =
     "                               [--candidates {all,bestScore}] [--scoreTolerance SCORETOLERANCE]\n"
     "                               [--allocatedMapq ALLOCATEDMAPQ] [--unallocatedMapq UNALLOCATEDMAPQ]\n"
     "                               [--mhicDirectory MHICDIRECTORY]\n"
+    "                               [--segments SEGMENTS] [--segmentAllocation {em,uniform}]\n"
+    "                               [--originalCopies ORIGINALCOPIES] [--segmentTestWindow SEGMENTTESTWINDOW]\n"
+    "                               [--anchorTolerance ANCHORTOLERANCE]\n"
     "                               [--threads THREADS] [--help] [--version]\n";
 
 const char* const kHelp =
@@ -50,6 +53,17 @@ const char* const kHelp =
     "--derivativeWindow bp of the breakend), they are |x - A| + |y - B| + 1 bp apart on the\n"
     "derivative chromosome, and the prior uses the smaller of this and the reference\n"
     "distance. Candidates near a breakend are then placed by their derivative distance.\n"
+    "\n"
+    "With --segments (new in HiCExplorer 4.1) a table of duplicated or inserted segments is read: stretches of the\n"
+    "reference that the sample carries at the original locus and at one or more other sites. Their reads map\n"
+    "uniquely to the one reference copy, but each read pair with a mate in a segment comes from one of the copies.\n"
+    "The candidates of such a pair are the copies; the contact probability of the other mate follows from the distance\n"
+    "along the derivative chromosomes (the reference with the copies inserted). An EM over all pairs of a segment\n"
+    "estimates the weight of each copy (its share of the contacts of the segment) and the posterior of each pair;\n"
+    "pairs with a mate that crosses the junction of a copy (split read) are anchored to that copy. The mate of the\n"
+    "allocated copy is moved to the derivative position, written in the reference frame of its partner. The tables\n"
+    ".segments.tsv, .segmentShares.tsv (weights, estimated copies, test of the presence of each copy) and\n"
+    ".segmentPairs.tsv are written.\n"
     "\n"
     "Required arguments:\n"
     "  --samFiles MATE1 MATE2, -s MATE1 MATE2\n"
@@ -110,6 +124,25 @@ const char* const kHelp =
     "  --mhicDirectory MHICDIRECTORY\n"
     "                        Write the files of the mHi-C pipeline into this directory\n"
     "                        (sample.validPairs and the tables of its step 4).\n"
+    "  --segments SEGMENTS   New in HiCExplorer 4.1. Table (TSV) with one line per copy of a segment: segment, chrom, start,\n"
+    "                        end, siteChrom, sitePos, orientation[, label]. start is 0-based and end exclusive, sitePos is\n"
+    "                        0-based (the copy lies before this base), orientation is + or -. The original locus is\n"
+    "                        implicit; lines with the same segment name add copies. Lines starting with # and a header\n"
+    "                        starting with 'segment' are skipped.\n"
+    "  --segmentAllocation {em,uniform}\n"
+    "                        em: weights of the copies by EM. uniform: equal weights and no anchors, the control of\n"
+    "                        the evaluation. (Default: em).\n"
+    "  --originalCopies ORIGINALCOPIES\n"
+    "                        Copies of the original locus in the sample; estimated_copies of a site is this number times\n"
+    "                        the weight of the site over the weight of the original locus. (Default: 2).\n"
+    "  --segmentTestWindow SEGMENTTESTWINDOW\n"
+    "                        Half width in bp of the window around a site in which the partners of the segment mates are\n"
+    "                        counted for the presence test; the controls are windows of this size shifted along the\n"
+    "                        chromosome (mirrored at the segment when site and segment share the chromosome).\n"
+    "                        (Default: 500000).\n"
+    "  --anchorTolerance ANCHORTOLERANCE\n"
+    "                        A mate that lies within this distance of a segment edge and has a supplementary alignment\n"
+    "                        within this distance of the site of a copy crosses its junction. (Default: 200).\n"
     "  --threads THREADS, -t THREADS\n"
     "                        Number of threads to use. (Default: 4).\n"
     "  --help, -h            show this help message and exit\n"
@@ -152,6 +185,11 @@ int main(int argc, char** argv) {
     optional.add({"--allocatedMapq"}).type("int").default_value(30).help("MAPQ of an allocated multimapping mate.");
     optional.add({"--unallocatedMapq"}).type("int").default_value(-1).help("MAPQ of the multimapping mates of unallocated pairs.");
     optional.add({"--mhicDirectory"}).help("Directory for the files of the mHi-C pipeline.");
+    optional.add({"--segments"}).input({"tsv"}).help("Table of duplicated or inserted segments and their copies.");
+    optional.add({"--segmentAllocation"}).choices({"em", "uniform"}).default_value("em").help("Weights of the copies: EM or equal (control).");
+    optional.add({"--originalCopies"}).type("float").default_value(2.0).help("Copies of the original locus, for the copy number estimate.");
+    optional.add({"--segmentTestWindow"}).type("int").default_value(500000).help("Half width of the window of the presence test in bp.");
+    optional.add({"--anchorTolerance"}).type("int").default_value(200).help("Distance of a split read to breakend and segment edge in bp.");
     optional.add({"--threads", "-t"}).type("int").default_value(4).help("Number of threads to use.");
     optional.add({"--help", "-h"}).action(cli::Action::Help).help("show this help message and exit");
     optional.add({"--version"}).version(std::string("%(prog)s ") + hicx::kVersion);
@@ -198,6 +236,13 @@ int main(int argc, char** argv) {
     if (ns.given("mhicDirectory")) {
         options.mhic_dir = ns.str("mhicDirectory");
     }
+    if (ns.given("segments")) {
+        options.segments = ns.str("segments");
+    }
+    options.segment_allocation = ns.str("segmentAllocation");
+    options.original_copies = ns.real("originalCopies");
+    options.segment_test_window = ns.integer("segmentTestWindow");
+    options.anchor_tolerance = ns.integer("anchorTolerance");
     options.threads = static_cast<unsigned int>(std::max<std::int64_t>(1, ns.integer("threads")));
     if (options.bin_size < 1 || options.spline_bins < 4 || options.passes < 1) {
         std::fprintf(stderr, "hicAllocateMultimappers: --binSize must be positive, --splineBins at least 4 and --splinePasses at least 1\n");

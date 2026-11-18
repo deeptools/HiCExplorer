@@ -20,6 +20,7 @@
 #include "hicx/gz_text.hpp"
 #include "hicx/mhic.hpp"
 #include "hicx/sv/alignment.hpp"
+#include "hicx/sv/segments.hpp"
 #include "hicx/version.hpp"
 
 namespace hicx::sv {
@@ -318,6 +319,140 @@ const char* kind_name(Kind k) {
     }
 }
 
+
+// ---- duplicated or inserted segments (--segments) ---------------------------------------------------------------
+
+enum class SegmentPairType : std::uint8_t { Contact, Within };
+
+// A uniquely mapped read pair with a mate in a segment.
+struct SegmentPair {
+    std::uint32_t ordinal = 0;
+    std::string name;
+    std::uint32_t segment = 0;
+    SegmentPairType type = SegmentPairType::Contact;
+    int mate = 0;                 // 0: mate 1 lies in the segment, 1: mate 2; Within: both
+    std::int64_t center = 0;      // reference position of the mate in the segment
+    std::int32_t y_tid = -1;      // the other mate
+    std::int64_t y_center = 0;
+    int anchored = -1;
+};
+
+struct SegmentDecision {
+    std::uint32_t segment = 0;
+    int copy = 0;
+    int mate = 0;
+    std::int64_t frame_shift = 0;
+    double posterior = 1.0;
+    bool within = false;
+};
+
+// A copy of the record's anchor: the mate lies at the edge of the segment and its supplementary alignment at the
+// site of a copy (a read that crosses the junction of that copy). Returns the copy, -1 for none.
+int anchored_copy(const BamRecord& record, const BamReader& reader, const Candidate& primary, const DuplicatedSegment& segment,
+                  std::int64_t tolerance) {
+    const std::string sa = record.tag_string("SA");
+    if (sa.empty()) {
+        return -1;
+    }
+    std::vector<SaHit> hits;
+    parse_sa(sa, hits);
+    std::vector<CigarElement> cigar;
+    const std::int64_t primary_end = primary.pos + primary.alen;
+    const bool near_start = std::llabs(primary.pos - segment.start) <= tolerance;
+    const bool near_end = std::llabs(primary_end - segment.end) <= tolerance;
+    for (const SaHit& hit : hits) {
+        const std::int32_t tid = reader.tid_of(std::string(hit.chrom));
+        if (tid < 0) {
+            continue;
+        }
+        parse_cigar_text(hit.cigar, cigar);
+        const std::int64_t hit_end = hit.pos + cigar_extent(cigar).reference_length;
+        for (std::size_t c = 1; c < segment.copies.size(); ++c) {
+            const SegmentCopy& copy = segment.copies[c];
+            if (copy.tid != tid) {
+                continue;
+            }
+            const bool left = hit_end >= copy.cut - tolerance && hit_end <= copy.cut + tolerance;
+            const bool right = hit.pos >= copy.cut - tolerance && hit.pos <= copy.cut + tolerance;
+            const bool ok = copy.reverse ? ((left && near_end) || (right && near_start)) : ((left && near_start) || (right && near_end));
+            if (ok) {
+                return static_cast<int>(c);
+            }
+        }
+    }
+    return -1;
+}
+
+double unit_hash(const std::string& text) {
+    std::uint64_t h = 1469598103934665603ULL;
+    for (const unsigned char c : text) {
+        h ^= c;
+        h *= 1099511628211ULL;
+    }
+    h ^= h >> 33;
+    h *= 0xff51afd7ed558ccdULL;
+    h ^= h >> 33;
+    return static_cast<double>(h >> 11) * (1.0 / 9007199254740992.0);
+}
+
+std::size_t draw_copy(const std::vector<double>& probability, const std::string& name) {
+    const double u = unit_hash(name);
+    double cumulative = 0.0;
+    for (std::size_t c = 0; c < probability.size(); ++c) {
+        cumulative += probability[c];
+        if (u < cumulative) {
+            return c;
+        }
+    }
+    return probability.size() - 1;
+}
+
+std::string fixed(double value, int digits) {
+    char buffer[64];
+    std::snprintf(buffer, sizeof(buffer), "%.*f", digits, value);
+    return buffer;
+}
+
+// A mate of a segment pair placed in the copy: the record at the position of the copy on the derivative
+// chromosome, written in the reference frame of the other mate. Returns 1 when moved, 0 when it stays, -1 when it
+// cannot be written.
+int move_to_copy(const BamRecord& source, const SegmentDecision& dec, const SegmentTable& table, const DerivativeFrame& frame,
+                 const std::vector<std::int64_t>& lengths, const BamReader& reader, BamRecord& out) {
+    bam1_t* src = source.handle();
+    std::vector<CigarElement> cigar;
+    source.cigar_into(cigar);
+    const std::int64_t alen = cigar_extent(cigar).reference_length;
+    const DuplicatedSegment& segment = table.segments[dec.segment];
+    const std::size_t copy = static_cast<std::size_t>(dec.copy);
+    std::int32_t tid = -1;
+    const std::int64_t left = frame.place_interval(dec.segment, copy, src->core.pos, alen, &tid);
+    const std::int64_t new_pos = left - dec.frame_shift;
+    const bool mirrored = copy > 0 && segment.copies[copy].reverse;
+    if (tid == src->core.tid && new_pos == src->core.pos && !mirrored) {
+        return 0;
+    }
+    if (new_pos < 0 || tid < 0 || static_cast<std::size_t>(tid) >= lengths.size() || new_pos + alen > lengths[static_cast<std::size_t>(tid)]) {
+        return -1;
+    }
+    Candidate cand;
+    cand.tid = tid;
+    cand.pos = new_pos;
+    cand.alen = alen;
+    cand.reverse = ((src->core.flag & BAM_FREVERSE) != 0) != mirrored;
+    std::int64_t nm_tag = 0;
+    if (source.tag_int("NM", nm_tag)) {
+        cand.nm = static_cast<std::int32_t>(nm_tag);
+    }
+    if (mirrored) {
+        std::reverse(cigar.begin(), cigar.end());
+    }
+    for (const CigarElement& e : cigar) {
+        cand.cigar += std::to_string(e.length);
+        cand.cigar += e.op;
+    }
+    return relocate(source, cand, dec.posterior, src->core.qual, reader, out) ? 1 : -1;
+}
+
 }  // namespace
 
 AllocateResult allocate_multimappers(const AllocateOptions& opt) {
@@ -346,6 +481,41 @@ AllocateResult allocate_multimappers(const AllocateOptions& opt) {
         }
         allowed.push_back(it->second);
     }
+
+    // ---- segments: the segments and their copies (--segments, --segmentsFromJunctions) ------------------
+    SegmentTable segment_table;
+    if (!opt.segments.empty()) {
+        segment_table = load_segments(opt.segments, ids);
+        for (DuplicatedSegment& seg : segment_table.segments) {
+            seg.copies[0].label = names[static_cast<std::size_t>(seg.tid)] + ":" + std::to_string(seg.start) + "-" +
+                                  std::to_string(seg.end) + " original";
+        }
+    }
+    if (opt.segments_from_junctions) {
+        if (opt.junctions.empty()) {
+            throw std::runtime_error("--segmentsFromJunctions needs --junctions");
+        }
+        DeriveOptions derive;
+        derive.min_length = opt.segment_min_length;
+        derive.max_length = opt.segment_max_length;
+        derive.site_tolerance = opt.segment_site_tolerance;
+        SegmentTable derived = derive_segments(mhic::load_junctions(opt.junctions, ids, opt.min_support), names, derive);
+        for (DuplicatedSegment& seg : derived.segments) {
+            segment_table.segments.push_back(std::move(seg));
+        }
+    }
+    const bool use_segments = !segment_table.empty();
+    if (!opt.segments.empty() || opt.segments_from_junctions) {
+        counters["segments"] = static_cast<std::int64_t>(segment_table.segments.size());
+        std::int64_t sites = 0;
+        for (const DuplicatedSegment& seg : segment_table.segments) {
+            sites += static_cast<std::int64_t>(seg.copies.size()) - 1;
+        }
+        counters["segment_copies"] = sites;
+    }
+    const DerivativeFrame frame(segment_table);
+    const SegmentIndex segment_index(segment_table);
+    std::vector<SegmentPair> segment_pairs;
 
     // ---- step 3: the candidate alignment pairs of every read pair -------------------------------
     std::vector<PairRow> rows;
@@ -443,6 +613,42 @@ AllocateResult allocate_multimappers(const AllocateOptions& opt) {
                     r.strand2 = a.reverse ? '-' : '+';
                 }
                 pair_rows.push_back(r);
+            }
+        }
+        if (use_segments && kind == Kind::UniUni && pair_rows.size() == 1) {
+            const Candidate& ca = m1.candidates[0];
+            const Candidate& cb = m2.candidates[0];
+            const std::int64_t center1 = (2 * ca.pos + ca.alen) / 2;
+            const std::int64_t center2 = (2 * cb.pos + cb.alen) / 2;
+            const int s1 = segment_index.find(ca.tid, center1);
+            const int s2 = segment_index.find(cb.tid, center2);
+            if (s1 >= 0 && s2 >= 0 && s1 != s2) {
+                ++counters["segment_pairs_between_two_segments_left_in_place"];
+            } else if (s1 >= 0 || s2 >= 0) {
+                SegmentPair sp;
+                sp.ordinal = this_ordinal;
+                sp.name = name1;
+                if (s1 >= 0 && s2 >= 0) {
+                    sp.type = SegmentPairType::Within;
+                    sp.mate = 2;
+                    sp.segment = static_cast<std::uint32_t>(s1);
+                    sp.center = center1;
+                } else {
+                    const bool first = s1 >= 0;
+                    sp.segment = static_cast<std::uint32_t>(first ? s1 : s2);
+                    sp.mate = first ? 0 : 1;
+                    sp.center = first ? center1 : center2;
+                    sp.y_tid = first ? cb.tid : ca.tid;
+                    sp.y_center = first ? center2 : center1;
+                    const BamRecord* record = first ? p1 : p2;
+                    if (record != nullptr && opt.segment_allocation != "uniform") {
+                        sp.anchored = anchored_copy(*record, (first ? reader1 : reader2).reader(), first ? ca : cb,
+                                                    segment_table.segments[sp.segment], opt.anchor_tolerance);
+                    }
+                }
+                segment_pairs.push_back(std::move(sp));
+                ++counters["segment_pairs"];
+                continue;
             }
         }
         if (kind != Kind::UniUni) {
@@ -613,6 +819,199 @@ AllocateResult allocate_multimappers(const AllocateOptions& opt) {
         }
     }
 
+    // ---- segments: EM over the copies --------------------------------------------------------------------
+    std::unordered_map<std::uint32_t, SegmentDecision> segment_decisions;
+    if (use_segments) {
+        const std::size_t n_segments = segment_table.segments.size();
+        std::vector<SegmentPairData> data;
+        std::vector<std::size_t> data_of_pair(segment_pairs.size(), 0);
+        const bool uniform = opt.segment_allocation == "uniform";
+        for (std::size_t i = 0; i < segment_pairs.size(); ++i) {
+            const SegmentPair& sp = segment_pairs[i];
+            if (sp.type == SegmentPairType::Within) {
+                continue;
+            }
+            SegmentPairData d;
+            d.segment = sp.segment;
+            d.anchored = sp.anchored;
+            const DuplicatedSegment& seg = segment_table.segments[sp.segment];
+            d.likelihood.resize(seg.copies.size());
+            for (std::size_t c = 0; c < seg.copies.size(); ++c) {
+                d.likelihood[c] = uniform ? 1.0
+                                          : mhic::prior_at_distance(prior, frame.distance(sp.segment, c, sp.center, sp.y_tid, sp.y_center));
+            }
+            data_of_pair[i] = data.size();
+            data.push_back(std::move(d));
+        }
+        const SegmentEmResult seg_em = segment_em(data, segment_table, uniform);
+        counters["segment_em_iterations"] = seg_em.iterations;
+
+        std::vector<std::vector<std::int64_t>> assigned(n_segments);
+        std::vector<std::vector<std::int64_t>> anchored_count(n_segments);
+        std::vector<std::int64_t> within_count(n_segments, 0);
+        for (std::size_t g = 0; g < n_segments; ++g) {
+            assigned[g].assign(segment_table.segments[g].copies.size(), 0);
+            anchored_count[g].assign(segment_table.segments[g].copies.size(), 0);
+        }
+        std::string pair_text = "qname\tsegment\ttype\tcopy\tcopy_label\tposterior\tanchored\tposterior_by_copy\n";
+        for (std::size_t i = 0; i < segment_pairs.size(); ++i) {
+            const SegmentPair& sp = segment_pairs[i];
+            const DuplicatedSegment& seg = segment_table.segments[sp.segment];
+            SegmentDecision dec;
+            dec.segment = sp.segment;
+            dec.mate = sp.mate;
+            std::string by_copy;
+            std::string type_name;
+            if (sp.type == SegmentPairType::Within) {
+                // both mates in the segment: no partner outside to tell the copies apart, the copy is drawn with the weights
+                const std::vector<double>& w = seg_em.weights[sp.segment];
+                dec.copy = static_cast<int>(draw_copy(w, sp.name));
+                dec.posterior = w[static_cast<std::size_t>(dec.copy)];
+                dec.within = true;
+                dec.frame_shift = frame.site_shift(sp.segment, static_cast<std::size_t>(dec.copy));
+                type_name = "within_segment";
+                ++within_count[sp.segment];
+                for (std::size_t c = 0; c < w.size(); ++c) {
+                    by_copy += (c ? "," : "") + fixed(w[c], 4);
+                }
+                ++counters["segment_pairs_within_segment"];
+            } else {
+                const std::vector<double>& post = seg_em.posterior[data_of_pair[i]];
+                std::size_t best = 0;
+                for (std::size_t c = 1; c < post.size(); ++c) {
+                    if (post[c] > post[best]) {
+                        best = c;
+                    }
+                }
+                if (sp.anchored >= 0) {
+                    type_name = "anchored";
+                    ++anchored_count[sp.segment][static_cast<std::size_t>(sp.anchored)];
+                    ++counters["segment_pairs_anchored"];
+                    dec.copy = sp.anchored;
+                    dec.posterior = 1.0;
+                } else if (post[best] > opt.threshold) {
+                    type_name = "allocated";
+                    ++counters["segment_pairs_allocated"];
+                    dec.copy = static_cast<int>(best);
+                    dec.posterior = post[best];
+                } else {
+                    type_name = "drawn";
+                    ++counters["segment_pairs_drawn"];
+                    dec.copy = static_cast<int>(draw_copy(post, sp.name));
+                    dec.posterior = post[static_cast<std::size_t>(dec.copy)];
+                }
+                dec.frame_shift = frame.shift(sp.y_tid, sp.y_center);
+                for (std::size_t c = 0; c < post.size(); ++c) {
+                    by_copy += (c ? "," : "") + fixed(post[c], 4);
+                }
+            }
+            ++assigned[sp.segment][static_cast<std::size_t>(dec.copy)];
+            segment_decisions.emplace(sp.ordinal, dec);
+            pair_text += sp.name + '\t' + seg.name + '\t' + type_name + '\t' + std::to_string(dec.copy) + '\t' +
+                         seg.copies[static_cast<std::size_t>(dec.copy)].label + '\t' + fixed(dec.posterior, 4) + '\t' +
+                         std::to_string(sp.anchored) + '\t' + by_copy + '\n';
+        }
+
+        // presence test: partners of the segment mates near a site against windows that cannot hold a copy
+        const std::vector<std::int64_t>& chrom_lengths = reader1.reader().lengths();
+        std::string share_text =
+            "segment\tcopy\tlabel\tchrom\tposition\torientation\tpairs_contact\tpairs_anchored\tpairs_assigned\tweight\tratio_to_original\t"
+            "estimated_copies\tpairs_near_site\texpected_near_site\tlog10_p\tcall\n";
+        const std::int64_t window = opt.segment_test_window;
+        for (std::size_t g = 0; g < n_segments; ++g) {
+            const DuplicatedSegment& seg = segment_table.segments[g];
+            const std::vector<double>& w = seg_em.weights[g];
+            std::int64_t n_contact = 0;
+            std::vector<std::pair<std::int32_t, std::int64_t>> partners;
+            for (const SegmentPair& sp : segment_pairs) {
+                if (sp.segment == g && sp.type == SegmentPairType::Contact) {
+                    ++n_contact;
+                    partners.emplace_back(sp.y_tid, sp.y_center);
+                }
+            }
+            for (std::size_t c = 0; c < seg.copies.size(); ++c) {
+                const SegmentCopy& copy = seg.copies[c];
+                std::int64_t observed = 0;
+                double expected = 0.0;
+                double log_p = 0.0;
+                const char* call = "-";
+                if (c > 0) {
+                    const auto count_in = [&](std::int64_t centre) {
+                        std::int64_t n = 0;
+                        for (const auto& [tid, pos] : partners) {
+                            if (tid == copy.tid && pos >= centre - window && pos < centre + window) {
+                                ++n;
+                            }
+                        }
+                        return n;
+                    };
+                    observed = count_in(copy.cut);
+                    const std::int64_t chrom_length = chrom_lengths[static_cast<std::size_t>(copy.tid)];
+                    std::vector<std::int64_t> centres;
+                    const bool same_chrom = copy.tid == seg.tid;
+                    const std::int64_t segment_mid = (seg.start + seg.end) / 2;
+                    const std::int64_t site_distance = std::llabs(copy.cut - segment_mid);
+                    // controls tile the chromosome in steps of the window; on the chromosome of the segment only windows at
+                    // 0.5 to 2 times the distance of the site to the segment, because the contacts of the segment decay
+                    std::vector<std::pair<std::int64_t, std::int64_t>> ranked;
+                    for (std::int64_t centre = window; centre + window <= chrom_length; centre += 2 * window) {
+                        if (std::llabs(centre - copy.cut) < 2 * window) {
+                            continue;
+                        }
+                        if (same_chrom) {
+                            const std::int64_t d = std::llabs(centre - segment_mid);
+                            if (2 * d < site_distance || d > 2 * site_distance) {
+                                continue;
+                            }
+                            ranked.emplace_back(std::llabs(d - site_distance), centre);
+                        } else {
+                            ranked.emplace_back(std::llabs(centre - copy.cut), centre);
+                        }
+                    }
+                    std::sort(ranked.begin(), ranked.end());
+                    for (std::size_t i = 0; i < ranked.size() && centres.size() < 20; ++i) {
+                        centres.push_back(ranked[i].second);
+                    }
+                    std::int64_t total = 0;
+                    std::int64_t used = 0;
+                    for (const std::int64_t centre : centres) {
+                        bool blocked = false;
+                        for (const DuplicatedSegment& other : segment_table.segments) {
+                            for (const SegmentCopy& oc : other.copies) {
+                                if (oc.tid == copy.tid && !oc.original && std::llabs(oc.cut - centre) < 2 * window) {
+                                    blocked = true;
+                                }
+                            }
+                            if (other.tid == copy.tid && other.start < centre + window && other.end > centre - window) {
+                                blocked = true;
+                            }
+                        }
+                        if (blocked) {
+                            continue;
+                        }
+                        total += count_in(centre);
+                        ++used;
+                    }
+                    expected = used > 0 ? static_cast<double>(total) / static_cast<double>(used) : 0.0;
+                    log_p = used > 0 ? poisson_log10_upper_tail(observed, std::max(expected, 0.5)) : 0.0;
+                    call = used == 0 ? "no_control" : (log_p < -3.0 && static_cast<double>(observed) >= 2.0 * expected ? "present" : "not_supported");
+                }
+                const double ratio = w[0] > 0.0 ? w[c] / w[0] : 0.0;
+                share_text += seg.name + '\t' + std::to_string(c) + '\t' + copy.label + '\t' + names[static_cast<std::size_t>(copy.tid)] + '\t' +
+                              std::to_string(copy.cut) + '\t' + (copy.original ? "." : (copy.reverse ? "-" : "+")) + '\t' +
+                              std::to_string(n_contact) + '\t' + std::to_string(anchored_count[g][c]) + '\t' +
+                              std::to_string(assigned[g][c]) + '\t' + fixed(w[c], 6) + '\t' + fixed(ratio, 4) + '\t' +
+                              fixed(opt.original_copies * ratio, 3) + '\t' + (c > 0 ? std::to_string(observed) : std::string("-")) + '\t' +
+                              (c > 0 ? fixed(expected, 2) : std::string("-")) + '\t' + (c > 0 ? fixed(log_p, 2) : std::string("-")) + '\t' + call + '\n';
+            }
+        }
+        if (!opt.out_prefix.empty()) {
+            std::ofstream(opt.out_prefix + ".segments.tsv", std::ios::binary) << format_segments(segment_table, names);
+            std::ofstream(opt.out_prefix + ".segmentShares.tsv", std::ios::binary) << share_text;
+            std::ofstream(opt.out_prefix + ".segmentPairs.tsv", std::ios::binary) << pair_text;
+        }
+    }
+
     // ---- decisions -----------------------------------------------------------------------------------------
     struct Outcome {
         const char* status = "no_valid_candidate";
@@ -736,6 +1135,8 @@ AllocateResult allocate_multimappers(const AllocateOptions& opt) {
         std::int64_t failed = 0;
         std::int64_t in_place = 0;
         std::int64_t unallocated = 0;
+        std::int64_t segment_moved = 0;
+        std::int64_t segment_failed = 0;
         std::vector<BamRecord> h1;
         std::vector<BamRecord> h2;
         Scratch sc;
@@ -772,6 +1173,26 @@ AllocateResult allocate_multimappers(const AllocateOptions& opt) {
                         ++failed;
                     }
                 }
+            } else if (const auto sdec = segment_decisions.find(k); sdec != segment_decisions.end()) {
+                for (int mate = 0; mate < 2; ++mate) {
+                    if (sdec->second.mate != 2 && sdec->second.mate != mate) {
+                        continue;
+                    }
+                    std::vector<BamRecord>& group = mate == 0 ? h1 : h2;
+                    const std::size_t pi = primary_index(group);
+                    if (pi >= group.size()) {
+                        continue;
+                    }
+                    BamRecord moved_record;
+                    const int status = move_to_copy(group[pi], sdec->second, segment_table, frame, reader1.reader().lengths(),
+                                                    (mate == 0 ? in1 : in2).reader(), moved_record);
+                    if (status > 0) {
+                        group[pi] = std::move(moved_record);
+                        ++segment_moved;
+                    } else if (status < 0) {
+                        ++segment_failed;
+                    }
+                }
             } else if (opt.unallocated_mapq >= 0) {
                 for (int mate = 0; mate < 2; ++mate) {
                     std::vector<BamRecord>& group = mate == 0 ? h1 : h2;
@@ -796,6 +1217,10 @@ AllocateResult allocate_multimappers(const AllocateOptions& opt) {
         counters["mates_not_moved_cigar_mismatch"] = failed;
         counters["mates_allocated_in_place"] = in_place;
         counters["mates_unallocated_mapq_set"] = unallocated;
+        if (use_segments) {
+            counters["segment_mates_moved"] = segment_moved;
+            counters["segment_mates_not_moved_out_of_range"] = segment_failed;
+        }
     }
 
     for (const auto& [key, value] : counters) {
