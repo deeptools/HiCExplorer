@@ -62,6 +62,12 @@ struct MicrocExtra {
     std::uint8_t own_reverse = 0;
     std::uint8_t joints = 0;                    // joints of the whole read that passed the quality filters
     std::array<std::uint64_t, 2> other{};       // loci of the pieces of the read that are not the two of the joint
+    // 5' end of the read (its start in sequencing direction): chromosome id (-1: unknown), reference position and
+    // strand. Duplicates of one cluster (PCR, optical) share it; the 3' end of the read is not used because the
+    // aligner clips it differently when the base calls at the end of a long read differ.
+    std::int32_t start_chrom = -1;
+    std::int32_t start_pos = 0;
+    std::uint8_t start_reverse = 0;
 };
 
 // A split read of the library (any joint), for the multi-joint rate.

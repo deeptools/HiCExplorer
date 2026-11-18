@@ -345,6 +345,14 @@ void run_split_task(const Context& ctx, const Task& task, TaskOutput& out) {
                 extra.own_pos = static_cast<std::int32_t>(primary.pos);
                 extra.own_reverse = primary.reverse ? 1 : 0;
                 extra.joints = read_joints;
+                {
+                    // 5' end of the read: the first piece of SEQ for a forward record, the last for a reverse one
+                    const Segment& five = primary.reverse ? ps.back() : ps.front();
+                    extra.start_chrom = five.chrom;
+                    const bool forward_record = !primary.reverse;
+                    extra.start_pos = static_cast<std::int32_t>(forward_record == five.same_strand ? five.rs : five.re);
+                    extra.start_reverse = (forward_record ? !five.same_strand : five.same_strand) ? 1 : 0;
+                }
                 std::size_t slot = 0;
                 for (std::size_t j = 0; j < ps.size() && slot < extra.other.size(); ++j) {
                     if (j != i && j != i + 1) {

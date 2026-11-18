@@ -214,6 +214,22 @@ std::int32_t count_molecules(const std::vector<std::uint32_t>& members,
             dsu.unite(order[i], order[i - 1]);
         }
     }
+    // reads that start at the same reference position on the same strand (the molecules of one junction
+    // position share the other end of the read, so this is a duplicate of one cluster)
+    std::sort(order.begin(), order.end(), [&](std::int32_t a, std::int32_t b) {
+        const MicrocExtra& ea = extras[members[static_cast<std::size_t>(a)]];
+        const MicrocExtra& eb = extras[members[static_cast<std::size_t>(b)]];
+        return std::tie(ea.start_chrom, ea.start_pos, ea.start_reverse, a) <
+               std::tie(eb.start_chrom, eb.start_pos, eb.start_reverse, b);
+    });
+    for (std::size_t i = 1; i < m; ++i) {
+        const MicrocExtra& ea = extras[members[static_cast<std::size_t>(order[i])]];
+        const MicrocExtra& eb = extras[members[static_cast<std::size_t>(order[i - 1])]];
+        if (ea.start_chrom >= 0 && ea.start_chrom == eb.start_chrom && ea.start_pos == eb.start_pos &&
+            ea.start_reverse == eb.start_reverse) {
+            dsu.unite(order[i], order[i - 1]);
+        }
+    }
     std::int32_t roots = 0;
     if (component != nullptr) {
         component->assign(m, -1);
@@ -442,8 +458,13 @@ MicrocStage1 microc_stage1(const std::vector<JunctionObservation>& observations,
     }
     const std::int32_t cell = std::max<std::int32_t>(2, options.window);
     const std::int32_t half_width = cell / 2;
-    // frequency with which a new molecule of the window has its breakend exactly at pos, own molecules left out
-    const auto frequency = [&](std::int32_t chrom, char side, std::int32_t pos, std::int64_t own) {
+    // frequency with which a new molecule of the window has its breakend exactly at pos, own molecules left out.
+    // wide: also the chance that two molecules of a window of +-kWideWindow share a breakend position (the
+    // size biased frequency): the exact positions that coincide in several molecules are the frequent ones, and
+    // other molecules at a position that has just been selected for its coincidence say little about how
+    // frequent it is.
+    constexpr std::int32_t kWideWindow = 5000;
+    const auto frequency = [&](std::int32_t chrom, char side, std::int32_t pos, std::int64_t own, bool wide) {
         const std::uint64_t key = (static_cast<std::uint64_t>(static_cast<std::uint32_t>(chrom)) << 8) |
                                   static_cast<unsigned char>(side);
         const auto lower = std::lower_bound(marginal.begin(), marginal.end(), std::make_pair(key, pos - half_width),
@@ -457,11 +478,28 @@ MicrocStage1 microc_stage1(const std::vector<JunctionObservation>& observations,
                 here = it->count;
             }
         }
+        double size_biased = 0;
+        if (wide) {
+            std::int64_t n = 0;
+            double pairs = 0;
+            for (auto it = std::lower_bound(marginal.begin(), marginal.end(), std::make_pair(key, pos - kWideWindow),
+                                            [](const Marginal& m, const std::pair<std::uint64_t, std::int32_t>& v) {
+                                                return std::tie(m.group, m.pos) < std::tie(v.first, v.second);
+                                            });
+                 it != marginal.end() && it->group == key && it->pos <= pos + kWideWindow; ++it) {
+                const std::int64_t c = it->pos == pos ? std::max<std::int64_t>(0, it->count - own) : it->count;
+                n += c;
+                pairs += static_cast<double>(c) * static_cast<double>(c - 1);
+            }
+            if (n >= 2) {
+                size_biased = pairs / (static_cast<double>(n) * static_cast<double>(n - 1));
+            }
+        }
         const double hit = static_cast<double>(std::max<std::int64_t>(0, here - own)) + 1.0;
         // at least as many effective positions as the window is wide: a window without other splits
         // says nothing against a recurrence, it does not make every position equally likely to be hit
         const double total = static_cast<double>(std::max<std::int64_t>(window - own, cell)) + 1.0;
-        return std::min(1.0, hit / total);
+        return std::min(1.0, std::max(hit / total, size_biased));
     };
 
     // The empirical null: collisions of molecule pairs that share a window pair, per distance bin.
@@ -492,8 +530,8 @@ MicrocStage1 microc_stage1(const std::vector<JunctionObservation>& observations,
                 const double coll = k * (k - 1.0) / 2.0;
                 if (e - i > 1 || k > 1) {
                     const GroupInfo& g = groups[static_cast<std::size_t>(cells[t].group)];
-                    nb.independent += pairs * frequency(g.c1, g.s1, cells[t].p1, cells[t].k) *
-                                      frequency(g.c2, g.s2, cells[t].p2, cells[t].k);
+                    nb.independent += pairs * frequency(g.c1, g.s1, cells[t].p1, cells[t].k, false) *
+                                      frequency(g.c2, g.s2, cells[t].p2, cells[t].k, false);
                 }
                 nb.pairs[cells[t].half] += pairs;
                 nb.collisions[cells[t].half] += coll;
@@ -555,8 +593,8 @@ MicrocStage1 microc_stage1(const std::vector<JunctionObservation>& observations,
         const int bin = null_bin_of(trans, std::abs(static_cast<std::int64_t>(x2) - x1));
         // beyond the window the two ends of a ligation are independent: product of the position frequencies
         const bool independent = trans || std::abs(static_cast<std::int64_t>(x2) - x1) >= cell;
-        const double rho = independent ? frequency(g.c1, g.s1, x1, c.exact_molecules) *
-                                             frequency(g.c2, g.s2, x2, c.exact_molecules)
+        const double rho = independent ? frequency(g.c1, g.s1, x1, c.exact_molecules, true) *
+                                             frequency(g.c2, g.s2, x2, c.exact_molecules, true)
                                        : rho_of(bin, g.c1 & 1);
         c.expected = std::max(0.0, static_cast<double>(molecules - 1)) * rho;
         if (c.exact_molecules >= 2) {

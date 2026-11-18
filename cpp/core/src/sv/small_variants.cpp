@@ -543,6 +543,9 @@ SmallVariantResult call_small_variants(const SmallVariantOptions& options) {
             observations.push_back(o);
             MicrocExtra x;
             x.name_hash = c.name_hash;
+            x.start_chrom = c.key.tid;
+            x.start_pos = static_cast<std::int32_t>(c.molecule.reverse ? c.molecule.end : c.molecule.start);
+            x.start_reverse = c.molecule.reverse ? 1 : 0;
             extras.push_back(x);
         }
         MicrocOptions mo;
