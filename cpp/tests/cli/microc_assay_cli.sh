@@ -60,8 +60,11 @@ expect "null curve and summary are written" bash -c \
 "$fj" -b "$bam" -r "$ref" --enzyme none --minSupport 2 -o "$work/h1.tsv" --threads 2 2> "$work/err.txt"
 "$fj" -b "$bam" -r "$ref" --enzyme none --minSupport 2 --assay hic -o "$work/h2.tsv" --threads 2 2> "$work/err.txt"
 expect "--assay hic equals the default" cmp -s "$work/h1.tsv" "$work/h2.tsv"
-expect "the other assay counts the double-mate molecule twice (support_dedup 4)" bash -c \
-    "awk -F'\t' '\$1==\"chrA\" && \$2==11999 && \$5==5000 && \$8==4{f=1} END{exit !f}' '$work/h1.tsv'"
+expect "--assay hic counts a pair with the junction in both mates once (support_dedup 3)" bash -c \
+    "awk -F'\t' '\$1==\"chrA\" && \$2==11999 && \$5==5000 && \$8==3{f=1} END{exit !f}' '$work/h1.tsv'"
+"$fj" -b "$bam" -r "$ref" --enzyme none --minSupport 2 --countMolecules outerEnds -o "$work/h3.tsv" --threads 2 2> "$work/err.txt"
+expect "--countMolecules outerEnds counts it twice (support_dedup 4, release 4.2.0)" bash -c \
+    "awk -F'\t' '\$1==\"chrA\" && \$2==11999 && \$5==5000 && \$8==4{f=1} END{exit !f}' '$work/h3.tsv'"
 expect "--matrix needs --assay microc" bash -c "! '$fj' -b '$bam' -r '$ref' --matrix x.cool -o '$work/y2.tsv' 2> /dev/null"
 expect "microc-only options need --assay microc" bash -c "! '$fj' -b '$bam' -r '$ref' --assayFDR 0.05 -o '$work/y.tsv' 2> /dev/null"
 
@@ -76,6 +79,11 @@ expect "small variant output is identical for 4 threads and another task size" c
 "$sv" -b "$bam" -r "$ref" --enzyme none --minSupport 2 -o "$work/sh1.tsv" 2> "$work/err.txt"
 "$sv" -b "$bam" -r "$ref" --enzyme none --minSupport 2 --assay hic -o "$work/sh2.tsv" 2> "$work/err.txt"
 expect "small variants --assay hic equals the default" cmp -s "$work/sh1.tsv" "$work/sh2.tsv"
+expect "small variants --assay hic counts a pair with the event in both mates once (support 4)" bash -c \
+    "awk -F'\t' '\$1==\"chrA\" && \$2==50000 && \$3==\"DEL\" && \$4==150 && \$6==4{f=1} END{exit !f}' '$work/sh1.tsv'"
+"$sv" -b "$bam" -r "$ref" --enzyme none --minSupport 2 --countMolecules outerEnds -o "$work/sh3.tsv" 2> "$work/err.txt"
+expect "small variants --countMolecules outerEnds counts it twice (support 5)" bash -c \
+    "awk -F'\t' '\$1==\"chrA\" && \$2==50000 && \$3==\"DEL\" && \$4==150 && \$6==5{f=1} END{exit !f}' '$work/sh3.tsv'"
 
 # walks
 wk=$bin/hicMoleculeWalks

@@ -4,6 +4,7 @@
 #include <atomic>
 #include <cstdio>
 #include <memory>
+#include <numeric>
 #include <stdexcept>
 #include <string_view>
 #include <tuple>
@@ -77,6 +78,7 @@ struct Molecule {
     std::int64_t end;
     std::int32_t qlen;
     bool reverse;
+    std::uint64_t name = 0;  // read name hash, 0 when read pairs are not counted (ignored by the comparisons)
     friend bool operator<(const Molecule& a, const Molecule& b) {
         return std::tie(a.start, a.end, a.reverse, a.qlen) < std::tie(b.start, b.end, b.reverse, b.qlen);
     }
@@ -346,8 +348,10 @@ void run_task(const Context& ctx, const Task& task, EventTable& table) {
         const std::int64_t reflen = cigar_extent(w.cigar).reference_length;
         const std::int64_t pos = w.record.pos();
         const std::int64_t reference_end = pos + (reflen > 0 ? reflen : 1);  // bam_endpos
-        const Molecule mol{pos, reference_end, w.record.sequence_length(),
-                           (w.record.flag() & 0x10) != 0};
+        Molecule mol{pos, reference_end, w.record.sequence_length(), (w.record.flag() & 0x10) != 0, 0};
+        if (ctx.options->pair_count) {
+            mol.name = read_name_hash(w.record.qname_cstr());
+        }
         events.clear();
         cigar_events(w, chrom, ctx.options->min_length, events);
         const bool microc = ctx.options->assay == "microc";
@@ -603,9 +607,50 @@ SmallVariantResult call_small_variants(const SmallVariantOptions& options) {
         }
         std::vector<Molecule>& m = entry.molecules;
         std::sort(m.begin(), m.end());
-        m.erase(std::unique(m.begin(), m.end()), m.end());
-        support_of[i] = static_cast<std::int64_t>(m.size());
-        if (static_cast<std::int64_t>(m.size()) >= options.min_support) {
+        std::int64_t support = 0;
+        if (options.pair_count) {
+            // molecules with identical ends are PCR duplicates, molecules of one read name are one pair
+            std::vector<std::int32_t> parent(m.size());
+            std::iota(parent.begin(), parent.end(), 0);
+            const auto find = [&](std::int32_t x) {
+                while (parent[static_cast<std::size_t>(x)] != x) {
+                    parent[static_cast<std::size_t>(x)] = parent[static_cast<std::size_t>(parent[static_cast<std::size_t>(x)])];
+                    x = parent[static_cast<std::size_t>(x)];
+                }
+                return x;
+            };
+            const auto unite = [&](std::int32_t a, std::int32_t b) {
+                a = find(a);
+                b = find(b);
+                if (a != b) {
+                    parent[static_cast<std::size_t>(std::max(a, b))] = std::min(a, b);
+                }
+            };
+            for (std::size_t k = 1; k < m.size(); ++k) {
+                if (m[k] == m[k - 1]) {
+                    unite(static_cast<std::int32_t>(k), static_cast<std::int32_t>(k - 1));
+                }
+            }
+            std::vector<std::int32_t> order(m.size());
+            std::iota(order.begin(), order.end(), 0);
+            std::sort(order.begin(), order.end(), [&](std::int32_t a, std::int32_t b) {
+                return std::tie(m[static_cast<std::size_t>(a)].name, a) < std::tie(m[static_cast<std::size_t>(b)].name, b);
+            });
+            for (std::size_t k = 1; k < order.size(); ++k) {
+                if (m[static_cast<std::size_t>(order[k])].name != 0 &&
+                    m[static_cast<std::size_t>(order[k])].name == m[static_cast<std::size_t>(order[k - 1])].name) {
+                    unite(order[k], order[k - 1]);
+                }
+            }
+            for (std::size_t k = 0; k < m.size(); ++k) {
+                support += find(static_cast<std::int32_t>(k)) == static_cast<std::int32_t>(k) ? 1 : 0;
+            }
+        } else {
+            m.erase(std::unique(m.begin(), m.end()), m.end());
+            support = static_cast<std::int64_t>(m.size());
+        }
+        support_of[i] = support;
+        if (support >= options.min_support) {
             kept.push_back(i);
         }
     }

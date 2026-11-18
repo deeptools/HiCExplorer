@@ -300,9 +300,11 @@ void run_split_task(const Context& ctx, const Task& task, TaskOutput& out) {
         const std::vector<Segment>& ps = w.segments;
         std::uint8_t read_joints = 0;
         std::uint64_t name_hash = 0;
+        if (ctx.options->pair_count || ctx.microc) {
+            name_hash = read_name_hash(w.record.qname_cstr());
+        }
         if (ctx.microc) {
             read_joints = count_joints(ps);
-            name_hash = read_name_hash(w.record.qname_cstr());
             if (read_joints > 0) {
                 out.reads.push_back(ReadJoints{name_hash, read_joints});
             }
@@ -335,6 +337,9 @@ void run_split_task(const Context& ctx, const Task& task, TaskOutput& out) {
                 continue;
             }
             JunctionObservation observation{canonical_pair(be_a, be_b), molecule_ends(ps), b.qs - a.qe};
+            if (ctx.options->pair_count) {
+                observation.name_hash = name_hash;
+            }
             if (ctx.options->annotation.uniqueness) {
                 observation.mapq_min = static_cast<std::uint8_t>(std::min<std::int32_t>(255, std::min(a.mapq, b.mapq)));
                 observation.xa_count = xa_alternatives(w.record);
@@ -493,9 +498,13 @@ void run_clip_task(const Context& ctx, const Task& task, TaskOutput& out) {
                 ++cnt.clip_trivial;
                 continue;
             }
-            out.observations.push_back(JunctionObservation{
+            JunctionObservation clip_observation{
                 canonical_pair(pair.first, pair.second),
-                DedupKey{chrom, pos + 1, clip_id, static_cast<std::int64_t>(flag & 16)}, 0});
+                DedupKey{chrom, pos + 1, clip_id, static_cast<std::int64_t>(flag & 16)}, 0};
+            if (ctx.options->pair_count) {
+                clip_observation.name_hash = read_name_hash(w.record.qname_cstr());
+            }
+            out.observations.push_back(clip_observation);
             if (ctx.microc) {
                 MicrocExtra extra;
                 extra.name_hash = read_name_hash(w.record.qname_cstr());

@@ -43,6 +43,9 @@ struct SmallVariantOptions {
     // distance dependent ligation null predicts. INS? events (a clip that matches nothing
     // nearby) are not reported.
     std::string assay = "hic";
+    // --assay hic: count the supporting molecules by read pair (a pair whose two mates carry the event counts
+    // once). false: the outer ends of one mate (release 4.2.0).
+    bool pair_count = true;
     std::int32_t min_exact_molecules = 3;
     double assay_fdr = 0.01;
     std::int32_t null_window = 1000;

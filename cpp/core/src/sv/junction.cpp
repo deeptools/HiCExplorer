@@ -76,10 +76,11 @@ struct Entry {
     std::int32_t gap;
     std::int32_t index = 0;  // position in the observations (single linkage order)
     std::uint8_t mapq_min = 0, xa_count = 0, dust3 = 0;
-    // (group, p1, p2, dedup, gap): the sort order of the items of a group.
+    std::uint64_t name = 0;
+    // (group, p1, p2, dedup, gap, name): the sort order of the items of a group.
     friend bool operator<(const Entry& a, const Entry& b) {
-        return std::tie(a.group, a.p1, a.p2, a.dedup, a.gap) <
-               std::tie(b.group, b.p1, b.p2, b.dedup, b.gap);
+        return std::tie(a.group, a.p1, a.p2, a.dedup, a.gap, a.name) <
+               std::tie(b.group, b.p1, b.p2, b.dedup, b.gap, b.name);
     }
 };
 
@@ -128,6 +129,7 @@ std::vector<JunctionCluster> cluster_junctions(const std::vector<JunctionObserva
         entry.mapq_min = o.mapq_min;
         entry.xa_count = o.xa_count;
         entry.dust3 = o.dust3;
+        entry.name = o.name_hash;
         entries.push_back(entry);
     }
     // Items equal in every compared field are interchangeable, so an unstable
@@ -164,6 +166,7 @@ std::vector<JunctionCluster> cluster_junctions(const std::vector<JunctionObserva
             struct Molecule {
                 DedupKey dedup;
                 std::int32_t p1, p2;
+                std::uint64_t name;
                 bool operator<(const Molecule& o) const {
                     return std::tie(dedup, p1, p2) < std::tie(o.dedup, o.p1, o.p2);
                 }
@@ -174,14 +177,30 @@ std::vector<JunctionCluster> cluster_junctions(const std::vector<JunctionObserva
             std::vector<Molecule> molecules;
             molecules.reserve(members.size());
             for (const Entry* e : members) {
-                molecules.push_back(Molecule{e->dedup, e->p1, e->p2});
+                molecules.push_back(Molecule{e->dedup, e->p1, e->p2, e->name});
             }
             std::sort(molecules.begin(), molecules.end());
             const auto unique_end = std::unique(molecules.begin(), molecules.end());
+            // A read pair whose two mates read the junction is one molecule (observations with a read name only).
+            std::int32_t support = static_cast<std::int32_t>(unique_end - molecules.begin());
+            {
+                std::vector<std::uint64_t> names;
+                for (auto it = molecules.begin(); it != unique_end; ++it) {
+                    if (it->name != 0) {
+                        names.push_back(it->name);
+                    }
+                }
+                if (names.size() > 1) {
+                    const std::size_t before = names.size();
+                    std::sort(names.begin(), names.end());
+                    names.erase(std::unique(names.begin(), names.end()), names.end());
+                    support -= static_cast<std::int32_t>(before - names.size());
+                }
+            }
             JunctionCluster c;
             c.junction.first = Breakend{key.c1, most_common(members, [](const Entry& e) { return e.p1; }), key.s1};
             c.junction.second = Breakend{key.c2, most_common(members, [](const Entry& e) { return e.p2; }), key.s2};
-            c.support_dedup = static_cast<std::int32_t>(unique_end - molecules.begin());
+            c.support_dedup = support;
             c.support_reads = static_cast<std::int32_t>(members.size());
             c.gap = most_common(members, [](const Entry& e) { return e.gap; });
             for (const Entry* e : members) {

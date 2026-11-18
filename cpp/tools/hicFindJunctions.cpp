@@ -28,6 +28,7 @@ const char* const kUsage =
     "                        [--assay {hic,microc}] [--minExactMolecules N] [--assayFDR FDR]\n"
     "                        [--nullWindow BP] [--nullCalibration {heldout,all}] [--keepLigation]\n"
     "                        [--nullCurve FILE] [--assaySummary FILE] [--matrix COOL]\n"
+    "                        [--countMolecules {pair,outerEnds}]\n"
     "                        [--regions REGIONS [REGIONS ...]]\n"
     "                        [--clipWindow CLIPWINDOW]\n"
     "                        [--clusterDistance CLUSTERDISTANCE]\n"
@@ -91,6 +92,12 @@ const char* const kHelp =
     "                        independent molecules per distance bin) to this file.\n"
     "  --assaySummary FILE   (--assay microc) Write the library summary (including the\n"
     "                        multi-joint rate) to this file; it is also printed to stderr.\n"
+    "  --countMolecules {pair,outerEnds}\n"
+    "                        --assay hic: how support_dedup counts molecules. 'pair' (default): a\n"
+    "                        read pair is one molecule, so a junction read by both mates counts\n"
+    "                        once. 'outerEnds': the outer mapped ends of each mate alone (release\n"
+    "                        4.2.0 counting, a pair with the junction in both mates counts twice).\n"
+    "                        --assay microc always counts pairs.\n"
     "  --regions REGIONS [REGIONS ...]\n"
     "                        Only reads overlapping these regions (chr or\n"
     "                        chr:start-end, 1-based). Default: all reference\n"
@@ -242,6 +249,10 @@ int main(int argc, char** argv) {
     optional.add({"--nullCurve"}).output({"tsv"}).help("microc: write the null model curve.");
     optional.add({"--matrix"}).input({"cool"}).help("microc: contact matrix (cool or mcool URI) that scales the expected ligation molecules.");
     optional.add({"--assaySummary"}).output({"txt"}).help("microc: write the library summary.");
+    optional.add({"--countMolecules"})
+        .choices({"pair", "outerEnds"})
+        .default_value("pair")
+        .help("hic: count molecules by read pair (default) or by the outer ends of one mate (release 4.2.0).");
     optional.add({"--regions"}).nargs("+").help("Only reads overlapping these regions.");
     optional.add({"--clipWindow"})
         .type("int")
@@ -307,6 +318,7 @@ int main(int argc, char** argv) {
     options.reference = ns.str("reference");
     options.enzyme = ns.str("enzyme");
     options.assay = ns.str("assay");
+    options.pair_count = ns.str("countMolecules") == "pair";
     const bool microc = options.assay == "microc";
     if (!microc && (ns.given("minExactMolecules") || ns.given("assayFDR") || ns.given("nullWindow") ||
                     ns.given("nullCalibration") || ns.flag("keepLigation") || ns.given("nullCurve") ||

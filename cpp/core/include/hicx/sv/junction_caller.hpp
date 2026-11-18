@@ -48,6 +48,9 @@ struct JunctionCallOptions {
     // enzyme is ignored and the table has the extra columns exact_molecules ...
     // assay_class.
     std::string assay = "hic";
+    // --assay hic: count molecules by read pair (a pair whose two mates read one junction counts once).
+    // false: the outer ends of one mate only (the counting of release 4.2.0).
+    bool pair_count = true;
     std::int32_t min_exact_molecules = 3;
     double assay_fdr = 0.01;
     std::int32_t null_window = 1000;

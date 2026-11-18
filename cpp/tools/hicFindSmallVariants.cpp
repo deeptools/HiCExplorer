@@ -23,6 +23,7 @@ const char* const kUsage =
     "                            [--assay {hic,microc}] [--minExactMolecules N] [--assayFDR FDR]\n"
     "                            [--nullWindow BP] [--nullCalibration {heldout,all}]\n"
     "                            [--nullCurve FILE]\n"
+    "                            [--countMolecules {pair,outerEnds}]\n"
     "                            [--regions REGIONS [REGIONS ...]]\n"
     "                            [--minLength MINLENGTH] [--minSupport MINSUPPORT]\n"
     "                            [--chunkSize CHUNKSIZE] [--threads THREADS]\n"
@@ -66,6 +67,11 @@ const char* const kHelp =
     "                        (--assay microc) As in hicFindJunctions. (Defaults: 3, 0.01,\n"
     "                        1000, heldout).\n"
     "  --nullCurve FILE      (--assay microc) Write the null model curve to this file.\n"
+    "  --countMolecules {pair,outerEnds}\n"
+    "                        --assay hic: how support counts molecules. 'pair' (default): molecules\n"
+    "                        with identical outer ends are PCR duplicates and a read pair whose two\n"
+    "                        mates carry the event counts once. 'outerEnds': the outer ends of each\n"
+    "                        mate alone (release 4.2.0 counting). --assay microc counts pairs.\n"
     "  --regions REGIONS [REGIONS ...]\n"
     "                        Only reads overlapping these regions (chr or\n"
     "                        chr:start-end, 1-based). Default: all reference\n"
@@ -132,6 +138,10 @@ int main(int argc, char** argv) {
         .default_value("heldout")
         .help("microc: null estimated from the other half of the chromosomes (heldout) or from all.");
     optional.add({"--nullCurve"}).output({"tsv"}).help("microc: write the null model curve.");
+    optional.add({"--countMolecules"})
+        .choices({"pair", "outerEnds"})
+        .default_value("pair")
+        .help("hic: count molecules by read pair (default) or by the outer ends of one mate (release 4.2.0).");
     optional.add({"--regions"}).nargs("+").help("Only reads overlapping these regions.");
     optional.add({"--minLength"}).type("int").default_value(3).help("Smallest event in bp.");
     optional.add({"--minSupport"})
@@ -152,6 +162,7 @@ int main(int argc, char** argv) {
     options.reference = ns.str("reference");
     options.enzyme = ns.str("enzyme");
     options.assay = ns.str("assay");
+    options.pair_count = ns.str("countMolecules") == "pair";
     if (options.assay != "microc" && (ns.given("minExactMolecules") || ns.given("assayFDR") || ns.given("nullWindow") ||
                                       ns.given("nullCalibration") || ns.given("nullCurve"))) {
         std::fprintf(stderr, "hicFindSmallVariants: --minExactMolecules, --assayFDR, --nullWindow, --nullCalibration and "

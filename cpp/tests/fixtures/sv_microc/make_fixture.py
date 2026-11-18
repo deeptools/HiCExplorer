@@ -9,7 +9,8 @@ Contents (all reads 100 bp, mapped with MAPQ 60, mates carry the same read name,
     reading the junction (it counts once in --assay microc and twice in the other assay).
   * 400 scattered ligations: chrA 30000-40000 to chrB 30000-40000 (trans) and chrA 30000-40000 to
     chrA +1500..+9000 (cis); every position pair is different.
-  * J3 (genomic small deletion of 150 bp at chrA:50000, seen as soft clips): 4 molecules.
+  * J3 (genomic small deletion of 150 bp at chrA:50000, seen as soft clips): 4 molecules, one of them with
+    both mates over the deletion (counts once by read pair).
   * 700 short range ligation clips: a soft clip at a random position of chrA 52000-55000 whose
     bases continue 60-400 bp further (these look like small deletions in a single read).
 """
@@ -79,7 +80,14 @@ for i, n1 in enumerate((40, 50, 60, 70)):
     pos0 = 50000 - n1
     seq = ref["chrA"][pos0:50000] + ref["chrA"][50150:50150 + L - n1]
     sam("J3_%d" % i, 0, "chrA", pos0 + 1, "%dM%dS" % (n1, L - n1), seq)
-    mate("J3_%d" % i)
+    if i == 0:
+        # both mates of this pair carry the deletion (second mate, other outer end): one molecule
+        n2 = 55
+        pos2 = 50000 - n2
+        seq2 = ref["chrA"][pos2:50000] + ref["chrA"][50150:50150 + L - n2]
+        sam("J3_0", 0, "chrA", pos2 + 1, "%dM%dS" % (n2, L - n2), seq2)
+    else:
+        mate("J3_%d" % i)
 for i in range(700):
     n1 = random.randint(30, 70)
     end0 = random.randint(52000, 54999)

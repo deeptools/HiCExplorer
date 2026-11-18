@@ -93,6 +93,9 @@ struct JunctionObservation {
     std::uint8_t mapq_min = 0;
     std::uint8_t xa_count = 0;
     std::uint8_t dust3 = 0;
+    // Hash of the read name (0: unknown). When set, observations of one read name are one molecule in
+    // cluster_junctions: a pair whose two mates read the same junction counts once.
+    std::uint64_t name_hash = 0;
 };
 
 struct JunctionCluster {
