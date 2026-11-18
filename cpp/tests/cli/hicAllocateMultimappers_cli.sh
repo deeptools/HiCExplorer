@@ -195,7 +195,7 @@ if [ -n "$samtools" ]; then
     # pairs with both mates in the segment (w*): the mates stay together (same distance); a pair at the original locus is not moved
     # by the shift of the decoy copy before the segment
     expect "segments: the two mates of a pair inside the segment keep their distance and the original locus stays put" bash -c "
-        awk -F'\t' '\$1 ~ /^w/ { split(\$1, a, \"_d\"); if (\$1 in first) { d = \$4 - first[\$1]; if (d < 0) d = -d; if (d != a[2]) bad = 1; n++; if (\$0 !~ /YO:Z:/) { stay++; if (\$4 < 1000000 || \$4 >= 1200000) bad = 1 } } else first[\$1] = \$4 }
+        awk -F'\t' '\$1 ~ /^w/ { split(\$1, a, \"_d\"); if (\$1 in first) { d = \$4 - first[\$1]; if (d < 0) d = -d; if (d != a[2]) bad = 1; n++; if (\$0 !~ /YO:Z:/) { stay++; if (\$4 < 1000000 || \$4 >= 1200000) bad = 1 } else if (\$4 >= 1000000 && \$4 < 2000000) bad = 1 } else first[\$1] = \$4 }
             END { exit !(n > 100 && stay > 20 && !bad) }' '$work/g1.records.txt'"
 else
     echo "skipped: the moved mates of the segments (samtools not found)"
