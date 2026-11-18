@@ -62,6 +62,7 @@ add_executable(hicx_tests
     test_arrowhead.cpp
     test_sv.cpp
     test_mhic.cpp
+    test_segments.cpp
     test_python_api_core.cpp
     test_api_aggregate.cpp
     test_api_loops_correct.cpp
