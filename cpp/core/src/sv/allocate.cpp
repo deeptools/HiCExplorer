@@ -868,7 +868,8 @@ AllocateResult allocate_multimappers(const AllocateOptions& opt) {
                 dec.copy = static_cast<int>(draw_copy(w, sp.name));
                 dec.posterior = w[static_cast<std::size_t>(dec.copy)];
                 dec.within = true;
-                dec.frame_shift = frame.site_shift(sp.segment, static_cast<std::size_t>(dec.copy));
+                // the frame of the original locus is its own (the mates stay), the frame of a copy is that of its left flank
+                dec.frame_shift = dec.copy == 0 ? frame.shift(seg.tid, sp.center) : frame.site_shift(sp.segment, static_cast<std::size_t>(dec.copy));
                 type_name = "within_segment";
                 ++within_count[sp.segment];
                 for (std::size_t c = 0; c < w.size(); ++c) {

@@ -16,8 +16,8 @@ rnd = random.Random(7)
 CH = {"chrA": 8_000_000, "chrB": 6_000_000}
 S, E = 1_000_000, 1_200_000
 L = E - S
-COPIES = [None, ("chrA", 4_000_000, "+"), ("chrB", 2_000_000, "-"), ("chrA", 6_500_000, "+")]
-TRUTH_P = [0.5, 0.3, 0.2, 0.0]
+COPIES = [None, ("chrA", 4_000_000, "+"), ("chrB", 2_000_000, "-"), ("chrA", 6_500_000, "+"), ("chrA", 100_000, "+")]
+TRUTH_P = [0.5, 0.3, 0.2, 0.0, 0.0]
 N = 2500
 READ = 30
 
@@ -46,7 +46,7 @@ def seq_line(name, flag, chrom, pos, mapq, cigar, extra=""):
 
 pairs = []
 for i in range(N):
-    c = rnd.choices(range(4), TRUTH_P)[0]
+    c = rnd.choices(range(5), TRUTH_P)[0]
     a = rnd.randrange(S, E - READ)
     for _ in range(100):
         if c == 0:
@@ -91,6 +91,14 @@ for c, a, host, y in pairs:
     else:
         m1.append(seq_line(name, 0x41 + strand1, host, y, 60, "%dM" % READ))
         m2.append(seq_line(name, 0x81 + strand2, "chrA", a, 60, "%dM" % READ, extra))
+# pairs with both mates in the segment (name w<index>_d<distance>)
+for j in range(150):
+    idx += 1
+    a = rnd.randrange(S, E - READ - 30_000)
+    b = a + rnd.randrange(25_000, 150_000)
+    b = min(b, E - READ)
+    m1.append(seq_line("w%d_d%d" % (idx, b - a), 0x41, "chrA", a, 60, "%dM" % READ))
+    m2.append(seq_line("w%d_d%d" % (idx, b - a), 0x81 + 16, "chrA", b, 60, "%dM" % READ))
 # background unique pairs without a mate in the segment
 for j in range(400):
     idx += 1
@@ -110,7 +118,7 @@ with open(out + "/seg.prior.tsv", "w") as f:
         d *= 1.08
 with open(out + "/seg.segments.tsv", "w") as f:
     f.write("segment\tchrom\tstart\tend\tsiteChrom\tsitePos\torientation\tlabel\n")
-    for k, name in ((1, "C1"), (2, "C2"), (3, "C3")):
+    for k, name in ((1, "C1"), (2, "C2"), (3, "C3"), (4, "C4")):
         ch, cut, o = COPIES[k]
         f.write("SEG\tchrA\t%d\t%d\t%s\t%d\t%s\t%s\n" % (S, E, ch, cut, o, name))
 print("pairs", len(pairs))
