@@ -7,9 +7,12 @@
 #include <cstdlib>
 #include <memory>
 #include <stdexcept>
+#include <unordered_map>
 #include <unordered_set>
 
 #include "hicx/bam_file.hpp"
+#include "hicx/cool_adapter.hpp"
+#include "hicx/json_lite.hpp"
 #include "hicx/parallel.hpp"
 #include "hicx/sv/alignment.hpp"
 #include "hicx/sv/clip_realign.hpp"
@@ -520,6 +523,27 @@ void run_microc_assay(const JunctionCallOptions& options, Context& ctx, const Ba
                       const std::vector<MicrocExtra>& extras, std::vector<ReadJoints>& reads,
                       JunctionCallResult& result) {
     MicrocOptions mo;
+    std::unique_ptr<CoolFile> cool;
+    std::vector<std::int64_t> chrom_first_bin;  // by cool chromosome index
+    std::unordered_map<std::string, std::size_t> cool_chrom;
+    std::int64_t bin_size = 0;
+    double total_contacts = 0;
+    if (!options.matrix.empty()) {
+        cool = std::make_unique<CoolFile>(options.matrix);
+        const json::Value* bs = cool->info_value("bin-size");
+        const json::Value* sum = cool->info_value("sum");
+        if (bs == nullptr || !bs->is_number() || sum == nullptr || !sum->is_number()) {
+            throw std::runtime_error("--matrix: the cooler has no bin-size or sum attribute (needs a fixed bin size cooler)");
+        }
+        bin_size = bs->as_int();
+        total_contacts = sum->as_double();
+        std::int64_t first = 0;
+        for (std::size_t i = 0; i < cool->chrom_names().size(); ++i) {
+            chrom_first_bin.push_back(first);
+            cool_chrom[cool->chrom_names()[i]] = i;
+            first += (cool->chrom_lengths()[i] + bin_size - 1) / bin_size;
+        }
+    }
     mo.min_exact = options.min_exact_molecules;
     mo.fdr = options.assay_fdr;
     mo.window = options.null_window;
@@ -527,6 +551,28 @@ void run_microc_assay(const JunctionCallOptions& options, Context& ctx, const Ba
     mo.keep_ligation = options.keep_ligation;
     mo.min_support = options.min_support;
     mo.cluster_distance = options.cluster_distance;
+    if (cool) {
+        const double rate = static_cast<double>(observations.size()) / std::max(1.0, total_contacts);
+        const double area = std::pow(static_cast<double>(mo.window) / static_cast<double>(bin_size), 2.0);
+        mo.density = [&](std::int32_t c1, std::int32_t p1, std::int32_t c2, std::int32_t p2) -> double {
+            const auto i1 = cool_chrom.find(ctx.chroms->name(c1));
+            const auto i2 = cool_chrom.find(ctx.chroms->name(c2));
+            if (i1 == cool_chrom.end() || i2 == cool_chrom.end()) {
+                return 0.0;
+            }
+            const std::int64_t b1 = chrom_first_bin[i1->second] + p1 / bin_size;
+            const std::int64_t b2 = chrom_first_bin[i2->second] + p2 / bin_size;
+            const std::int64_t lo = std::min(b1, b2);
+            const std::int64_t hi = std::max(b1, b2);
+            double count = 0;
+            cool->for_each_pixel_chunk(lo, lo + 1, hi, hi + 1, [&](const PixelChunk& chunk) {
+                for (double v : chunk.count) {
+                    count += v;
+                }
+            });
+            return rate * count * area;
+        };
+    }
     MicrocStage1 stage = microc_stage1(observations, extras, mo);
 
     // second pass: the records of the molecules of the reported calls (their mates), over the whole BAM

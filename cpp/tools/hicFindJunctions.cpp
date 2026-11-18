@@ -27,7 +27,7 @@ const char* const kUsage =
     "                        [--enzyme {arima,arima4,mboi,dpnii,nlaiii,hindiii,none}]\n"
     "                        [--assay {hic,microc}] [--minExactMolecules N] [--assayFDR FDR]\n"
     "                        [--nullWindow BP] [--nullCalibration {heldout,all}] [--keepLigation]\n"
-    "                        [--nullCurve FILE] [--assaySummary FILE]\n"
+    "                        [--nullCurve FILE] [--assaySummary FILE] [--matrix COOL]\n"
     "                        [--regions REGIONS [REGIONS ...]]\n"
     "                        [--clipWindow CLIPWINDOW]\n"
     "                        [--clusterDistance CLUSTERDISTANCE]\n"
@@ -80,6 +80,13 @@ const char* const kHelp =
     "                        default) or from all of them. Bins with too few pairs borrow\n"
     "                        from the neighbouring distance bins, then from all chromosomes.\n"
     "  --keepLigation        (--assay microc) Also write the clusters classified as ligation.\n"
+    "  --matrix COOL         (--assay microc) Contact matrix (cool or mcool::/resolutions/N URI,\n"
+    "                        fixed bin size) of the same library. The number of molecules that\n"
+    "                        join the two windows of a call by chance is the larger of the\n"
+    "                        observed number and the number expected from the pixel's contact count\n"
+    "                        (the library's split molecules per contact times the pixel count\n"
+    "                        scaled to the window), so a window with few observed splits in a\n"
+    "                        dense pixel does not look quiet.\n"
     "  --nullCurve FILE      (--assay microc) Write the null model (collision rate of\n"
     "                        independent molecules per distance bin) to this file.\n"
     "  --assaySummary FILE   (--assay microc) Write the library summary (including the\n"
@@ -233,6 +240,7 @@ int main(int argc, char** argv) {
         .help("microc: null estimated from the other half of the chromosomes (heldout) or from all.");
     optional.add({"--keepLigation"}).action(cli::Action::StoreTrue).help("microc: also write ligation clusters.");
     optional.add({"--nullCurve"}).output({"tsv"}).help("microc: write the null model curve.");
+    optional.add({"--matrix"}).input({"cool"}).help("microc: contact matrix (cool or mcool URI) that scales the expected ligation molecules.");
     optional.add({"--assaySummary"}).output({"txt"}).help("microc: write the library summary.");
     optional.add({"--regions"}).nargs("+").help("Only reads overlapping these regions.");
     optional.add({"--clipWindow"})
@@ -302,9 +310,9 @@ int main(int argc, char** argv) {
     const bool microc = options.assay == "microc";
     if (!microc && (ns.given("minExactMolecules") || ns.given("assayFDR") || ns.given("nullWindow") ||
                     ns.given("nullCalibration") || ns.flag("keepLigation") || ns.given("nullCurve") ||
-                    ns.given("assaySummary"))) {
+                    ns.given("assaySummary") || ns.given("matrix"))) {
         std::fprintf(stderr, "hicFindJunctions: --minExactMolecules, --assayFDR, --nullWindow, --nullCalibration, "
-                             "--keepLigation, --nullCurve and --assaySummary need --assay microc\n");
+                             "--keepLigation, --nullCurve, --assaySummary and --matrix need --assay microc\n");
         return 2;
     }
     options.min_exact_molecules = static_cast<std::int32_t>(ns.integer("minExactMolecules"));
@@ -312,6 +320,9 @@ int main(int argc, char** argv) {
     options.null_window = static_cast<std::int32_t>(ns.integer("nullWindow"));
     options.null_heldout = ns.str("nullCalibration") == "heldout";
     options.keep_ligation = ns.flag("keepLigation");
+    if (ns.given("matrix")) {
+        options.matrix = ns.str("matrix");
+    }
     if (microc && (options.null_window < 10 || options.min_exact_molecules < 2)) {
         std::fprintf(stderr, "hicFindJunctions: --nullWindow must be at least 10 and --minExactMolecules at least 2\n");
         return 2;

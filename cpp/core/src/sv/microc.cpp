@@ -587,6 +587,12 @@ MicrocStage1 microc_stage1(const std::vector<JunctionObservation>& observations,
                 ++distinct;
             }
         }
+        if (options.density) {
+            const double hint = options.density(g.c1, x1, g.c2, x2);
+            if (hint > static_cast<double>(molecules)) {
+                molecules = static_cast<std::int32_t>(std::min(hint, 1e9));
+            }
+        }
         c.window_molecules = molecules;
         c.window_points = distinct;
         const bool trans = g.c1 != g.c2;

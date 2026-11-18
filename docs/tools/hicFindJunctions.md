@@ -91,6 +91,7 @@ The columns appear after the columns of the other options. The first line lists 
 | `--assayFDR FDR` | (`microc`) Largest q-value of a genomic call. (Default: 0.01). |
 | `--nullWindow BP` | (`microc`) Width of the window around each breakend and cell size of the empirical null. (Default: 1000). |
 | `--nullCalibration {heldout,all}` | (`microc`) The empirical short-range null of the chromosomes of one index parity is estimated from the other parity (`heldout`, default) or from all. |
+| `--matrix COOL` | (`microc`) Contact matrix of the same library (cool, or `file.mcool::/resolutions/N`, fixed bin size). The number of molecules that join the two windows of a call by chance is the larger of the observed number and the number expected from the contact count of the pixel (the library's split observations per contact times the pixel count, scaled to the window area), so that a window with few observed splits in a dense pixel does not look quiet. |
 | `--keepLigation` | (`microc`) Also write the clusters classified as ligation. |
 | `--nullCurve FILE` | (`microc`) Write the null model per distance bin. |
 | `--assaySummary FILE` | (`microc`) Write the library summary (also printed on standard error). |

@@ -62,6 +62,7 @@ expect "null curve and summary are written" bash -c \
 expect "--assay hic equals the default" cmp -s "$work/h1.tsv" "$work/h2.tsv"
 expect "the other assay counts the double-mate molecule twice (support_dedup 4)" bash -c \
     "awk -F'\t' '\$1==\"chrA\" && \$2==11999 && \$5==5000 && \$8==4{f=1} END{exit !f}' '$work/h1.tsv'"
+expect "--matrix needs --assay microc" bash -c "! '$fj' -b '$bam' -r '$ref' --matrix x.cool -o '$work/y2.tsv' 2> /dev/null"
 expect "microc-only options need --assay microc" bash -c "! '$fj' -b '$bam' -r '$ref' --assayFDR 0.05 -o '$work/y.tsv' 2> /dev/null"
 
 # small variants

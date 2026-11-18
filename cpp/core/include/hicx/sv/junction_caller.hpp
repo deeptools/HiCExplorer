@@ -53,6 +53,9 @@ struct JunctionCallOptions {
     std::int32_t null_window = 1000;
     bool null_heldout = true;      // cross-fit the null over two halves of the chromosomes
     bool keep_ligation = false;    // also report calls classified as ligation
+    // Contact matrix (cool or mcool URI) of the same library: scales the expected number of ligation molecules of a
+    // call by the contact density of its pixel (the larger of the observed and the matrix based count).
+    std::string matrix;
 };
 
 struct JunctionCallResult {

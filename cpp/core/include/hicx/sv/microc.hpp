@@ -33,6 +33,7 @@
 
 #include <array>
 #include <cstdint>
+#include <functional>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -94,6 +95,10 @@ struct MicrocOptions {
     bool keep_ligation = false;     // also report calls classified as ligation
     std::int32_t min_support = 2;
     std::int32_t cluster_distance = 10;
+    // Optional contact density hint (--matrix): the number of split molecules expected between the two
+    // windows from the contact matrix. The window count of a call is the larger of the observed one and the hint,
+    // so that a sparse window does not make a recurrence look significant. Called from one thread.
+    std::function<double(std::int32_t chrom1, std::int32_t pos1, std::int32_t chrom2, std::int32_t pos2)> density;
 };
 
 enum class AssayClass : std::uint8_t { Ligation = 0, Uncertain = 1, Genomic = 2 };
