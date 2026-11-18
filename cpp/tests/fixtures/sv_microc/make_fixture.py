@@ -9,6 +9,7 @@ Contents (all reads 100 bp, mapped with MAPQ 60, mates carry the same read name,
     reading the junction (it counts once in --assay microc and twice in the other assay).
   * 400 scattered ligations: chrA 30000-40000 to chrB 30000-40000 (trans) and chrA 30000-40000 to
     chrA +1500..+9000 (cis); every position pair is different.
+  * POLYG: 4 molecules whose second piece is poly-G (chrA:55000 to chrB:20000), removed by --polyGMask.
   * J3 (genomic small deletion of 150 bp at chrA:50000, seen as soft clips): 4 molecules, one of them with
     both mates over the deletion (counts once by read pair).
   * 700 short range ligation clips: a soft clip at a random position of chrA 52000-55000 whose
@@ -96,6 +97,16 @@ for i in range(700):
     seq = ref["chrA"][pos0:end0] + ref["chrA"][end0 + gap:end0 + gap + L - n1]
     sam("SHORT_%d" % i, 0, "chrA", pos0 + 1, "%dM%dS" % (n1, L - n1), seq)
     mate("SHORT_%d" % i)
+
+# poly-G tails: a piece of G bases (a dark cycle of a two-colour sequencer) placed at chrB:20000, 4 molecules
+for i, n1 in enumerate((40, 50, 60, 70)):
+    last0 = 55000
+    seq = ref["chrA"][last0 - n1 + 1:last0 + 1] + "G" * (L - n1)
+    start1 = last0 - n1 + 2
+    sam("POLYG_%d" % i, 0, "chrA", start1, "%dM%dS" % (n1, L - n1), seq,
+        "chrB,20001,+,%dS%dM,60,0;" % (n1, L - n1))
+    sam("POLYG_%d" % i, 2048, "chrB", 20001, "%dS%dM" % (n1, L - n1), seq, "chrA,%d,+,%dM%dS,60,0;" % (start1, n1, L - n1))
+    mate("POLYG_%d" % i)
 
 records.sort(key=lambda r: (r[0], r[1]))
 with open(out + "/microc.sam", "w") as fh:

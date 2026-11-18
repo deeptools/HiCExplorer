@@ -38,6 +38,7 @@ struct Counters {
     std::int64_t clip_ref_site = 0;
     std::int64_t clip_trivial = 0;
     std::int64_t junction_clip = 0;
+    std::int64_t junction_polyg = 0;
     std::int64_t records_primary = 0;  // --assay microc only
 };
 
@@ -70,6 +71,7 @@ struct Context {
     std::vector<Region> regions;
     std::uint64_t run_id;
     bool microc = false;
+    bool poly_g_mask = false;
     const std::unordered_set<std::uint64_t>* mate_names = nullptr;
 };
 
@@ -269,6 +271,20 @@ void normalise_microhomology(Worker& w, const Context& ctx, const Segment& a, co
     be_b = choose_lo ? at_lo.second : at_hi.second;
 }
 
+// A piece of at least 20 bases of which 80 percent or more are G, or C (poly-G read on the other strand).
+bool is_poly_gc(const std::string& seq, const Segment& s) {
+    if (s.qs < 0 || s.qe > static_cast<std::int32_t>(seq.size()) || s.qe - s.qs < 20) {
+        return false;
+    }
+    std::int32_t g = 0, c = 0;
+    for (std::int32_t i = s.qs; i < s.qe; ++i) {
+        g += seq[static_cast<std::size_t>(i)] == 'G' ? 1 : 0;
+        c += seq[static_cast<std::size_t>(i)] == 'C' ? 1 : 0;
+    }
+    const std::int32_t need = (4 * (s.qe - s.qs) + 4) / 5;
+    return g >= need || c >= need;
+}
+
 std::uint64_t piece_locus(const Segment& s) { return locus_id(s.chrom, s.rs); }
 
 void run_split_task(const Context& ctx, const Task& task, TaskOutput& out) {
@@ -315,6 +331,10 @@ void run_split_task(const Context& ctx, const Task& task, TaskOutput& out) {
             if (a.query_length() < kMinPieceLength || b.query_length() < kMinPieceLength ||
                 a.mapq < kMinMappingQuality || b.mapq < kMinMappingQuality) {
                 ++cnt.junction_low_quality;
+                continue;
+            }
+            if (ctx.poly_g_mask && (is_poly_gc(w.seq, a) || is_poly_gc(w.seq, b))) {
+                ++cnt.junction_polyg;
                 continue;
             }
             const std::int64_t cut = split_point(a.qe, b.qs);
@@ -735,6 +755,10 @@ JunctionCallResult call_junctions(const JunctionCallOptions& options) {
     ctx.chroms = result.chroms.get();
     ctx.run_id = ++g_run_counter;
     ctx.microc = microc;
+    if (options.poly_g_mask != "auto" && options.poly_g_mask != "on" && options.poly_g_mask != "off") {
+        throw std::runtime_error("unknown polyG mask '" + options.poly_g_mask + "' (auto, on or off)");
+    }
+    ctx.poly_g_mask = options.poly_g_mask == "on" || (options.poly_g_mask == "auto" && microc);
 
     if (options.regions.empty()) {
         for (std::size_t tid = 0; tid < header.references().size(); ++tid) {
@@ -804,6 +828,7 @@ JunctionCallResult call_junctions(const JunctionCallOptions& options) {
         total.clip_ref_site += c.clip_ref_site;
         total.clip_trivial += c.clip_trivial;
         total.junction_clip += c.junction_clip;
+        total.junction_polyg += c.junction_polyg;
         observations.insert(observations.end(), o.observations.begin(), o.observations.end());
         std::vector<JunctionObservation>().swap(o.observations);
         extras.insert(extras.end(), o.extras.begin(), o.extras.end());
@@ -822,6 +847,7 @@ JunctionCallResult call_junctions(const JunctionCallOptions& options) {
         {"clip_ref_site", total.clip_ref_site},
         {"clip_trivial", total.clip_trivial},
         {"junction_clip", total.junction_clip},
+        {"junction_polyg", total.junction_polyg},
         {"records_primary", total.records_primary},
     };
     for (const auto& [name, value] : named) {

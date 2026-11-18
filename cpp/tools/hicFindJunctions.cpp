@@ -28,7 +28,7 @@ const char* const kUsage =
     "                        [--assay {hic,microc}] [--minExactMolecules N] [--assayFDR FDR]\n"
     "                        [--nullWindow BP] [--nullCalibration {heldout,all}] [--keepLigation]\n"
     "                        [--nullCurve FILE] [--assaySummary FILE] [--matrix COOL]\n"
-    "                        [--countMolecules {pair,outerEnds}]\n"
+    "                        [--countMolecules {pair,outerEnds}] [--polyGMask {auto,on,off}]\n"
     "                        [--regions REGIONS [REGIONS ...]]\n"
     "                        [--clipWindow CLIPWINDOW]\n"
     "                        [--clusterDistance CLUSTERDISTANCE]\n"
@@ -98,6 +98,12 @@ const char* const kHelp =
     "                        once. 'outerEnds': the outer mapped ends of each mate alone (release\n"
     "                        4.2.0 counting, a pair with the junction in both mates counts twice).\n"
     "                        --assay microc always counts pairs.\n"
+    "  --polyGMask {auto,on,off}\n"
+    "                        Drop junctions with a piece of at least 20 bases of which 80 percent or\n"
+    "                        more are G, or C (a poly-G tail of a two-colour sequencer read on the\n"
+    "                        other strand): such pieces map to G-rich loci and give junctions that\n"
+    "                        recur in unrelated molecules. The count is junction_polyg in the first\n"
+    "                        line. 'auto' (default): on for --assay microc, off for --assay hic.\n"
     "  --regions REGIONS [REGIONS ...]\n"
     "                        Only reads overlapping these regions (chr or\n"
     "                        chr:start-end, 1-based). Default: all reference\n"
@@ -253,6 +259,10 @@ int main(int argc, char** argv) {
         .choices({"pair", "outerEnds"})
         .default_value("pair")
         .help("hic: count molecules by read pair (default) or by the outer ends of one mate (release 4.2.0).");
+    optional.add({"--polyGMask"})
+        .choices({"auto", "on", "off"})
+        .default_value("auto")
+        .help("Drop junctions with a poly-G (or poly-C) piece; auto: on for microc, off for hic.");
     optional.add({"--regions"}).nargs("+").help("Only reads overlapping these regions.");
     optional.add({"--clipWindow"})
         .type("int")
@@ -319,6 +329,7 @@ int main(int argc, char** argv) {
     options.enzyme = ns.str("enzyme");
     options.assay = ns.str("assay");
     options.pair_count = ns.str("countMolecules") == "pair";
+    options.poly_g_mask = ns.str("polyGMask");
     const bool microc = options.assay == "microc";
     if (!microc && (ns.given("minExactMolecules") || ns.given("assayFDR") || ns.given("nullWindow") ||
                     ns.given("nullCalibration") || ns.flag("keepLigation") || ns.given("nullCurve") ||

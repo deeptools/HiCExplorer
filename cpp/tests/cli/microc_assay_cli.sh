@@ -42,6 +42,10 @@ expect "microc output is identical for 1 and 4 threads and two task sizes" bash 
     "cmp -s '$work/m_t1_c8000000.tsv' '$work/m_t4_c8000000.tsv' && cmp -s '$work/m_t1_c8000000.tsv' '$work/m_t1_c5000.tsv' && cmp -s '$work/m_t1_c8000000.tsv' '$work/m_t4_c5000.tsv'"
 m=$work/m_t1_c8000000.tsv
 expect "the table has the assay columns" bash -c "sed -n 2p '$m' | grep -q 'exact_molecules.position_spread.partner_loci.multi_joint_molecules.ligation_expected.p_recurrence.q_recurrence.assay_class.cluster_molecules\$'"
+expect "poly-G pieces are masked in microc mode (no call at chrA:55000)" bash -c \
+    "! awk -F'\t' '\$1==\"chrA\" && \$2>=54990 && \$2<=55010' '$m' | grep -q ."
+"$fj" -b "$bam" -r "$ref" --assay microc --polyGMask off -o "$work/g_off.tsv" --threads 2 2> "$work/err.txt"
+expect "--polyGMask off keeps the poly-G junction" bash -c "awk -F'\t' '\$1==\"chrA\" && \$2>=54990 && \$2<=55010 && \$13>=3' '$work/g_off.tsv' | grep -q ."
 expect "two calls: the deletion and the translocation, both genomic" bash -c \
     "[ \$(grep -vc '^#' '$m') -eq 3 ] && awk -F'\t' 'NR>2 && \$20!=\"genomic\"{bad=1} END{exit bad}' '$m'"
 expect "deletion chrA:9999 L - chrA:20000 R has 5 exact molecules" bash -c \

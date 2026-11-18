@@ -51,6 +51,10 @@ struct JunctionCallOptions {
     // --assay hic: count molecules by read pair (a pair whose two mates read one junction counts once).
     // false: the outer ends of one mate only (the counting of release 4.2.0).
     bool pair_count = true;
+    // Junctions with a piece that is mostly G (or C on the other strand) are dropped: the two-colour
+    // chemistry of NovaSeq calls G for a dark cycle, so poly-G tails of reads map to G-rich loci and
+    // create junctions that recur in unrelated molecules. "auto": on for microc, off for hic.
+    std::string poly_g_mask = "auto";
     std::int32_t min_exact_molecules = 3;
     double assay_fdr = 0.01;
     std::int32_t null_window = 1000;

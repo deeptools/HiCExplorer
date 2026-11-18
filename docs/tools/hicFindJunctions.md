@@ -96,6 +96,7 @@ The columns appear after the columns of the other options. The first line lists 
 | `--nullCurve FILE` | (`microc`) Write the null model per distance bin. |
 | `--assaySummary FILE` | (`microc`) Write the library summary (also printed on standard error). |
 | `--countMolecules {pair,outerEnds}` | (`hic`) `pair` (default): a read pair is one molecule. `outerEnds`: the outer ends of each mate alone, as in release 4.2.0. |
+| `--polyGMask {auto,on,off}` | Drop junctions with a piece of at least 20 bases of which 80 percent or more are G, or C (the poly-G tail of a two-colour sequencer read, seen on the other strand as poly-C). Such pieces map to G-rich loci and give junctions that recur in unrelated molecules. The count is `junction_polyg` in the first line. `auto` (default): on for `--assay microc`, off for `--assay hic` (so that the hic output is otherwise unchanged). |
 | `--regions REGIONS [REGIONS ...]` | Only reads that overlap these regions (`chr` or `chr:start-end`, 1-based). Default: all reference sequences of the BAM header. |
 | `--clipWindow CLIPWINDOW` | Realign soft clips within this many bases of the clip point; 0 switches the realignment off. (Default: 0). |
 | `--clusterDistance CLUSTERDISTANCE` | Distance in bases within which junctions form one call. (Default: 10). |
