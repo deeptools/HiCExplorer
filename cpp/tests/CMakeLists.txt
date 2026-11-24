@@ -62,6 +62,7 @@ add_executable(hicx_tests
     test_arrowhead.cpp
     test_sv.cpp
     test_sv_resources.cpp
+    test_sv_modes.cpp
     test_python_api_core.cpp
     test_api_aggregate.cpp
     test_api_loops_correct.cpp
@@ -89,6 +90,8 @@ target_link_libraries(hicx_tests PRIVATE hicx::core doctest_header hicx_compile_
 set_source_files_properties(../tools/stripes_impl.cpp ../tools/stripes_numpy.cpp
                             PROPERTIES COMPILE_OPTIONS "-ffp-contract=off")
 target_compile_definitions(hicx_tests PRIVATE
+    HICX_SV_WALKS_FIXTURE_DIR="${CMAKE_CURRENT_SOURCE_DIR}/fixtures/sv_walks"
+    HICX_SV_HAPLO_FIXTURE_DIR="${CMAKE_CURRENT_SOURCE_DIR}/fixtures/sv_haplo"
     HICX_SV_RESOURCES_SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}/../../data/sv_resources"
     HICX_STRIPES_FIXTURE_DIR="${CMAKE_CURRENT_SOURCE_DIR}/fixtures/stripenn"
     HICX_NUMPY_ORACLE_DIR="${CMAKE_CURRENT_SOURCE_DIR}/fixtures/numpy_oracle"
@@ -181,6 +184,13 @@ add_test(NAME hicFindInsertions_cli
 add_test(NAME hicFindInsertions_resources_cli
          COMMAND ${HICX_BASH} "${CMAKE_CURRENT_SOURCE_DIR}/cli/hicFindInsertions_resources_cli.sh"
                  $<TARGET_FILE:hicFindInsertions> "${CMAKE_CURRENT_SOURCE_DIR}/fixtures/sv_insert")
+
+# hicMoleculeWalks search modes and resources (docs/sv_resources_spec.md section 6): intervals in
+# restrict and relax mode, problem regions, --regionMinSupport and the sequence library, on the
+# synthetic Hi-C library of fixtures/sv_walks.
+add_test(NAME hicMoleculeWalks_resources_cli
+         COMMAND ${HICX_BASH} "${CMAKE_CURRENT_SOURCE_DIR}/cli/hicMoleculeWalks_resources_cli.sh"
+                 $<TARGET_FILE:hicMoleculeWalks> "${CMAKE_CURRENT_SOURCE_DIR}/fixtures/sv_walks")
 
 # hicPrepareVariantBam (no Python counterpart): the records equal those of the
 # prototype pipeline (pairing, samtools fixmate -m, sort, markdup -s) when samtools is available.

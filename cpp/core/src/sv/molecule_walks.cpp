@@ -21,6 +21,7 @@
 #include "hicx/sv/junction.hpp"
 #include "hicx/sv/reference.hpp"
 #include "hicx/sv/walk.hpp"
+#include "hicx/sv/resources.hpp"
 
 namespace hicx::sv {
 namespace {
@@ -68,6 +69,8 @@ class Source {
     virtual void fill(RawBatch& batch, std::size_t molecules) = 0;
     // Names of the chromosomes by provisional id (BAM: the final ids).
     [[nodiscard]] virtual NameListPtr names() const = 0;
+    // Reference names and lengths of the input header (BAM input), for the intervals of the regions mode.
+    virtual bool header(std::vector<std::string>&, std::vector<std::int64_t>&) const { return false; }
 };
 
 bool next_primary(BamReader& reader, BamRecord& record) {
@@ -98,6 +101,11 @@ class HicSource final : public Source {
     }
     [[nodiscard]] const ChromTable& chroms() const { return *chroms_; }
     [[nodiscard]] NameListPtr names() const override { return names_; }
+    bool header(std::vector<std::string>& n, std::vector<std::int64_t>& l) const override {
+        n = reader1_.references();
+        l = reader1_.lengths();
+        return true;
+    }
     [[nodiscard]] std::vector<std::int32_t> tid_map(int mate) const {
         const BamReader& reader = mate == 1 ? reader1_ : reader2_;
         std::vector<std::int32_t> map;
@@ -148,6 +156,11 @@ class LongReadSource final : public Source {
     }
     [[nodiscard]] const ChromTable& chroms() const { return *chroms_; }
     [[nodiscard]] NameListPtr names() const override { return names_; }
+    bool header(std::vector<std::string>& n, std::vector<std::int64_t>& l) const override {
+        n = reader_.references();
+        l = reader_.lengths();
+        return true;
+    }
     [[nodiscard]] std::vector<std::int32_t> tid_map() const {
         std::vector<std::int32_t> map;
         for (const std::string& name : reader_.references()) {
@@ -441,6 +454,7 @@ struct KeptWalk {
 
 struct BatchOutput {
     std::int64_t molecules = 0;
+    std::int64_t outside = 0;  // restrict: walks without a locus in an interval
     std::array<std::int64_t, 256> edges{};
     std::int64_t trivial = 0;
     std::array<std::int64_t, 11> loci{};
@@ -472,6 +486,9 @@ struct Context {
     const std::vector<std::int32_t>* tid_map1;
     const std::vector<std::int32_t>* tid_map2;
     const JunctionMatcher* matcher = nullptr;  // --assay microc
+    const RegionSet* regions = nullptr;        // intervals (column in_region)
+    const RegionSet* problem = nullptr;        // problem regions (column in_problem_region)
+    bool restrict_regions = false;             // keep only walks with a locus in an interval
 };
 
 struct Scratch {
@@ -611,6 +628,19 @@ void emit(const Context& ctx, BatchOutput& out, std::int64_t index, const std::s
     if (walk.segments.empty()) {
         return;
     }
+    bool in_region = false;
+    bool in_problem = false;
+    if (ctx.regions != nullptr || ctx.problem != nullptr) {
+        for (const Segment& segment : walk.segments) {
+            const std::string& chrom = names[static_cast<std::size_t>(segment.chrom)];
+            in_region = in_region || (ctx.regions != nullptr && ctx.regions->overlaps(chrom, segment.rs, segment.re));
+            in_problem = in_problem || (ctx.problem != nullptr && ctx.problem->overlaps(chrom, segment.rs, segment.re));
+        }
+        if (ctx.restrict_regions && !in_region) {
+            ++out.outside;
+            return;
+        }
+    }
     const std::int32_t loci = count_loci(walk.segments);
     ++out.loci[static_cast<std::size_t>(std::min(loci, 10))];
     out.walks += name;
@@ -618,6 +648,12 @@ void emit(const Context& ctx, BatchOutput& out, std::int64_t index, const std::s
     out.walks += std::to_string(loci);
     out.walks.push_back('\t');
     append_walk_text(out.walks, walk, names);
+    if (ctx.regions != nullptr) {
+        out.walks += in_region ? "\t1" : "\t0";
+    }
+    if (ctx.problem != nullptr) {
+        out.walks += in_problem ? "\t1" : "\t0";
+    }
     out.walks.push_back('\n');
     bool has_genomic = false;
     for (std::size_t i = 0; i < walk.edges.size(); ++i) {
@@ -809,6 +845,47 @@ MoleculeWalkResult run_molecule_walks(const MoleculeWalkOptions& o) {
     }
     Context ctx{&o, &enzyme, o.input == WalkInput::HicMates || o.read_motif, chroms, map1.get(), map2.get()};
     ctx.matcher = matcher.get();
+
+    // Search modes and resources.
+    SelectedResources selected;
+    const SelectionRequest& wanted = o.selection;
+    if (!wanted.region_files.empty() || !wanted.problem_files.empty() || !wanted.resources.empty() ||
+        !wanted.species.empty() || !wanted.classify.empty()) {
+        std::vector<std::string> header_names;
+        std::vector<std::int64_t> header_lengths;
+        if (!source->header(header_names, header_lengths)) {
+            // Pore-C tables have no header: the names and lengths of the reference index
+            if (o.reference.empty()) {
+                fail("intervals and resources with --poreCTable need --reference (names and lengths of the chromosomes)");
+            }
+            ReferenceFasta indexed(o.reference);  // builds the .fai when it is missing
+            std::ifstream fai(o.reference + ".fai");
+            std::string line;
+            while (std::getline(fai, line)) {
+                const std::size_t first = line.find('\t');
+                const std::size_t second = line.find('\t', first + 1);
+                if (first == std::string::npos || second == std::string::npos) {
+                    continue;
+                }
+                header_names.push_back(line.substr(0, first));
+                header_lengths.push_back(std::atoll(line.substr(first + 1, second - first - 1).c_str()));
+            }
+        }
+        selected = select_resources(wanted, header_names, header_lengths);
+    }
+    if (o.region_min_support > 0 && !selected.has_regions) {
+        fail("--regionMinSupport needs intervals (--regionsFile or a region resource)");
+    }
+    if (!selected.sequences.empty() || !selected.classification.empty()) {
+        fail("sequence resources and --classify are used with --library");
+    }
+    if (selected.has_regions) {
+        ctx.regions = &selected.regions;
+        ctx.restrict_regions = o.regions_mode != "relax";
+    }
+    if (selected.has_problem) {
+        ctx.problem = &selected.problem;
+    }
     // Only a Hi-C read pair or a long read BAM with --read-motif has a motif test.
     if (o.input == WalkInput::PoreCTable) {
         ctx.read_motif = false;
@@ -817,12 +894,14 @@ MoleculeWalkResult run_molecule_walks(const MoleculeWalkOptions& o) {
     // The walks file is a sequence of gzip members: the header and one member per
     // batch, compressed by the worker that made the batch.
     text::TextWriter walks(o.out_prefix + ".walks.tsv.gz", false);
-    walks.write(text::gzip_member("molecule\tn_loci\twalk\n"));
+    walks.write(text::gzip_member(std::string("molecule\tn_loci\twalk") + (ctx.regions != nullptr ? "\tin_region" : "") +
+                                  (ctx.problem != nullptr ? "\tin_problem_region" : "") + "\n"));
 
     MoleculeWalkResult result;
     std::array<std::int64_t, 256> edge_totals{};
     std::int64_t trivial = 0;
     std::int64_t molecule_total = 0;
+    std::int64_t outside_total = 0;
     std::vector<JunctionObservation> observations;
     std::vector<ObsInfo> info;
     std::vector<KeptWalk> kept;
@@ -860,6 +939,7 @@ MoleculeWalkResult run_molecule_walks(const MoleculeWalkOptions& o) {
         for (BatchOutput& out : outputs) {
             walks.write(out.walks);
             molecule_total += out.molecules;
+            outside_total += out.outside;
             for (std::size_t e = 0; e < edge_totals.size(); ++e) {
                 edge_totals[e] += out.edges[e];
             }
@@ -923,6 +1003,9 @@ MoleculeWalkResult run_molecule_walks(const MoleculeWalkOptions& o) {
     if (trivial != 0) {
         result.counters["edge=_trivial"] = trivial;
     }
+    if (outside_total != 0) {
+        result.counters["molecules_outside_regions"] = outside_total;
+    }
 
     // Junction clusters.
     LinkedClusters linked = cluster_junctions_single_linkage(observations, o.cluster_distance);
@@ -942,7 +1025,16 @@ MoleculeWalkResult run_molecule_walks(const MoleculeWalkOptions& o) {
     std::vector<std::string> junction_id(linked.clusters.size());
     for (std::size_t c = 0; c < linked.clusters.size(); ++c) {
         const std::int32_t support = linked.clusters[c].support_dedup;
-        if (support < o.min_support) {
+        std::int32_t threshold = o.min_support;
+        if (o.region_min_support > 0 && ctx.regions != nullptr) {
+            const Breakend& first = linked.clusters[c].junction.first;
+            const Breakend& second = linked.clusters[c].junction.second;
+            if (ctx.regions->contains(final_names[static_cast<std::size_t>(first.chrom)], first.pos) ||
+                ctx.regions->contains(final_names[static_cast<std::size_t>(second.chrom)], second.pos)) {
+                threshold = std::min(threshold, o.region_min_support);
+            }
+        }
+        if (support < threshold) {
             continue;
         }
         std::vector<std::int64_t> multi;
@@ -970,7 +1062,14 @@ MoleculeWalkResult run_molecule_walks(const MoleculeWalkOptions& o) {
             jt += std::to_string(loci) + ":" + std::to_string(count);
         }
     }
-    jt += "\nchrom1\tpos1\tside1\tchrom2\tpos2\tside2\ttype\tsupport_dedup\tsupport_reads\tgap\tpartners1\tpartners2\tid\tmultiway\n";
+    jt += "\nchrom1\tpos1\tside1\tchrom2\tpos2\tside2\ttype\tsupport_dedup\tsupport_reads\tgap\tpartners1\tpartners2\tid\tmultiway";
+    if (ctx.regions != nullptr) {
+        jt += "\tin_region";
+    }
+    if (ctx.problem != nullptr) {
+        jt += "\tin_problem_region";
+    }
+    jt += "\n";
     std::vector<Called> ordered = rows;
     std::stable_sort(ordered.begin(), ordered.end(),
                      [](const Called& a, const Called& b) { return a.support > b.support; });
@@ -983,7 +1082,19 @@ MoleculeWalkResult run_molecule_walks(const MoleculeWalkOptions& o) {
               junction_type_name(classify(c.junction)) + "\t" + std::to_string(row.support) + "\t" +
               std::to_string(c.support_reads) + "\t0\t" + std::to_string(c.partners_first) + "\t" +
               std::to_string(c.partners_second) + "\t" + junction_id[row.cluster] + "\t" +
-              std::to_string(row.multiway) + "\n";
+              std::to_string(row.multiway);
+        const auto flag = [&](const RegionSet* set) {
+            const std::string& n1 = final_names[static_cast<std::size_t>(c.junction.first.chrom)];
+            const std::string& n2 = final_names[static_cast<std::size_t>(c.junction.second.chrom)];
+            return set->contains(n1, c.junction.first.pos) || set->contains(n2, c.junction.second.pos) ? "\t1" : "\t0";
+        };
+        if (ctx.regions != nullptr) {
+            jt += flag(ctx.regions);
+        }
+        if (ctx.problem != nullptr) {
+            jt += flag(ctx.problem);
+        }
+        jt += "\n";
     }
 
     // Contacts of the rearranged allele and junction pairs on one molecule.
@@ -1104,6 +1215,7 @@ MoleculeWalkResult run_molecule_walks(const MoleculeWalkOptions& o) {
               std::to_string(m.second) + "\n";
     }
     result.pair_count = pair_keys.size();
+    result.messages = selected.messages;
     return result;
 }
 

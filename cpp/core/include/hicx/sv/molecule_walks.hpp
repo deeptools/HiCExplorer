@@ -22,6 +22,8 @@
 #include <string>
 #include <vector>
 
+#include "hicx/sv/resources.hpp"
+
 namespace hicx::sv {
 
 enum class WalkInput {
@@ -55,6 +57,12 @@ struct MoleculeWalkOptions {
     // bp at both breakends, and a ligation ('~') otherwise.
     std::string assay = "hic";
     std::string junctions;
+    // Search modes and resources (docs/sv_resources_spec.md section 6); all empty: the default run.
+    // restrict: only walks with a locus in an interval are kept; relax: all walks, the intervals are
+    // flagged (columns in_region) and lower the junction threshold (region_min_support).
+    SelectionRequest selection;             // --regionsFile, --problemFile, --resources, --species, --classify
+    std::string regions_mode = "restrict";
+    std::int32_t region_min_support = 0;    // > 0: min_support of a junction with a breakend in an interval is min(min_support, this)
 };
 
 struct MoleculeWalkResult {
@@ -65,6 +73,7 @@ struct MoleculeWalkResult {
     std::string pairs_text;      // PREFIX.junction_pairs.tsv
     std::size_t called = 0;
     std::size_t pair_count = 0;
+    std::vector<std::string> messages;  // log lines of the resource selection
 };
 
 // Runs the analysis; writes PREFIX.walks.tsv.gz and returns the other tables as

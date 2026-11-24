@@ -15,11 +15,12 @@
 #include "hicx/argparse.hpp"
 #include "hicx/resource_usage.hpp"
 #include "hicx/sv/molecule_walks.hpp"
+#include "hicx/sv/resource_options.hpp"
 #include "hicx/version.hpp"
 
 namespace {
 
-const char* const kUsage =
+const char* const kUsageHead =
     "usage: hicMoleculeWalks (--hic MATE1 MATE2 | --bam BAM | --poreCTable TABLE [TABLE ...])\n"
     "                        --outFilePrefix OUTFILEPREFIX\n"
     "                        [--reference REFERENCE]\n"
@@ -31,10 +32,13 @@ const char* const kUsage =
     "                        [--clusterDistance CLUSTERDISTANCE]\n"
     "                        [--minSupport MINSUPPORT] [--resolution RESOLUTION]\n"
     "                        [--maxMolecules MAXMOLECULES] [--batchSize BATCHSIZE]\n"
+    "                        [--regionMinSupport REGIONMINSUPPORT]\n";
+
+const char* const kUsageTail =
     "                        [--threads THREADS]\n"
     "                        [--help] [--version]\n";
 
-const char* const kHelp =
+const char* const kHelpHead =
     "\n"
     "Reconstructs the multi-fragment walk of every ligation molecule from Hi-C read\n"
     "pairs, long reads or Pore-C fragment tables, and calls genomic junctions and\n"
@@ -51,6 +55,13 @@ const char* const kHelp =
     "  ^  fold-back: the next segment overlaps the previous one on the opposite strand\n"
     "Segments contiguous in the reference (same chromosome and strand, less than\n"
     "--minEvent bp apart) are merged first.\n"
+    "\n"
+    "Intervals (--regionsFile, region resources): the input is read completely; with\n"
+    "--regionsMode restrict (default) only the walks with a piece that overlaps an\n"
+    "interval are kept (walks file, junctions, contacts), with relax all walks are kept\n"
+    "and the columns in_region mark them. Junctions get in_region when a breakend lies\n"
+    "in an interval. Problem regions (--problemFile, resources of the role problem) are\n"
+    "only flagged (in_problem_region).\n"
     "\n"
     "Input (one of):\n"
     "  --hic MATE1 MATE2     BAM files of the two mates in the same read order\n"
@@ -109,6 +120,13 @@ const char* const kHelp =
     "                        Molecules per task and per gzip member of the walks file.\n"
     "                        The content of the output does not depend on it.\n"
     "                        (Default: 2000).\n"
+    "  --regionMinSupport REGIONMINSUPPORT\n"
+    "                        With intervals (--regionsFile or region resources): a junction\n"
+    "                        with a breakend in an interval needs only the smaller of\n"
+    "                        --minSupport and this number of molecules. Default: 0 (the\n"
+    "                        threshold is the same inside and outside).\n";
+
+const char* const kHelpTail =
     "  --threads THREADS, -t THREADS\n"
     "                        Number of threads to use. (Default: 4).\n"
     "  --help, -h            show this help message and exit\n"
@@ -116,7 +134,9 @@ const char* const kHelp =
     "\n"
     "Output files:\n"
     "  PREFIX.walks.tsv.gz        molecule, n_loci, walk (chrom:start-end:strand joined by\n"
-    "                             the edge symbols)\n"
+    "                             the edge symbols); with intervals the column in_region, with\n"
+    "                             problem regions in_problem_region (1: a piece of the walk\n"
+    "                             overlaps one)\n"
     "  PREFIX.junctions.tsv       genomic edges clustered as hicFindJunctions does (same\n"
     "                             columns) plus multiway, the molecules with three or more\n"
     "                             loci. The first line lists the counts of molecules and edges.\n"
@@ -133,7 +153,9 @@ int main(int argc, char** argv) {
     namespace cli = hicx::cli;
     cli::Parser parser("hicMoleculeWalks",
                        "Reconstructs multi-fragment molecule walks from Hi-C pairs, long reads or Pore-C tables.");
-    parser.set_usage(kUsage).set_help(kHelp).set_version_string(hicx::kVersion);
+    const std::string usage = std::string(kUsageHead) + hicx::sv::resource_usage_text(false) + kUsageTail;
+    const std::string help_text = std::string(kHelpHead) + hicx::sv::resource_help_text(false) + kHelpTail;
+    parser.set_usage(usage).set_help(help_text).set_version_string(hicx::kVersion);
 
     cli::ArgumentGroup& required = parser.group("Required arguments");
     cli::MutuallyExclusiveGroup& input = parser.mutually_exclusive(required, /*required=*/true);
@@ -172,6 +194,11 @@ int main(int argc, char** argv) {
         .type("int")
         .default_value(2000)
         .help("Molecules per task and per gzip member of the walks file.");
+    optional.add({"--regionMinSupport"})
+        .type("int")
+        .default_value(0)
+        .help("Inside an interval a junction needs the smaller of --minSupport and this number of molecules.");
+    hicx::sv::add_resource_options(optional, false);
     optional.add({"--threads", "-t"}).type("int").default_value(4).help("Number of threads to use.");
     optional.add({"--help", "-h"}).action(cli::Action::Help).help("show this help message and exit");
     optional.add({"--version"}).version(std::string("%(prog)s ") + hicx::kVersion);
@@ -216,6 +243,16 @@ int main(int argc, char** argv) {
         std::fprintf(stderr, "hicMoleculeWalks: --batchSize and --resolution must be at least 1\n");
         return 2;
     }
+    {
+        hicx::sv::ResourceOptions resource = hicx::sv::read_resource_options(ns, false);
+        options.selection = std::move(resource.request);
+        options.regions_mode = resource.regions_mode;
+        options.region_min_support = static_cast<std::int32_t>(ns.integer("regionMinSupport"));
+        if (options.region_min_support < 0) {
+            std::fprintf(stderr, "hicMoleculeWalks: --regionMinSupport must not be negative\n");
+            return 2;
+        }
+    }
     options.threads = static_cast<unsigned int>(std::max<std::int64_t>(1, ns.integer("threads")));
 
     try {
@@ -229,6 +266,9 @@ int main(int argc, char** argv) {
                 throw std::runtime_error("cannot write '" + path + "'");
             }
         };
+        for (const std::string& message : result.messages) {
+            std::fprintf(stderr, "hicMoleculeWalks: %s\n", message.c_str());
+        }
         write(".junctions.tsv", result.junctions_text);
         write(".junction_contacts.tsv", result.contacts_text);
         write(".junction_pairs.tsv", result.pairs_text);
