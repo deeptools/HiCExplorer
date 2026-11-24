@@ -2,6 +2,10 @@
 
 ### Release 4.2.0 (in preparation)
 
+Search modes and resources of the structural variant tools:
+
+- `hicFindInsertions` has regions mode (`--regionsFile`, `--regionsMode`, `--regionMinSupport`), sequence mode (`class`, `use=START-END`, `species` and `source` fields in the `--library` FASTA header) and an optional classification of the reported sequences (`--classify`, `--species`), and reads named resources of a manifest (`--resources`, `--resourceDir`, the folder `data/sv_resources`). Without these options the output is unchanged.
+
 New tools:
 
 - `hicFindJunctions` finds genomic junctions, the candidate breakpoints of structural variants, in the split reads of a Hi-C library. It removes Hi-C ligations with the ligation motifs and the restriction sites of the enzyme (Arima, MboI, DpnII, NlaIII, HindIII or none), realigns soft clips locally, and reports clustered junctions with the number of independent molecules. It gives the same calls as the read level junction caller of the Hi-C discarded reads work.

@@ -22,6 +22,11 @@ usage: hicFindInsertions --bam BAM --reference REFERENCE --outFileName OUTFILENA
                          [--requireLibrary] [--noLowConfidence]
                          [--libraryTables PREFIX] [--detailTables]
                          [--libraryClipMin LIBRARYCLIPMIN]
+                         [--regionMinSupport REGIONMINSUPPORT]
+                         [--regionsFile REGIONSFILE [REGIONSFILE ...]]
+                         [--resources RESOURCES [RESOURCES ...]]
+                         [--resourceDir RESOURCEDIR] [--regionsMode {restrict,relax}]
+                         [--species SPECIES] [--classify CLASSIFY [CLASSIFY ...]]
                          [--chunkSize CHUNKSIZE] [--threads THREADS]
                          [--help] [--version]
 ```
@@ -70,6 +75,18 @@ One tab separated line per event after the counters line (`#name=value`) and a h
 | `left_seq`, `right_seq`, `consensus` | inserted bases from the left junction on, up to the right junction, and the assembly |
 
 `--libraryTables PREFIX` also writes `PREFIX.library.tsv` (reads, unmapped reads, anchored molecules, unplaced pairs and events per library sequence) and `PREFIX.coverage.tsv` (hit reads per 500 bp of the library sequence); with `--detailTables` also `PREFIX.hit_reads.tsv` (every read with a library hit with its best placement), `PREFIX.anchors.tsv` (chromosome, 1-based position and name of the uniquely mapped mate of every unplaced read with a library hit), `PREFIX.clips.tsv` (soft clips of at least `--libraryClipMin` bases of mapped library hit reads with MAPQ of at least 30, per position) (these three are large for a repeat library). With `--anchorAllHits` every read with a library hit anchors its partner, mapped or not: this is the vector search of the feasibility test and is meant for libraries that are absent from the reference (vectors, viruses). For a transposable element library most reads of the genome hit, and the option should not be used.
+
+## Search modes and resources
+
+The default is the unbiased genome-wide search described above. Three further modes use known information; with none of their options the output is byte-identical to the default (the specification is `docs/sv_resources_spec.md`).
+
+**Regions mode.** `--regionsFile BED` and the region resources of `--resources` give intervals (0-based, half open, chromosome names of the BAM header; the names and lengths are checked against the header and a wrong naming or genome build is an error). With `--regionsMode restrict` (the default with intervals) only reads that overlap the intervals are used, a read once even if it overlaps two intervals, and only events inside an interval are reported; the support counts only the molecules in the intervals. With `--regionsMode relax` the search stays genome-wide (or limited by `--regions`) and the intervals only lower thresholds. `--regionMinSupport N` replaces `--minSupport`, `--minSingleSupport`, `--minAnchorSupport` and `--minJunctionSupport` inside an interval by the smaller of the value and N, so that the full evidence in a known hot spot is reported although it is below the genome-wide thresholds. The column `in_region` is 1 for events in an interval.
+
+**Sequence mode.** A `--library` FASTA header can carry fields after the name, `key=value` separated by space: `class` (`vector`, `virus`, `transgene`, `tag`, `transposon`, `other`), `use=START-END` (1-based, inclusive: only this part of the record is matched, so reads of the plasmid backbone or of the flanks of a provirus have no hit; `element_start` and `element_end` stay the coordinates of the whole record), `species` and `source`. Records without fields behave as before. With classes the table gets the column `element_class`, and the library table the columns `class` and `use`. Two records with the same number of k-mers for an event are decided by the class: the transposon of the sample species, then vector, transgene, tag, virus, other, and the transposon of another species. `--species` gives the species of the sample (default: from the genome build, which is recognised by the length of chr1).
+
+**Classification.** `--classify SET` labels the sequences of every reported event (consensus and the two junction sequences) against the sequences of resource names (or `all`) or FASTA files, without changing which events are called; the columns `inserted_class`, `inserted_element`, `inserted_species` and `inserted_kmers` are added. The transposons of the sample species have their own class `transposon`, so that an element of the host genome is not reported as a vector or transgene that contains it; a transposon of another species is `transposon_other_species`.
+
+**Resources.** `--resources hg38:fusion_breakpoints,viruses` names entries of the manifest `manifest.tsv` of the resource folder (`data/sv_resources`, installed as `share/hicexplorer/sv_resources`; `--resourceDir` or the environment variable `HICX_SV_RESOURCES` select another folder). `BUILD:` sets the build for itself and the names after it; a region resource needs a build, the sequence resources do not. Region resources act as `--regionsFile`, sequence resources are added to the library. The checksum of every file that is used is verified against the manifest.
 
 ## Parallelism
 

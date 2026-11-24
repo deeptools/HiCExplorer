@@ -35,6 +35,8 @@
 #include <string>
 #include <vector>
 
+#include "hicx/sv/resources.hpp"
+
 namespace hicx::sv {
 
 struct InsertionOptions {
@@ -70,6 +72,10 @@ struct InsertionOptions {
     bool detail_tables = false;           // and the per-read tables (hit reads, anchors, clips)
     unsigned int threads = 4;
     std::int64_t chunk_bp = 8'000'000;
+    // Search modes and resources (docs/sv_resources_spec.md); all empty: the default search.
+    SelectionRequest selection;           // --regionsFile, --resources, --resourceDir, --species, --classify
+    std::string regions_mode = "restrict";  // restrict: only the intervals; relax: genome wide, thresholds lowered
+    std::int32_t region_min_support = 0;  // > 0: every support threshold is min(threshold, this) inside an interval
 };
 
 struct InsertionEvent {
@@ -91,6 +97,12 @@ struct InsertionEvent {
     std::string right_seq;            // consensus of the clips at the right junction (inserted bases up to the junction)
     std::string consensus;            // assembly of the sequences of the event
     std::int32_t consensus_reads = 0;
+    std::string element_class;        // class of the library sequence (library with classes or classification)
+    std::string inserted_class;       // classification: label of the sequences of the event
+    std::string inserted_element;
+    std::string inserted_species;
+    std::int32_t inserted_kmers = 0;
+    bool in_region = false;           // the event lies in an interval of the regions
 };
 
 struct LibraryRow {
@@ -101,6 +113,8 @@ struct LibraryRow {
     std::int64_t anchored_molecules = 0;  // distinct molecules with an unplaced mate here and a unique mate
     std::int64_t unplaced_pairs = 0;   // unplacedPairs: pairs of which neither mate is placed
     std::int64_t events = 0;
+    std::string cls;                  // class and use range of the record (columns only with metadata)
+    std::string use;
 };
 
 struct InsertionResult {
@@ -113,6 +127,12 @@ struct InsertionResult {
     std::string anchors_text;     // chrom, pos (1-based), read name of the mate with a unique alignment
     std::string clips_text;       // chrom, pos (1-based), left_clip / right_clip, reads: clips of library hit reads
     std::string coverage_text;    // element, 500 bp bin, reads
+    // Columns that exist only when the mode that fills them is on.
+    bool class_columns = false;   // element_class: the library has classes, or --classify
+    bool label_columns = false;   // inserted_*: --classify
+    bool region_column = false;   // in_region: intervals given
+    bool library_columns = false; // class and use of the library table: a record has metadata
+    std::vector<std::string> messages;  // log lines of the resource selection
 };
 
 [[nodiscard]] InsertionResult find_insertions(const InsertionOptions& options);

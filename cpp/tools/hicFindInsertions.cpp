@@ -14,11 +14,12 @@
 #include "hicx/argparse.hpp"
 #include "hicx/resource_usage.hpp"
 #include "hicx/sv/insertions.hpp"
+#include "hicx/sv/resource_options.hpp"
 #include "hicx/version.hpp"
 
 namespace {
 
-const char* const kUsage =
+const char* const kUsageHead =
     "usage: hicFindInsertions --bam BAM --reference REFERENCE --outFileName OUTFILENAME\n"
     "                         [--library LIBRARY [LIBRARY ...]]\n"
     "                         [--enzyme {arima,arima4,mboi,dpnii,nlaiii,hindiii,none}]\n"
@@ -39,10 +40,13 @@ const char* const kUsage =
     "                         [--requireLibrary] [--noLowConfidence]\n"
     "                         [--libraryTables PREFIX] [--detailTables]\n"
     "                         [--libraryClipMin LIBRARYCLIPMIN]\n"
+    "                         [--regionMinSupport REGIONMINSUPPORT]\n";
+
+const char* const kUsageTail =
     "                         [--chunkSize CHUNKSIZE] [--threads THREADS]\n"
     "                         [--help] [--version]\n";
 
-const char* const kHelp =
+const char* const kHelpHead =
     "\n"
     "Finds non-reference insertions and integration sites (transposable elements,\n"
     "vectors, viruses, any sequence) in Hi-C reads whose partner sequence does not\n"
@@ -152,6 +156,15 @@ const char* const kHelp =
     "  --libraryClipMin LIBRARYCLIPMIN\n"
     "                        Soft clip length of a library hit read in PREFIX.clips.tsv.\n"
     "                        (Default: 15).\n"
+    "  --regionMinSupport REGIONMINSUPPORT\n"
+    "                        With intervals (--regionsFile or region resources): inside an\n"
+    "                        interval --minSupport, --minSingleSupport, --minAnchorSupport\n"
+    "                        and --minJunctionSupport are replaced by the smaller of their\n"
+    "                        value and this number, so that the full evidence in known hot\n"
+    "                        spots is reported. Default: 0 (the thresholds are the same\n"
+    "                        inside and outside).\n";
+
+const char* const kHelpTail =
     "  --chunkSize CHUNKSIZE\n"
     "                        Length in bp of the reference pieces that are processed as\n"
     "                        one task. The output does not depend on it. (Default: 8000000).\n"
@@ -166,7 +179,14 @@ const char* const kHelp =
     "anchors: none), strand and element (best library\n"
     "sequence), element_start and element_end, library_reads, support_left,\n"
     "support_right, support_anchor, support (distinct molecules), consensus_length,\n"
-    "consensus_reads, linked, left_seq, right_seq, consensus.\n";
+    "consensus_reads, linked, left_seq, right_seq, consensus. Only with the option that\n"
+    "fills it, further columns follow: element_class (--library with class= fields, or\n"
+    "--classify), inserted_class, inserted_element, inserted_species, inserted_kmers\n"
+    "(--classify) and in_region (intervals given).\n"
+    "\n"
+    "FASTA header fields of a --library record (after the name, key=value separated by\n"
+    "space): class={vector,virus,transgene,tag,transposon,other}, use=START-END (1-based,\n"
+    "inclusive: only this part of the record is matched), species=NAME, source=TEXT.\n";
 
 }  // namespace
 
@@ -174,7 +194,10 @@ int main(int argc, char** argv) {
     namespace cli = hicx::cli;
     cli::Parser parser("hicFindInsertions",
                        "Finds non-reference insertions and integration sites in Hi-C reads.");
-    parser.set_usage(kUsage).set_help(kHelp).set_version_string(hicx::kVersion);
+    const std::string usage = std::string(kUsageHead) + hicx::sv::resource_usage_text(true) + kUsageTail;
+    // the help text is the head, the options of the search modes, then the rest
+    const std::string help_text = std::string(kHelpHead) + hicx::sv::resource_help_text(true) + kHelpTail;
+    parser.set_usage(usage).set_help(help_text).set_version_string(hicx::kVersion);
 
     cli::ArgumentGroup& required = parser.group("Required arguments");
     required.add({"--bam", "-b"})
@@ -268,6 +291,11 @@ int main(int argc, char** argv) {
         .type("int")
         .default_value(15)
         .help("Soft clip length of a library hit read in the clip table.");
+    optional.add({"--regionMinSupport"})
+        .type("int")
+        .default_value(0)
+        .help("Inside an interval every support threshold is replaced by the smaller of it and this number.");
+    hicx::sv::add_resource_options(optional, true);
     optional.add({"--chunkSize"})
         .type("int")
         .default_value(8000000)
@@ -305,6 +333,16 @@ int main(int argc, char** argv) {
     options.min_single_support = integer("minSingleSupport");
     options.site_tolerance = integer("siteTolerance");
     options.min_anchor_support = integer("minAnchorSupport");
+    {
+        hicx::sv::ResourceOptions resource = hicx::sv::read_resource_options(ns, true);
+        options.selection = std::move(resource.request);
+        options.regions_mode = resource.regions_mode;
+        options.region_min_support = integer("regionMinSupport");
+        if (options.region_min_support < 0) {
+            std::fprintf(stderr, "hicFindInsertions: --regionMinSupport must not be negative\n");
+            return 2;
+        }
+    }
     options.multimap_unplaced = ns.flag("multimapUnplaced");
     options.anchor_all_hits = ns.flag("anchorAllHits");
     options.keep_low_confidence = !ns.flag("noLowConfidence");
@@ -336,6 +374,9 @@ int main(int argc, char** argv) {
             return 1;
         }
         const hicx::sv::InsertionResult result = hicx::sv::find_insertions(options);
+        for (const std::string& message : result.messages) {
+            std::fprintf(stderr, "hicFindInsertions: %s\n", message.c_str());
+        }
         create << hicx::sv::format_insertion_table(result);
         create.close();
         if (options.keep_low_confidence) {

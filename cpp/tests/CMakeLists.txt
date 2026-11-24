@@ -176,6 +176,11 @@ add_test(NAME hicFindSmallVariants_cli
 add_test(NAME hicFindInsertions_cli
          COMMAND ${HICX_BASH} "${CMAKE_CURRENT_SOURCE_DIR}/cli/hicFindInsertions_cli.sh"
                  $<TARGET_FILE:hicFindInsertions> "${CMAKE_CURRENT_SOURCE_DIR}/fixtures/sv_insert")
+# hicFindInsertions search modes and resources (docs/sv_resources_spec.md): use ranges, classes,
+# classification, intervals and the resource manifest, on the same synthetic library.
+add_test(NAME hicFindInsertions_resources_cli
+         COMMAND ${HICX_BASH} "${CMAKE_CURRENT_SOURCE_DIR}/cli/hicFindInsertions_resources_cli.sh"
+                 $<TARGET_FILE:hicFindInsertions> "${CMAKE_CURRENT_SOURCE_DIR}/fixtures/sv_insert")
 
 # hicPrepareVariantBam (no Python counterpart): the records equal those of the
 # prototype pipeline (pairing, samtools fixmate -m, sort, markdup -s) when samtools is available.

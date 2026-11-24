@@ -85,6 +85,7 @@ struct Region {
     std::int32_t tid;
     std::int64_t beg;
     std::int64_t end;
+    std::int64_t prev_end = -1;  // end of the previous interval of a region set on the same reference: a read that starts before it was seen there
 };
 
 struct Task {
@@ -295,6 +296,7 @@ void run_pass_one(const Context& ctx, const Task& task, PassOne& out) {
         const Region& region = ctx.regions[static_cast<std::size_t>(task.region)];
         w.bam->fetch(region.tid, task.beg, task.end);
     }
+    const std::int64_t seen_before = task.region >= 0 ? ctx.regions[static_cast<std::size_t>(task.region)].prev_end : -1;
     while (w.bam->read(w.record)) {
         const BamRecord& r = w.record;
         const std::uint16_t flag = r.flag();
@@ -302,6 +304,9 @@ void run_pass_one(const Context& ctx, const Task& task, PassOne& out) {
             continue;
         }
         if (task.region >= 0 && !task.first_chunk && r.pos() < task.beg) {
+            continue;
+        }
+        if (task.first_chunk && r.pos() < seen_before) {
             continue;
         }
         ++out.records;
@@ -376,6 +381,9 @@ void run_pass_two(const Context& ctx, const Task& task, std::vector<AnchorEviden
             continue;
         }
         if (!task.first_chunk && r.pos() < task.beg) {
+            continue;
+        }
+        if (task.first_chunk && r.pos() < region.prev_end) {
             continue;
         }
         const auto found = ctx.by_name->find(std::string_view(r.qname_cstr()));
@@ -511,20 +519,65 @@ InsertionResult find_insertions(const InsertionOptions& options) {
     header.load_index();
     const ChromTable chroms(header.references());
 
+    // Search modes and resources: intervals, sequence resources, classification set.
+    SelectedResources selected;
+    const SelectionRequest& wanted = options.selection;
+    const bool selection_active = !wanted.region_files.empty() || !wanted.resources.empty() ||
+                                  !wanted.classify.empty() || !wanted.species.empty();
+    if (selection_active) {
+        selected = select_resources(wanted, header.references(), header.lengths());
+    }
+    const bool has_regions = selected.has_regions;
+    const bool restrict_to_regions = has_regions && options.regions_mode != "relax";
+    if (restrict_to_regions && !options.regions.empty()) {
+        throw std::runtime_error("--regions cannot be combined with intervals in --regionsMode restrict "
+                                 "(use --regionsMode relax)");
+    }
+    if (options.region_min_support > 0 && !has_regions) {
+        throw std::runtime_error("--regionMinSupport needs intervals (--regionsFile or a region resource)");
+    }
+
     std::unique_ptr<LibraryIndex> library;
-    if (!options.libraries.empty()) {
-        library = std::make_unique<LibraryIndex>(options.kmer);
+    std::vector<ElementInfo> element_info;
+    bool library_has_classes = false;
+    bool library_has_metadata = false;
+    if (!options.libraries.empty() || !selected.sequences.empty()) {
+        std::vector<LibraryRecord> records;
         for (const std::string& path : options.libraries) {
-            fasta::read_fasta(path, fasta::looks_gzipped(path),
-                              [&](const std::string& name, const std::string& sequence) {
-                                  library->add(name, sequence);
-                              });
+            for (LibraryRecord& record : read_library_fasta(path)) {
+                records.push_back(std::move(record));
+            }
         }
+        for (LibraryRecord& record : selected.sequences) {
+            records.push_back(std::move(record));
+        }
+        for (const LibraryRecord& record : records) {
+            library_has_classes = library_has_classes || !record.cls.empty();
+            library_has_metadata = library_has_metadata || record.has_metadata;
+        }
+        library = std::make_unique<LibraryIndex>(options.kmer);
+        element_info = add_records(*library, records, selected.species);
         library->finish();
         if (library->elements() == 0) {
             throw std::runtime_error("the library FASTA files have no sequence");
         }
     }
+    std::unique_ptr<SequenceClassifier> classifier;
+    if (!selected.classification.empty()) {
+        classifier = std::make_unique<SequenceClassifier>(options.kmer, selected.species);
+        classifier->add(selected.classification);
+        classifier->finish();
+    }
+    const RegionSet* region_set = has_regions ? &selected.regions : nullptr;
+    const auto in_regions = [&](const std::string& chrom, std::int64_t pos) {
+        return region_set != nullptr && pos >= 0 && region_set->contains(chrom, pos);
+    };
+    // A support threshold inside an interval is lowered to --regionMinSupport.
+    const auto lowered = [&](std::int32_t threshold, const std::string& chrom, std::int64_t pos) {
+        return (options.region_min_support > 0 && in_regions(chrom, pos))
+                   ? std::min(threshold, options.region_min_support)
+                   : threshold;
+    };
 
     Context ctx;
     ctx.options = &options;
@@ -533,7 +586,22 @@ InsertionResult find_insertions(const InsertionOptions& options) {
     ctx.library = library.get();
     ctx.names = header.references();
     ctx.run_id = ++g_run_counter;
-    if (options.regions.empty()) {
+    if (restrict_to_regions) {
+        for (const Interval& interval : selected.regions.intervals()) {
+            const std::int32_t tid = header.tid_of(interval.chrom);
+            if (tid >= 0) {
+                ctx.regions.push_back(Region{tid, interval.begin, interval.end});
+            }
+        }
+        std::stable_sort(ctx.regions.begin(), ctx.regions.end(), [](const Region& a, const Region& b) {
+            return std::tie(a.tid, a.beg) < std::tie(b.tid, b.beg);
+        });
+        for (std::size_t r = 1; r < ctx.regions.size(); ++r) {
+            if (ctx.regions[r].tid == ctx.regions[r - 1].tid) {
+                ctx.regions[r].prev_end = ctx.regions[r - 1].end;
+            }
+        }
+    } else if (options.regions.empty()) {
         for (std::size_t tid = 0; tid < header.references().size(); ++tid) {
             ctx.regions.push_back(Region{static_cast<std::int32_t>(tid), 0, header.lengths()[tid]});
         }
@@ -587,6 +655,8 @@ InsertionResult find_insertions(const InsertionOptions& options) {
             LibraryRow row;
             row.name = library->name(static_cast<std::int32_t>(e));
             row.length = library->length(static_cast<std::int32_t>(e));
+            row.cls = element_info[e].cls.empty() ? std::string(".") : element_info[e].cls;
+            row.use = format_use(element_info[e], row.length);
             rows.push_back(row);
         }
     }
@@ -722,7 +792,7 @@ InsertionResult find_insertions(const InsertionOptions& options) {
         }
         const int depth = std::min<int>(2, static_cast<int>(seqs.size()));
         cc.consensus = pileup_consensus(seqs, cc.side == 'R', depth, 0.5);
-        if (cc.support < options.min_junction_support) {
+        if (cc.support < lowered(options.min_junction_support, chroms.name(cc.chrom), cc.pos)) {
             continue;
         }
         if (static_cast<std::int32_t>(cc.consensus.size()) < options.min_consensus) {
@@ -952,8 +1022,16 @@ InsertionResult find_insertions(const InsertionOptions& options) {
             ev.pos = positions[positions.size() / 2];
         }
         const std::int32_t support = ev.support_left + ev.support_right + ev.support_anchor;
-        if (support < options.min_support || (!ev.precise && support < options.min_anchor_support) ||
-            (ev.precise && !(left && right) && support < options.min_single_support)) {
+        const bool event_in_region = has_regions && (in_regions(ev.chrom, ev.pos) || in_regions(ev.chrom, ev.right_pos));
+        if (restrict_to_regions && !event_in_region) {
+            continue;
+        }
+        ev.in_region = event_in_region;
+        const std::int64_t threshold_pos = ev.pos >= 0 ? ev.pos : ev.right_pos;
+        if (support < lowered(options.min_support, ev.chrom, threshold_pos) ||
+            (!ev.precise && support < lowered(options.min_anchor_support, ev.chrom, threshold_pos)) ||
+            (ev.precise && !(left && right) &&
+             support < lowered(options.min_single_support, ev.chrom, threshold_pos))) {
             continue;
         }
         // Sequences: library hit counts, then the assembly.
@@ -1064,6 +1142,16 @@ InsertionResult find_insertions(const InsertionOptions& options) {
             }
             if (element >= 0) {
                 ++rows[static_cast<std::size_t>(element)].events;
+                ev.element_class = element_info[static_cast<std::size_t>(element)].cls;
+            }
+        }
+        if (classifier) {
+            const std::vector<std::string_view> texts = {ev.consensus, ev.left_seq, ev.right_seq};
+            if (const auto label = classifier->classify(texts, options.min_kmer_hits)) {
+                ev.inserted_class = label->cls;
+                ev.inserted_element = label->element;
+                ev.inserted_species = label->species;
+                ev.inserted_kmers = label->kmers;
             }
         }
         for (const std::int32_t u : anchor_reads) {
@@ -1109,6 +1197,18 @@ InsertionResult find_insertions(const InsertionOptions& options) {
         }
     }
     result.library = std::move(rows);
+    result.class_columns = library_has_classes || classifier != nullptr;
+    result.label_columns = classifier != nullptr;
+    result.region_column = has_regions;
+    result.library_columns = library_has_metadata;
+    result.messages = selected.messages;
+    std::int64_t events_in_region = 0;
+    for (const InsertionEvent& e : result.events) {
+        events_in_region += e.in_region ? 1 : 0;
+    }
+    for (const InsertionEvent& e : result.low_confidence) {
+        events_in_region += e.in_region ? 1 : 0;
+    }
 
     // Counters.
     const std::pair<const char*, std::int64_t> named[] = {
@@ -1139,6 +1239,7 @@ InsertionResult find_insertions(const InsertionOptions& options) {
         {"low_confidence_events", class_count[1][0] + class_count[1][1] + class_count[1][2]},
         {"low_confidence_junction", class_count[1][1]},
         {"low_confidence_anchors", class_count[1][2]},
+        {"events_in_region", events_in_region},
     };
     for (const auto& [name, value] : named) {
         if (value != 0) {
@@ -1207,7 +1308,17 @@ std::string format_events(const InsertionResult& result, const std::vector<Inser
     }
     out += "\nchrom\tpos\tright_pos\ttsd\tclass\tstrand\telement\telement_start\telement_end\tlibrary_reads\t"
            "support_left\tsupport_right\tsupport_anchor\tsupport\tconsensus_length\tconsensus_reads\t"
-           "linked\tleft_seq\tright_seq\tconsensus\n";
+           "linked\tleft_seq\tright_seq\tconsensus";
+    if (result.class_columns) {
+        out += "\telement_class";
+    }
+    if (result.label_columns) {
+        out += "\tinserted_class\tinserted_element\tinserted_species\tinserted_kmers";
+    }
+    if (result.region_column) {
+        out += "\tin_region";
+    }
+    out += '\n';
     const auto text = [](const std::string& s) { return s.empty() ? std::string(".") : s; };
     const auto number = [](std::int64_t v) { return v < 0 ? std::string("NA") : std::to_string(v); };
     for (const InsertionEvent& e : events) {
@@ -1220,7 +1331,18 @@ std::string format_events(const InsertionResult& result, const std::vector<Inser
                std::to_string(e.support_right) + '\t' + std::to_string(e.support_anchor) + '\t' +
                std::to_string(e.support_left + e.support_right + e.support_anchor) + '\t' +
                std::to_string(e.consensus.size()) + '\t' + std::to_string(e.consensus_reads) + '\t' +
-               text(e.linked) + '\t' + text(e.left_seq) + '\t' + text(e.right_seq) + '\t' + text(e.consensus) + '\n';
+               text(e.linked) + '\t' + text(e.left_seq) + '\t' + text(e.right_seq) + '\t' + text(e.consensus);
+        if (result.class_columns) {
+            out += '\t' + text(e.element_class);
+        }
+        if (result.label_columns) {
+            out += '\t' + text(e.inserted_class) + '\t' + text(e.inserted_element) + '\t' + text(e.inserted_species) +
+                   '\t' + std::to_string(e.inserted_kmers);
+        }
+        if (result.region_column) {
+            out += e.in_region ? "\t1" : "\t0";
+        }
+        out += '\n';
     }
     return out;
 }
@@ -1233,11 +1355,16 @@ std::string format_low_confidence_table(const InsertionResult& result) {
 }
 
 std::string format_library_table(const InsertionResult& result) {
-    std::string out = "element\tlength\treads\tunmapped_reads\tanchored_molecules\tunplaced_pairs\tevents\n";
+    std::string out = "element\tlength\treads\tunmapped_reads\tanchored_molecules\tunplaced_pairs\tevents";
+    out += result.library_columns ? "\tclass\tuse\n" : "\n";
     for (const LibraryRow& r : result.library) {
         out += r.name + '\t' + std::to_string(r.length) + '\t' + std::to_string(r.reads) + '\t' +
                std::to_string(r.unmapped_reads) + '\t' + std::to_string(r.anchored_molecules) + '\t' +
-               std::to_string(r.unplaced_pairs) + '\t' + std::to_string(r.events) + '\n';
+               std::to_string(r.unplaced_pairs) + '\t' + std::to_string(r.events);
+        if (result.library_columns) {
+            out += '\t' + r.cls + '\t' + r.use;
+        }
+        out += '\n';
     }
     return out;
 }
