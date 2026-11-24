@@ -17,6 +17,29 @@ void add_resource_options(cli::ArgumentGroup& group, bool classify) {
     }
 }
 
+void add_region_threshold_options(cli::ArgumentGroup& group, bool drop_problem) {
+    group.add({"--regionMinSupport"})
+        .type("int")
+        .default_value(0)
+        .help("Inside an interval every support threshold is replaced by the smaller of it and this number.");
+    if (drop_problem) {
+        group.add({"--dropProblemRegions"})
+            .action(cli::Action::StoreTrue)
+            .help("Remove the events in problem regions instead of marking them.");
+    }
+}
+
+bool read_region_threshold_options(const cli::Namespace& ns, bool drop_problem, std::int32_t& region_min_support,
+                                   bool& drop_problem_regions, std::string& error) {
+    region_min_support = static_cast<std::int32_t>(ns.integer("regionMinSupport"));
+    if (region_min_support < 0) {
+        error = "--regionMinSupport must not be negative";
+        return false;
+    }
+    drop_problem_regions = drop_problem && ns.flag("dropProblemRegions");
+    return true;
+}
+
 ResourceOptions read_resource_options(const cli::Namespace& ns, bool classify) {
     ResourceOptions o;
     if (ns.given("regionsFile")) {

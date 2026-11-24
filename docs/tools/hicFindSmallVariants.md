@@ -49,6 +49,10 @@ One tab separated line per event after a header line, by decreasing support:
 | `af` | allele fraction |
 | `flag` | `ligation_fillin?` or empty |
 
+## Search modes
+
+With none of the options below the output is unchanged (`docs/sv_resources_spec.md`). `--regionsFile BED` and the region resources of `--resources` (for example the hot spots of small variants of the resource folder; `--resourceDir`) give intervals (0-based, half open; names and lengths are checked against the BAM header). `--regionsMode restrict` (default with intervals) reads only the intervals, a read that overlaps two intervals once, and reports the events that start in an interval, with the counts of the genome-wide search. With `--regionsMode relax` the search is genome-wide (or limited by `--regions`) and the intervals only lower the threshold: `--regionMinSupport N` replaces `--minSupport` of an event that starts in an interval by the smaller of the two (`--minLength` is not changed). The last columns are `in_region` (1 when the event starts in an interval) and, with `--problemFile` or resources of the role `problem`, `in_problem_region`; `--dropProblemRegions` removes these events.
+
 ## Parallelism
 
 The BAM must be coordinate sorted and indexed. The regions are cut into tasks of `--chunkSize` bases that are processed by `--threads` threads and merged in position order, so the output is byte-identical for every thread count and every chunk size.

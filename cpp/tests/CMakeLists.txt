@@ -62,6 +62,7 @@ add_executable(hicx_tests
     test_arrowhead.cpp
     test_sv.cpp
     test_sv_resources.cpp
+    test_sv_region_search.cpp
     test_python_api_core.cpp
     test_api_aggregate.cpp
     test_api_loops_correct.cpp
@@ -158,6 +159,10 @@ add_test(NAME microc_assay_cli
 add_test(NAME hicFindJunctions_cli
          COMMAND ${HICX_BASH} "${CMAKE_CURRENT_SOURCE_DIR}/cli/hicFindJunctions_cli.sh"
                  $<TARGET_FILE:hicFindJunctions> "${CMAKE_CURRENT_SOURCE_DIR}/fixtures/sv_junctions")
+# hicFindJunctions search modes (docs/sv_resources_spec.md): intervals, lowered thresholds, problem regions.
+add_test(NAME hicFindJunctions_resources_cli
+         COMMAND ${HICX_BASH} "${CMAKE_CURRENT_SOURCE_DIR}/cli/hicFindJunctions_resources_cli.sh"
+                 $<TARGET_FILE:hicFindJunctions> "${CMAKE_CURRENT_SOURCE_DIR}/fixtures/sv_junctions")
 
 # hicMoleculeWalks (no Python counterpart): its four outputs equal the tables
 # the prototype molecule_walks.py wrote for the same synthetic libraries.
@@ -169,6 +174,10 @@ add_test(NAME hicMoleculeWalks_cli
 # prototype call_small_indels.py wrote for the same synthetic library.
 add_test(NAME hicFindSmallVariants_cli
          COMMAND ${HICX_BASH} "${CMAKE_CURRENT_SOURCE_DIR}/cli/hicFindSmallVariants_cli.sh"
+                 $<TARGET_FILE:hicFindSmallVariants> "${CMAKE_CURRENT_SOURCE_DIR}/fixtures/sv_small")
+# hicFindSmallVariants search modes (docs/sv_resources_spec.md): intervals, lowered threshold, problem regions.
+add_test(NAME hicFindSmallVariants_resources_cli
+         COMMAND ${HICX_BASH} "${CMAKE_CURRENT_SOURCE_DIR}/cli/hicFindSmallVariants_resources_cli.sh"
                  $<TARGET_FILE:hicFindSmallVariants> "${CMAKE_CURRENT_SOURCE_DIR}/fixtures/sv_small")
 
 # hicFindInsertions (no Python counterpart): the k-mer hits equal bbduk's (the search of
@@ -186,6 +195,10 @@ add_test(NAME hicFindInsertions_resources_cli
 # prototype pipeline (pairing, samtools fixmate -m, sort, markdup -s) when samtools is available.
 add_test(NAME hicPrepareVariantBam_cli
          COMMAND ${HICX_BASH} "${CMAKE_CURRENT_SOURCE_DIR}/cli/hicPrepareVariantBam_cli.sh"
+                 $<TARGET_FILE:hicPrepareVariantBam> "${CMAKE_CURRENT_SOURCE_DIR}/fixtures/sv_prepare")
+# hicPrepareVariantBam search modes (docs/sv_resources_spec.md): the subset of the intervals, problem regions as mask.
+add_test(NAME hicPrepareVariantBam_resources_cli
+         COMMAND ${HICX_BASH} "${CMAKE_CURRENT_SOURCE_DIR}/cli/hicPrepareVariantBam_resources_cli.sh"
                  $<TARGET_FILE:hicPrepareVariantBam> "${CMAKE_CURRENT_SOURCE_DIR}/fixtures/sv_prepare")
 
 # hicSVHaplotype (no Python counterpart): its tables equal the ones the prototype wrote for the

@@ -10,9 +10,11 @@
 #include <algorithm>
 #include <cstdio>
 #include <string>
+#include <vector>
 
 #include "hicx/argparse.hpp"
 #include "hicx/resource_usage.hpp"
+#include "hicx/sv/resource_options.hpp"
 #include "hicx/sv/variant_bam.hpp"
 #include "hicx/version.hpp"
 
@@ -22,8 +24,20 @@ const char* const kUsage =
     "usage: hicPrepareVariantBam --mate1 MATE1 --mate2 MATE2 --outFileName OUTFILENAME\n"
     "                            [--mask MASK] [--duplicateWindow DUPLICATEWINDOW]\n"
     "                            [--metrics METRICS] [--tmpDir TMPDIR] [--sortMemory SORTMEMORY]\n"
-    "                            [--noIndex] [--threads THREADS]\n"
-    "                            [--help] [--version]\n";
+    "                            [--noIndex] [--threads THREADS]\n";
+
+const char* const kUsageTail = "                            [--help] [--version]\n";
+
+const char* const kHelpResourcesOutput =
+    "\n"
+    "Intervals (--regionsFile, region resources, for example the hot spots of small variants): with\n"
+    "--regionsMode restrict (default) only the read pairs of which a mapped record overlaps an interval,\n"
+    "and the pairs without any mapped record (the unplaced tail), are written, so that the output is\n"
+    "the subset of a hot spot. The mates that lie outside the intervals stay in the file by name. The counts of the duplicate\n"
+    "statistics are those of this subset. --regionsMode relax writes every pair (this tool has no\n"
+    "threshold the intervals could lower). Problem regions (--problemFile, resources of the role\n"
+    "problem): the aligned bases inside them get base quality 2, like the bases next to a soft\n"
+    "clip. Without these options the output is unchanged.\n";
 
 const char* const kHelp =
     "\n"
@@ -71,7 +85,11 @@ int main(int argc, char** argv) {
     namespace cli = hicx::cli;
     cli::Parser parser("hicPrepareVariantBam",
                        "Pairs, fixes, sorts and duplicate-marks the per-mate BAM files of a Hi-C library for variant calling.");
-    parser.set_usage(kUsage).set_help(kHelp).set_version_string(hicx::kVersion);
+    const std::string usage = std::string(kUsage) + hicx::sv::resource_usage_text(false) + kUsageTail;
+    const std::string help_text =
+        hicx::sv::insert_before(kHelp, "  --help, -h            show this help message and exit\n", hicx::sv::resource_help_text(false)) +
+        kHelpResourcesOutput;
+    parser.set_usage(usage).set_help(help_text).set_version_string(hicx::kVersion);
 
     cli::ArgumentGroup& required = parser.group("Required arguments");
     required.add({"--mate1"}).required().input({"bam"}).help("BAM file of mate 1.");
@@ -85,6 +103,7 @@ int main(int argc, char** argv) {
     optional.add({"--tmpDir"}).help("Directory of the temporary files of the sort.");
     optional.add({"--sortMemory"}).type("int").default_value(4096).help("Megabytes of records held before a run is written.");
     optional.add({"--noIndex"}).action(cli::Action::StoreTrue).help("Do not write the BAM index.");
+    hicx::sv::add_resource_options(optional, false);
     optional.add({"--threads", "-t"}).type("int").default_value(4).help("Number of threads to use.");
     optional.add({"--help", "-h"}).action(cli::Action::Help).help("show this help message and exit");
     optional.add({"--version"}).version(std::string("%(prog)s ") + hicx::kVersion);
@@ -109,8 +128,41 @@ int main(int argc, char** argv) {
     // depend on the thread count, the temporary files or the paths.
     options.command_line = "hicPrepareVariantBam --mask " + std::to_string(options.mask) + " --duplicateWindow " +
                            std::to_string(options.duplicate_window);
+    {
+        hicx::sv::ResourceOptions resource = hicx::sv::read_resource_options(ns, false);
+        options.selection = std::move(resource.request);
+        options.regions_mode = resource.regions_mode;
+        // The options of the search modes change the records, so they are part of the @PG line (only when given).
+        const auto join = [](const char* name, const std::vector<std::string>& values) {
+            std::string text;
+            if (!values.empty()) {
+                text = std::string(" ") + name;
+                for (const std::string& v : values) {
+                    text += " " + v;
+                }
+            }
+            return text;
+        };
+        const hicx::sv::SelectionRequest& r = options.selection;
+        if (!r.region_files.empty() || !r.resources.empty()) {
+            options.command_line += " --regionsMode " + options.regions_mode;
+        }
+        options.command_line += join("--regionsFile", r.region_files) + join("--problemFile", r.problem_files) +
+                                join("--resources", r.resources);
+        if (!r.resource_dir.empty() || !r.species.empty()) {
+            options.command_line += (r.resource_dir.empty() ? "" : " --resourceDir " + r.resource_dir) +
+                                    (r.species.empty() ? "" : " --species " + r.species);
+        }
+    }
     try {
         const hicx::sv::VariantBamCounts c = hicx::sv::prepare_variant_bam(options);
+        for (const std::string& message : c.messages) {
+            std::fprintf(stderr, "hicPrepareVariantBam: %s\n", message.c_str());
+        }
+        if (c.pairs_outside > 0 || c.problem_bases_masked > 0) {
+            std::fprintf(stderr, "hicPrepareVariantBam: %ld pairs outside the intervals left out, %ld bases in problem regions masked\n",
+                         static_cast<long>(c.pairs_outside), static_cast<long>(c.problem_bases_masked));
+        }
         std::fprintf(stderr, "hicPrepareVariantBam: %ld pairs, %ld clip ends masked, %ld records, %ld duplicate pairs, "
                              "%ld duplicate singles\n",
                      static_cast<long>(c.pairs), static_cast<long>(c.clip_ends_masked), static_cast<long>(c.read),

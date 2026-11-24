@@ -77,6 +77,7 @@ struct Entry {
     std::int32_t index = 0;  // position in the observations (single linkage order)
     std::uint8_t mapq_min = 0, xa_count = 0, dust3 = 0;
     std::uint64_t name = 0;
+    std::int32_t label1 = -1, label2 = -1;
     // (group, p1, p2, dedup, gap, name): the sort order of the items of a group.
     friend bool operator<(const Entry& a, const Entry& b) {
         return std::tie(a.group, a.p1, a.p2, a.dedup, a.gap, a.name) <
@@ -130,6 +131,8 @@ std::vector<JunctionCluster> cluster_junctions(const std::vector<JunctionObserva
         entry.xa_count = o.xa_count;
         entry.dust3 = o.dust3;
         entry.name = o.name_hash;
+        entry.label1 = o.label1;
+        entry.label2 = o.label2;
         entries.push_back(entry);
     }
     // Items equal in every compared field are interchangeable, so an unstable
@@ -208,6 +211,28 @@ std::vector<JunctionCluster> cluster_junctions(const std::vector<JunctionObserva
                 c.xa_reads += e->xa_count > 0 ? 1 : 0;
                 c.dust3_sum += e->dust3;
                 c.unique_reads += (e->xa_count == 0 && e->mapq_min >= unique_mapq) ? 1 : 0;
+            }
+            for (int side = 0; side < 2; ++side) {
+                std::vector<std::pair<std::int32_t, std::int32_t>> counts;  // label, members; sorted by label
+                for (const Entry* e : members) {
+                    const std::int32_t label = side == 0 ? e->label1 : e->label2;
+                    if (label < 0) {
+                        continue;
+                    }
+                    auto at = std::lower_bound(counts.begin(), counts.end(), std::make_pair(label, std::int32_t{0}));
+                    if (at != counts.end() && at->first == label) {
+                        ++at->second;
+                    } else {
+                        counts.insert(at, {label, 1});
+                    }
+                }
+                for (const auto& [label, count] : counts) {
+                    std::int32_t& best = side == 0 ? c.label1_reads : c.label2_reads;
+                    if (count > best) {  // the lowest label wins a tie
+                        best = count;
+                        (side == 0 ? c.label1 : c.label2) = label;
+                    }
+                }
             }
             out.push_back(c);
         }

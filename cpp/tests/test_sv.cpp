@@ -545,3 +545,28 @@ TEST_CASE("sv haplotype: plain region parsing") {
     CHECK_THROWS(hicx::sv::parse_plain_region("chr1:5"));
     CHECK_THROWS(hicx::sv::parse_plain_region("chr1:a-b"));
 }
+
+TEST_CASE("sv: a cluster takes the library label that most members have at a breakend") {
+    const std::int32_t chrA = 0;
+    const BreakendPair j{Breakend{chrA, 1000, 'L'}, Breakend{chrA, 5000, 'R'}};
+    const auto member = [&](int pos, std::int32_t label1, std::int32_t label2) {
+        JunctionObservation o{j, DedupKey{chrA, pos, chrA, pos + 100}, 0};
+        o.label1 = label1;
+        o.label2 = label2;
+        return o;
+    };
+    // breakend 1: label 3 twice, label 1 once, no label once; breakend 2: label 2 and label 4 once each (tie: the lower)
+    std::vector<JunctionObservation> obs = {member(1, 3, 4), member(2, 1, 2), member(3, 3, -1), member(4, -1, -1)};
+    const std::vector<JunctionCluster> clusters = cluster_junctions(obs, 10);
+    REQUIRE(clusters.size() == 1);
+    CHECK(clusters[0].label1 == 3);
+    CHECK(clusters[0].label1_reads == 2);
+    CHECK(clusters[0].label2 == 2);
+    CHECK(clusters[0].label2_reads == 1);
+    // without labels nothing is reported
+    obs = {member(1, -1, -1), member(2, -1, -1)};
+    const std::vector<JunctionCluster> plain = cluster_junctions(obs, 10);
+    REQUIRE(plain.size() == 1);
+    CHECK(plain[0].label1 == -1);
+    CHECK(plain[0].label2_reads == 0);
+}

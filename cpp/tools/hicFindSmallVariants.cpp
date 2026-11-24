@@ -12,6 +12,7 @@
 
 #include "hicx/argparse.hpp"
 #include "hicx/resource_usage.hpp"
+#include "hicx/sv/resource_options.hpp"
 #include "hicx/sv/small_variants.hpp"
 #include "hicx/version.hpp"
 
@@ -26,8 +27,30 @@ const char* const kUsage =
     "                            [--countMolecules {pair,outerEnds}]\n"
     "                            [--regions REGIONS [REGIONS ...]]\n"
     "                            [--minLength MINLENGTH] [--minSupport MINSUPPORT]\n"
-    "                            [--chunkSize CHUNKSIZE] [--threads THREADS]\n"
-    "                            [--help] [--version]\n";
+    "                            [--chunkSize CHUNKSIZE] [--threads THREADS]\n";
+
+const char* const kUsageResources =
+    "                            [--regionMinSupport N] [--dropProblemRegions]\n";
+
+const char* const kUsageTail = "                            [--help] [--version]\n";
+
+// The options of the search modes (docs/sv_resources_spec.md), inserted before --help.
+const char* const kHelpResources =
+    "  --regionMinSupport N  With intervals (--regionsFile or region resources, for example the\n"
+    "                        hot spots of small variants of the resource folder): an event that\n"
+    "                        starts in an interval needs the smaller of --minSupport and N\n"
+    "                        molecules. --minLength is not changed. Default: 0 (the threshold is\n"
+    "                        the same inside and outside).\n"
+    "  --dropProblemRegions  Remove the events that start in a problem region (--problemFile,\n"
+    "                        resources of the role problem) instead of marking them.\n";
+
+const char* const kHelpResourcesOutput =
+    "\n"
+    "Intervals (--regionsFile, region resources): --regionsMode restrict reads only the\n"
+    "intervals (a read that overlaps two intervals once) and keeps the events that start in an\n"
+    "interval. --regionsMode relax reads as without intervals. The columns in_region (1 when the\n"
+    "event starts in an interval) and in_problem_region (problem regions given) are appended\n"
+    "after all other columns; without these options the table is unchanged.\n";
 
 const char* const kHelp =
     "\n"
@@ -105,7 +128,12 @@ int main(int argc, char** argv) {
     namespace cli = hicx::cli;
     cli::Parser parser("hicFindSmallVariants",
                        "Finds small insertions, deletions and tandem duplications (ITDs) in Hi-C reads.");
-    parser.set_usage(kUsage).set_help(kHelp).set_version_string(hicx::kVersion);
+    const std::string usage = std::string(kUsage) + kUsageResources + hicx::sv::resource_usage_text(false) + kUsageTail;
+    std::string help_text = hicx::sv::insert_before(
+        kHelp, "  --help, -h            show this help message and exit\n",
+        std::string(kHelpResources) + hicx::sv::resource_help_text(false));
+    help_text += kHelpResourcesOutput;
+    parser.set_usage(usage).set_help(help_text).set_version_string(hicx::kVersion);
 
     cli::ArgumentGroup& required = parser.group("Required arguments");
     required.add({"--bam", "-b"})
@@ -152,6 +180,8 @@ int main(int argc, char** argv) {
         .type("int")
         .default_value(8000000)
         .help("Length in bp of the reference pieces processed as one task; the output does not depend on it.");
+    hicx::sv::add_region_threshold_options(optional, true);
+    hicx::sv::add_resource_options(optional, false);
     optional.add({"--threads", "-t"}).type("int").default_value(4).help("Number of threads to use.");
     optional.add({"--help", "-h"}).action(cli::Action::Help).help("show this help message and exit");
     optional.add({"--version"}).version(std::string("%(prog)s ") + hicx::kVersion);
@@ -178,6 +208,16 @@ int main(int argc, char** argv) {
     }
     options.min_length = static_cast<std::int32_t>(ns.integer("minLength"));
     options.min_support = static_cast<std::int32_t>(ns.integer("minSupport"));
+    {
+        hicx::sv::ResourceOptions resource = hicx::sv::read_resource_options(ns, false);
+        options.selection = std::move(resource.request);
+        options.regions_mode = resource.regions_mode;
+        std::string error;
+        if (!hicx::sv::read_region_threshold_options(ns, true, options.region_min_support, options.drop_problem_regions, error)) {
+            std::fprintf(stderr, "hicFindSmallVariants: %s\n", error.c_str());
+            return 2;
+        }
+    }
     options.chunk_bp = ns.integer("chunkSize");
     if (options.chunk_bp < 1) {
         std::fprintf(stderr, "hicFindSmallVariants: --chunkSize must be at least 1\n");
@@ -193,6 +233,9 @@ int main(int argc, char** argv) {
             return 1;
         }
         const hicx::sv::SmallVariantResult result = hicx::sv::call_small_variants(options);
+        for (const std::string& message : result.messages) {
+            std::fprintf(stderr, "hicFindSmallVariants: %s\n", message.c_str());
+        }
         create << hicx::sv::format_small_variant_table(result);
         create.close();
         if (ns.given("nullCurve")) {

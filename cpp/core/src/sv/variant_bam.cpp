@@ -27,6 +27,7 @@
 #include <vector>
 
 #include "hicx/bam_file.hpp"
+#include "hicx/sv/region_search.hpp"
 #include "hicx/version.hpp"
 
 namespace hicx::sv {
@@ -97,6 +98,43 @@ int mask_clip_ends(bam1_t* b, int n) {
         ++hits;
     }
     return hits;
+}
+
+// Aligned bases inside problem regions get quality 2; the number of bases that were masked.
+std::int64_t mask_problem_bases(bam1_t* b, const std::string& chrom, const RegionSet& problem) {
+    if ((b->core.flag & BAM_FUNMAP) != 0 || b->core.n_cigar == 0 || b->core.l_qseq == 0) {
+        return 0;
+    }
+    uint8_t* q = bam_get_qual(b);
+    if (q[0] == 0xff) {
+        return 0;
+    }
+    const uint32_t* cigar = bam_get_cigar(b);
+    std::int64_t ref = b->core.pos;
+    std::int64_t query = 0;
+    std::int64_t masked = 0;
+    for (std::uint32_t k = 0; k < b->core.n_cigar; ++k) {
+        const int op = bam_cigar_op(cigar[k]);
+        const std::int64_t len = bam_cigar_oplen(cigar[k]);
+        const int type = bam_cigar_type(op);
+        if ((type & 1) != 0 && (type & 2) != 0) {
+            if (problem.overlaps(chrom, ref, ref + len)) {
+                for (std::int64_t i = 0; i < len; ++i) {
+                    if (query + i < b->core.l_qseq && q[query + i] != 2 && problem.contains(chrom, ref + i)) {
+                        q[query + i] = 2;
+                        ++masked;
+                    }
+                }
+            }
+        }
+        if ((type & 1) != 0) {
+            query += len;
+        }
+        if ((type & 2) != 0) {
+            ref += len;
+        }
+    }
+    return masked;
 }
 
 // ---------------------------------------------------------------- fixmate
@@ -1031,6 +1069,25 @@ VariantBamCounts prepare_variant_bam(const VariantBamOptions& options) {
     const std::string tmp_prefix = (options.tmp_dir.empty() ? options.output : options.tmp_dir + "/hicPrepareVariantBam") + ".sorttmp";
 
     VariantBamCounts counts;
+    RegionSearch search;
+    search.select(options.selection, options.regions_mode, 0, false, false, mate1.references(), mate1.lengths());
+    counts.messages = search.selected.messages;
+    const std::vector<std::string>& names = mate1.references();
+    // A pair is written when a mapped record of it overlaps an interval, or when no record of it is mapped
+    // (the unplaced tail of the file is always written). An unmapped mate follows its mapped mate.
+    const auto in_intervals = [&](const std::vector<BamRecord>& group, bool& any_mapped) {
+        bool inside = false;
+        for (const BamRecord& r : group) {
+            const bam1_t* b = r.handle();
+            if ((b->core.flag & BAM_FUNMAP) != 0 || b->core.tid < 0) {
+                continue;
+            }
+            any_mapped = true;
+            inside = inside ||
+                     search.selected.regions.overlaps(names[static_cast<std::size_t>(b->core.tid)], b->core.pos, bam_endpos(b));
+        }
+        return inside;
+    };
     RecordSorter sorter(static_cast<std::int32_t>(mate1.references().size()), options.sort_memory, tmp_prefix);
     {
         GroupReader g1(mate1);
@@ -1053,6 +1110,15 @@ VariantBamCounts prepare_variant_bam(const VariantBamOptions& options) {
             if (std::strcmp(n1, n2) != 0) {
                 throw std::runtime_error(std::string("mate files out of step: ") + n1 + " vs " + n2);
             }
+            if (search.restrict) {
+                bool any_mapped = false;
+                const bool inside1 = in_intervals(group1, any_mapped);
+                const bool inside2 = in_intervals(group2, any_mapped);
+                if (any_mapped && !inside1 && !inside2) {
+                    ++counts.pairs_outside;
+                    continue;
+                }
+            }
             templ.clear();
             for (int mate = 0; mate < 2; ++mate) {
                 for (BamRecord& r : (mate == 0 ? group1 : group2)) {
@@ -1061,6 +1127,10 @@ VariantBamCounts prepare_variant_bam(const VariantBamOptions& options) {
                         (b->core.flag & ~(BAM_FMUNMAP | BAM_FMREVERSE | BAM_FREAD2 | BAM_FREAD1 | BAM_FPROPER_PAIR)) |
                         BAM_FPAIRED | (mate == 0 ? BAM_FREAD1 : BAM_FREAD2));
                     counts.clip_ends_masked += mask_clip_ends(b, options.mask);
+                    if (search.problem && b->core.tid >= 0) {
+                        counts.problem_bases_masked +=
+                            mask_problem_bases(b, names[static_cast<std::size_t>(b->core.tid)], search.selected.problem);
+                    }
                     templ.push_back(std::move(r));
                 }
             }

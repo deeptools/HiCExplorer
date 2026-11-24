@@ -5,6 +5,7 @@
 Search modes and resources of the structural variant tools:
 
 - `hicFindInsertions` has regions mode (`--regionsFile`, `--regionsMode`, `--regionMinSupport`), sequence mode (`class`, `use=START-END`, `species` and `source` fields in the `--library` FASTA header) and an optional classification of the reported sequences (`--classify`, `--species`), and reads named resources of a manifest (`--resources`, `--resourceDir`, the folder `data/sv_resources`). Without these options the output is unchanged.
+- `hicFindJunctions`, `hicFindSmallVariants` and `hicPrepareVariantBam` have the same regions mode (`--regionsFile`, `--regionsMode`, `--resources`, `--problemFile`; `--regionMinSupport` and `--dropProblemRegions` where there are thresholds and events): the search of known hot spots with lowered support thresholds, the subset of the intervals as a BAM file, and the columns `in_region` and `in_problem_region`. Without these options the output is unchanged.
 
 New tools:
 
