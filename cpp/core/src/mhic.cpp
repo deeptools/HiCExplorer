@@ -843,7 +843,8 @@ std::int64_t Rearrangement::distance(std::int32_t chrom1, std::int64_t pos1, std
 
 std::vector<Junction> load_junctions(const std::vector<std::string>& paths,
                                      const std::unordered_map<std::string, std::int32_t>& ids,
-                                     std::int64_t min_support) {
+                                     std::int64_t min_support, std::int64_t region_min_support,
+                                     const std::function<bool(std::int32_t, std::int64_t)>& in_region) {
     std::vector<Junction> out;
     for (const std::string& path : paths) {
         text::LineReader lines(path);
@@ -875,7 +876,16 @@ std::vector<Junction> load_junctions(const std::vector<std::string>& paths,
                 return static_cast<std::int64_t>(v);
             };
             if (number(f[7]) < min_support) {
-                continue;
+                // Inside an interval the threshold is the smaller of --minSupport and --regionMinSupport.
+                if (!(region_min_support > 0 && in_region && number(f[7]) >= region_min_support && f.size() > 4)) {
+                    continue;
+                }
+                const auto ja = ids.find(f[0]);
+                const auto jb = ids.find(f[3]);
+                if (ja == ids.end() || jb == ids.end() ||
+                    !(in_region(ja->second, number(f[1])) || in_region(jb->second, number(f[4])))) {
+                    continue;
+                }
             }
             const auto all_digits = [](const std::string& s) {
                 return !s.empty() && std::all_of(s.begin(), s.end(), [](unsigned char c) { return std::isdigit(c) != 0; });

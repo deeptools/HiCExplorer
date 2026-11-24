@@ -214,6 +214,11 @@ add_test(NAME hicAllocateMultimappers_cli
          COMMAND ${HICX_BASH} "${CMAKE_CURRENT_SOURCE_DIR}/cli/hicAllocateMultimappers_cli.sh"
                  $<TARGET_FILE:hicAllocateMultimappers> "${CMAKE_CURRENT_SOURCE_DIR}/fixtures/sv_multimap"
                  $<TARGET_FILE:hicBuildMatrix>)
+# hicAllocateMultimappers search modes and resources (docs/sv_resources_spec.md, section 6): intervals,
+# problem regions and --regionMinSupport on the same synthetic library.
+add_test(NAME hicAllocateMultimappers_resources_cli
+         COMMAND ${HICX_BASH} "${CMAKE_CURRENT_SOURCE_DIR}/cli/hicAllocateMultimappers_resources_cli.sh"
+                 $<TARGET_FILE:hicAllocateMultimappers> "${CMAKE_CURRENT_SOURCE_DIR}/fixtures/sv_multimap")
 
 # hicMatrixQC (no Python counterpart): the report and the table on the shared
 # test matrices, and the round trip with hicBuildMatrix' QC statistics, checked

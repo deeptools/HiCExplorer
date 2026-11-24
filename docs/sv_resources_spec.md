@@ -259,7 +259,7 @@ unmapped tail always read) and the `lowered(threshold, chrom, pos)` rule.
 | hicPrepareVariantBam | writes only reads of the intervals and the unmapped tail (the subset of a hot spot); problem regions are the `--mask` input | none | none | output BAM is a subset: document that the mates outside are kept by name |
 | hicSVHaplotype (hicStructuralVariantHaplotype) | events (`--junctions`, `--eventsVcf`) outside the intervals are skipped | `--minSupport` | none | `in_region` column |
 | hicChainSV (hicChainStructuralVariants) | a chain is kept when one of its calls lies in an interval | `--minSupport`, `--minContacts` | none | `in_region` column |
-| hicAllocateMultimappers | allocate only inside the intervals (speed); the tool is not in c7fa19d7, it lives on the branches sv-multimap and sv-multimap-ship | allocation thresholds, to be read from that branch | a library of transposon consensus sequences as the class of reads that are placed by the allocation | problem regions = the multimapper rich regions of the manifest |
+| hicAllocateMultimappers | done (4.1 line): `--regionsFile`/region resources with `restrict` (the EM runs only on multimapping pairs with a valid candidate position, start plus half the aligned length, in an interval; the others get the status `outside_regions` and their records stay; unique contacts and the prior always use the whole genome) and `relax` (as without intervals, column only) | `--regionMinSupport` lowers `--minSupport` of a junction with a breakend in an interval; the posterior threshold `--threshold` is not a support and is not changed | none: the tool works on the alignments of the aligner, sequence resources and `--classify` are an error, `--species` has no effect | `in_region` and `in_problem_region` columns of `.allocations.tsv` (only with the option), `--problemFile`, role `problem`, `--dropProblemRegions` (status `problem_region`); the multimapper rich regions of the manifest are the natural problem input |
 | hicPlotSV (hicPlotStructuralVariants) | draw only events that lie in the intervals | `--minSupport`, `--smallMinSupport`, `--genomeMinSupport` | `--classify` columns of the call tables are drawn as labels | `--excludeRegions` takes problem regions and `--resources` of the role problem |
 
 Shared work that is still open and needed before the tools above: a per-tool
@@ -272,3 +272,6 @@ data of /mnt/processed/wolffjoa/flt3itd_hic/sv_resources_staging).
 `cpp/tests/test_sv_resources.cpp` (unit), `cpp/tests/cli/hicFindInsertions_resources_cli.sh`
 (synthetic library of `fixtures/sv_insert`). Output identity with the release:
 `hicFindInsertions_cli.sh` (expected tables) and the md5 of the U-937 chr21 tables.
+`cpp/tests/cli/hicAllocateMultimappers_resources_cli.sh` (intervals, problem regions and
+`--regionMinSupport` of hicAllocateMultimappers on `fixtures/sv_multimap`) and the junction rule in
+`cpp/tests/test_mhic.cpp`.

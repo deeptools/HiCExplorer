@@ -6,6 +6,7 @@
 #include <htslib/sam.h>
 
 #include <algorithm>
+#include <functional>
 #include <cmath>
 #include <cstdio>
 #include <cstring>
@@ -54,6 +55,38 @@ struct PairInfo {
     std::uint32_t ordinal = 0;
     Kind kind = Kind::AnchorMulti;
     std::uint16_t valid = 0;
+    bool in_region = false;          // a valid candidate has a position in an interval
+    bool in_problem_region = false;  // a valid candidate has a position in a problem region
+    const char* skipped = nullptr;   // status of a pair that is left out of the model (outside_regions, problem_region)
+};
+
+// The intervals of a RegionSet by chromosome id of the BAM header.
+class RegionsByTid {
+  public:
+    RegionsByTid(const RegionSet& set, const std::vector<std::string>& names) : by_tid_(names.size()) {
+        std::unordered_map<std::string, std::size_t> ids;
+        for (std::size_t i = 0; i < names.size(); ++i) {
+            ids.emplace(names[i], i);
+        }
+        for (const Interval& i : set.intervals()) {
+            const auto it = ids.find(i.chrom);
+            if (it != ids.end()) {
+                by_tid_[it->second].emplace_back(i.begin, i.end);  // sorted and merged by RegionSet::finish
+            }
+        }
+    }
+    // pos 0-based
+    [[nodiscard]] bool contains(std::int32_t tid, std::int64_t pos) const {
+        if (tid < 0 || static_cast<std::size_t>(tid) >= by_tid_.size()) {
+            return false;
+        }
+        const auto& v = by_tid_[static_cast<std::size_t>(tid)];
+        auto it = std::partition_point(v.begin(), v.end(), [&](const std::pair<std::int64_t, std::int64_t>& i) { return i.first <= pos; });
+        return it != v.begin() && (it - 1)->second > pos;
+    }
+
+  private:
+    std::vector<std::vector<std::pair<std::int64_t, std::int64_t>>> by_tid_;
 };
 
 // Reads the records of one file in groups of a read name (primary and supplementary records).
@@ -347,6 +380,38 @@ AllocateResult allocate_multimappers(const AllocateOptions& opt) {
         allowed.push_back(it->second);
     }
 
+    // ---- search modes and resources -----------------------------------------------------------------
+    SelectedResources selected;
+    {
+        const SelectionRequest& wanted = opt.selection;
+        if (!wanted.region_files.empty() || !wanted.problem_files.empty() || !wanted.resources.empty() ||
+            !wanted.species.empty()) {
+            selected = select_resources(wanted, names, reader1.reader().lengths());
+            result.messages = selected.messages;
+        }
+    }
+    if (!selected.sequences.empty() || !selected.classification.empty()) {
+        throw std::runtime_error("sequence resources are not used by this tool: the allocation works on the alignments "
+                                 "of the aligner (give region resources or BED files)");
+    }
+    const bool has_regions = selected.has_regions;
+    const bool has_problem = selected.has_problem;
+    const bool restrict_to_regions = has_regions && opt.regions_mode != "relax";
+    if (opt.region_min_support > 0 && !has_regions) {
+        throw std::runtime_error("--regionMinSupport needs intervals (--regionsFile or a region resource)");
+    }
+    if (opt.drop_problem_regions && !has_problem) {
+        throw std::runtime_error("--dropProblemRegions needs problem regions (--problemFile or a resource of the role problem)");
+    }
+    const RegionsByTid region_index(selected.regions, names);
+    const RegionsByTid problem_index(selected.problem, names);
+    if (has_regions) {
+        counters["region_intervals"] = static_cast<std::int64_t>(selected.regions.size());
+    }
+    if (has_problem) {
+        counters["problem_intervals"] = static_cast<std::int64_t>(selected.problem.size());
+    }
+
     // ---- step 3: the candidate alignment pairs of every read pair -------------------------------
     std::vector<PairRow> rows;
     std::unordered_map<std::uint32_t, std::string> multi_names;
@@ -445,6 +510,25 @@ AllocateResult allocate_multimappers(const AllocateOptions& opt) {
                 pair_rows.push_back(r);
             }
         }
+        bool pair_in_region = false;
+        bool pair_in_problem = false;
+        const char* skipped = nullptr;
+        if (kind != Kind::UniUni && (has_regions || has_problem)) {
+            for (const PairRow& r : pair_rows) {
+                // the position of an alignment is its start plus half its aligned length
+                pair_in_region = pair_in_region || (has_regions && (region_index.contains(r.chrom1, r.pos1x2 / 2) ||
+                                                                    region_index.contains(r.chrom2, r.pos2x2 / 2)));
+                pair_in_problem = pair_in_problem || (has_problem && (problem_index.contains(r.chrom1, r.pos1x2 / 2) ||
+                                                                      problem_index.contains(r.chrom2, r.pos2x2 / 2)));
+            }
+            if (pair_rows.empty()) {
+                // no valid candidate: nothing to allocate, the status stays no_valid_candidate
+            } else if (restrict_to_regions && !pair_in_region) {
+                skipped = "outside_regions";
+            } else if (opt.drop_problem_regions && pair_in_problem) {
+                skipped = "problem_region";
+            }
+        }
         if (kind != Kind::UniUni) {
             if (pair_rows.empty()) {
                 ++counters["pairs_multi_without_valid_candidate"];
@@ -454,7 +538,13 @@ AllocateResult allocate_multimappers(const AllocateOptions& opt) {
                 ++counters["pairs_multi_several_valid_candidates"];
             }
             multi_names.emplace(this_ordinal, name1);
-            multi_pairs.push_back({this_ordinal, kind, static_cast<std::uint16_t>(std::min<std::size_t>(pair_rows.size(), 65535))});
+            multi_pairs.push_back({this_ordinal, kind, static_cast<std::uint16_t>(std::min<std::size_t>(pair_rows.size(), 65535)),
+                                   pair_in_region, pair_in_problem, skipped});
+            if (skipped != nullptr) {
+                // not allocated; the pair stays in the tables of step 4, so that the unique contacts and the prior
+                // are those of the run without intervals, and is left out of the EM
+                ++counters[std::string("pairs_multi_") + skipped];
+            }
         } else if (pair_rows.empty()) {
             ++counters["pairs_unique_dropped"];
         }
@@ -480,7 +570,7 @@ AllocateResult allocate_multimappers(const AllocateOptions& opt) {
     input.chrom_names = &names;
     input.read_names = &multi_names;
     input.allowed_chroms = allowed;
-    const mhic::Tables tables = mhic::build_tables(input);
+    mhic::Tables tables = mhic::build_tables(input);
     counters["unique_alignment_pairs"] = tables.unique_rows;
     counters["multi_alignment_pairs"] = tables.multi_rows;
     counters["multi_pairs_duplicate_of_unique"] = static_cast<std::int64_t>(tables.duplicate_of_unique.size());
@@ -581,10 +671,35 @@ AllocateResult allocate_multimappers(const AllocateOptions& opt) {
         std::ofstream(opt.out_prefix + ".prior.tsv", std::ios::binary) << mhic::format_prior(prior);
     }
 
+    // The pairs that are outside the intervals (--regionsMode restrict) or in a problem region (--dropProblemRegions)
+    // are not allocated: they leave the EM, and every status other than the one of the search mode is overwritten below.
+    std::unordered_map<std::uint32_t, const char*> skipped_reads;
+    for (const PairInfo& info : multi_pairs) {
+        if (info.skipped != nullptr) {
+            skipped_reads.emplace(info.ordinal, info.skipped);
+        }
+    }
+    if (!skipped_reads.empty()) {
+        std::vector<mhic::MultiRead> kept;
+        kept.reserve(tables.multi.size());
+        for (mhic::MultiRead& m : tables.multi) {
+            if (skipped_reads.find(m.read) == skipped_reads.end()) {
+                kept.push_back(std::move(m));
+            }
+        }
+        counters["multi_pairs_left_out_of_em"] = static_cast<std::int64_t>(tables.multi.size() - kept.size());
+        tables.multi = std::move(kept);
+    }
+
     // ---- derivative chromosomes ----------------------------------------------------------------------
     mhic::Rearrangement rearrangement;
     if (!opt.junctions.empty()) {
-        rearrangement = mhic::Rearrangement(mhic::load_junctions(opt.junctions, ids, opt.min_support), opt.derivative_window);
+        std::function<bool(std::int32_t, std::int64_t)> in_region;
+        if (has_regions) {
+            in_region = [&](std::int32_t tid, std::int64_t pos) { return region_index.contains(tid, pos); };
+        }
+        rearrangement = mhic::Rearrangement(
+            mhic::load_junctions(opt.junctions, ids, opt.min_support, opt.region_min_support, in_region), opt.derivative_window);
         counters["junctions_used"] = static_cast<std::int64_t>(rearrangement.size());
     }
 
@@ -636,6 +751,11 @@ AllocateResult allocate_multimappers(const AllocateOptions& opt) {
     };
     for (const PairInfo& info : multi_pairs) {
         Outcome o;
+        if (info.skipped != nullptr) {
+            o.status = info.skipped;
+            outcome.emplace(info.ordinal, o);
+            continue;
+        }
         const auto it = std::lower_bound(rows.begin(), rows.end(), info.ordinal, [](const PairRow& r, std::uint32_t v) { return r.read < v; });
         if (it != rows.end() && it->read == info.ordinal) {
             const auto next = it + 1;
@@ -655,11 +775,14 @@ AllocateResult allocate_multimappers(const AllocateOptions& opt) {
     }
     for (const std::uint32_t read : tables.duplicate_of_unique) {
         auto it = outcome.find(read);
-        if (it != outcome.end()) {
+        if (it != outcome.end() && skipped_reads.find(read) == skipped_reads.end()) {
             it->second.status = "duplicate_of_unique";
         }
     }
     for (const auto& [read, bp] : tables.reduced) {
+        if (skipped_reads.find(read) != skipped_reads.end()) {
+            continue;
+        }
         Outcome& o = outcome[read];
         o.status = "one_bin_pair";
         o.bins = bp;
@@ -689,7 +812,14 @@ AllocateResult allocate_multimappers(const AllocateOptions& opt) {
     }
     // table of allocations
     {
-        std::string text = "qname\tkind\tvalid_candidates\tbin_pairs\tstatus\tchrom1\tbin1\tchrom2\tbin2\tposterior\tcand_mate1\tcand_mate2\n";
+        std::string text = "qname\tkind\tvalid_candidates\tbin_pairs\tstatus\tchrom1\tbin1\tchrom2\tbin2\tposterior\tcand_mate1\tcand_mate2";
+        if (has_regions) {
+            text += "\tin_region";
+        }
+        if (has_problem) {
+            text += "\tin_problem_region";
+        }
+        text += '\n';
         for (const PairInfo& info : multi_pairs) {
             const Outcome& o = outcome.at(info.ordinal);
             ++counters[std::string("status_") + o.status];
@@ -707,6 +837,12 @@ AllocateResult allocate_multimappers(const AllocateOptions& opt) {
                         (o.chosen ? std::to_string(o.cand2) : std::string("-"));
             } else {
                 text += "\t-\t-\t-\t-\t-\t-\t-";
+            }
+            if (has_regions) {
+                text += info.in_region ? "\t1" : "\t0";
+            }
+            if (has_problem) {
+                text += info.in_problem_region ? "\t1" : "\t0";
             }
             text += '\n';
         }

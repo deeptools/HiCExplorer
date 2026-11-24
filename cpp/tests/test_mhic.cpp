@@ -4,6 +4,7 @@
 #include <doctest/doctest.h>
 
 #include <cmath>
+#include <filesystem>
 #include <fstream>
 #include <random>
 #include <sstream>
@@ -137,6 +138,32 @@ TEST_CASE("smoothing spline: knots and values equal SciPy's UnivariateSpline bit
     }
     CHECK(cases == 13);
     CHECK(restarted >= 3);  // cases that need the second call of FITPACK
+}
+
+TEST_CASE("mhic: a junction with a breakend in an interval needs the lower support only there") {
+    namespace fs = std::filesystem;
+    const fs::path dir = fs::temp_directory_path() / ("hicx_mhic_junctions_" + std::to_string(std::random_device{}()));
+    fs::create_directories(dir);
+    const std::string path = (dir / "junctions.tsv").string();
+    {
+        std::ofstream out(path);
+        out << "chrom1\tpos1\tside1\tchrom2\tpos2\tside2\ttype\tsupport_dedup\n"
+            << "chrA\t1000\tL\tchrB\t5000\tR\tx\t30\n"   // strong
+            << "chrA\t2000\tL\tchrB\t6000\tR\tx\t8\n"    // breakend chrA:2000 inside the interval
+            << "chrA\t3000\tL\tchrB\t7000\tR\tx\t8\n"    // no breakend inside
+            << "chrA\t4000\tL\tchrB\t8000\tR\tx\t2\n";   // below the lower support as well
+    }
+    const std::unordered_map<std::string, std::int32_t> ids = {{"chrA", 0}, {"chrB", 1}};
+    const auto in_region = [](std::int32_t chrom, std::int64_t pos) { return chrom == 0 && pos >= 1500 && pos < 2500; };
+    CHECK(mhic::load_junctions({path}, ids, 10).size() == 1);
+    CHECK(mhic::load_junctions({path}, ids, 10, 0, in_region).size() == 1);  // 0: off
+    CHECK(mhic::load_junctions({path}, ids, 10, 5, nullptr).size() == 1);    // no intervals: off
+    const auto lowered = mhic::load_junctions({path}, ids, 10, 5, in_region);
+    REQUIRE(lowered.size() == 2);
+    CHECK(lowered[1].a.pos == 2000);
+    CHECK(mhic::load_junctions({path}, ids, 10, 9, in_region).size() == 1);  // 8 molecules are below 9
+    CHECK(mhic::load_junctions({path}, ids, 10, 20, in_region).size() == 1); // never above --minSupport itself
+    fs::remove_all(dir);
 }
 
 TEST_CASE("mhic: derivative distance of a junction") {

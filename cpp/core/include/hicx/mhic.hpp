@@ -21,6 +21,7 @@
 #define HICX_MHIC_HPP
 
 #include <cstdint>
+#include <functional>
 #include <map>
 #include <string>
 #include <string_view>
@@ -176,9 +177,12 @@ class Rearrangement {
 // Calls with fewer than min_support deduplicated molecules, and hub breakends (more than 3
 // partners, columns 11 and 12 when present) are skipped. Chromosome names are mapped by `ids`;
 // calls on unknown chromosomes throw.
+// With region_min_support > 0 and in_region, a junction with a breakend for which in_region(chromosome id,
+// position) is true is used when it has at least min(min_support, region_min_support) molecules.
 [[nodiscard]] std::vector<Junction> load_junctions(const std::vector<std::string>& paths,
                                                    const std::unordered_map<std::string, std::int32_t>& ids,
-                                                   std::int64_t min_support);
+                                                   std::int64_t min_support, std::int64_t region_min_support = 0,
+                                                   const std::function<bool(std::int32_t, std::int64_t)>& in_region = nullptr);
 
 // ---- EM (step 6) ---------------------------------------------------------------
 

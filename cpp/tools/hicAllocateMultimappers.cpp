@@ -13,11 +13,12 @@
 #include "hicx/argparse.hpp"
 #include "hicx/resource_usage.hpp"
 #include "hicx/sv/allocate.hpp"
+#include "hicx/sv/resource_options.hpp"
 #include "hicx/version.hpp"
 
 namespace {
 
-const char* const kUsage =
+const char* const kUsageHead =
     "usage: hicAllocateMultimappers --samFiles MATE1 MATE2 --outFilePrefix OUTFILEPREFIX\n"
     "                               [--binSize BINSIZE] [--minDistance MINDISTANCE]\n"
     "                               [--uniqueMapq UNIQUEMAPQ] [--chromosomes CHROMOSOMES [CHROMOSOMES ...]]\n"
@@ -30,10 +31,13 @@ const char* const kUsage =
     "                               [--derivativeWindow DERIVATIVEWINDOW] [--noBam]\n"
     "                               [--candidates {all,bestScore}] [--scoreTolerance SCORETOLERANCE]\n"
     "                               [--allocatedMapq ALLOCATEDMAPQ] [--unallocatedMapq UNALLOCATEDMAPQ]\n"
-    "                               [--mhicDirectory MHICDIRECTORY]\n"
+    "                               [--mhicDirectory MHICDIRECTORY]\n";
+
+const char* const kUsageTail =
+    "                               [--regionMinSupport REGIONMINSUPPORT] [--dropProblemRegions]\n"
     "                               [--threads THREADS] [--help] [--version]\n";
 
-const char* const kHelp =
+const char* const kHelpHead =
     "\n"
     "Allocates multimapping Hi-C read pairs to one of their candidate positions with the\n"
     "generative model of mHi-C (Zheng, Ay and Keles, eLife 2019). A mate is multimapping when\n"
@@ -109,7 +113,18 @@ const char* const kHelp =
     "                        are not allocated. (Default: unchanged).\n"
     "  --mhicDirectory MHICDIRECTORY\n"
     "                        Write the files of the mHi-C pipeline into this directory\n"
-    "                        (sample.validPairs and the tables of its step 4).\n"
+    "                        (sample.validPairs and the tables of its step 4).\n";
+
+const char* const kHelpRegions =
+    "  --regionMinSupport REGIONMINSUPPORT\n"
+    "                        With intervals: a junction of --junctions with a breakend in an\n"
+    "                        interval is used with the smaller of --minSupport and this number\n"
+    "                        of molecules. Default: 0 (the same threshold everywhere).\n"
+    "  --dropProblemRegions  Do not allocate the multimapping pairs that have a candidate in a\n"
+    "                        problem region (--problemFile, resources of the role problem)\n"
+    "                        instead of marking them.\n";
+
+const char* const kHelpTail =
     "  --threads THREADS, -t THREADS\n"
     "                        Number of threads to use. (Default: 4).\n"
     "  --help, -h            show this help message and exit\n"
@@ -118,14 +133,31 @@ const char* const kHelp =
     "Output tables: .posteriors.tsv has the format of mHi-C (read name, chromosome, bin,\n"
     "chromosome, bin, posterior); .allocations.tsv has one row per multimapping read pair\n"
     "(kind, valid candidates, bin pairs, status, allocated bin pair, posterior and the\n"
-    "candidate of each mate: 0 the primary alignment, i the i-th XA hit).\n";
+    "candidate of each mate: 0 the primary alignment, i the i-th XA hit).\n"
+    "\n"
+    "Search modes: with intervals (--regionsFile or region resources) only the multimapping\n"
+    "pairs that have a valid candidate position in an interval are allocated (status\n"
+    "outside_regions for the others; the unique contacts and the prior always use every\n"
+    "chromosome); with --regionsMode relax every pair is allocated. The column in_region is\n"
+    "added to .allocations.tsv with intervals and in_problem_region with problem regions\n"
+    "(1: a valid candidate position lies in them). A position is the start of the alignment\n"
+    "plus half its aligned length. Sequence resources and --classify are not used by this tool;\n"
+    "--species has no effect.\n";
 
 }  // namespace
 
 int main(int argc, char** argv) {
     namespace cli = hicx::cli;
     cli::Parser parser("hicAllocateMultimappers", "Allocates multimapping Hi-C read pairs with the mHi-C model.");
-    parser.set_usage(kUsage).set_help(kHelp).set_version_string(hicx::kVersion);
+    // the shared usage lines are indented for a shorter program name
+    std::string resource_usage = hicx::sv::resource_usage_text(false);
+    for (std::size_t at = resource_usage.find("\n  "); at != std::string::npos; at = resource_usage.find("\n  ", at + 7)) {
+        resource_usage.insert(at + 1, "      ");
+    }
+    resource_usage.insert(0, "      ");
+    const std::string usage = std::string(kUsageHead) + resource_usage + kUsageTail;
+    const std::string help_text = std::string(kHelpHead) + hicx::sv::resource_help_text(false) + kHelpRegions + kHelpTail;
+    parser.set_usage(usage).set_help(help_text).set_version_string(hicx::kVersion);
 
     cli::ArgumentGroup& required = parser.group("Required arguments");
     required.add({"--samFiles", "-s"}).required().nargs("2").input({"bam"}).help("The two per-mate BAM files.");
@@ -152,6 +184,14 @@ int main(int argc, char** argv) {
     optional.add({"--allocatedMapq"}).type("int").default_value(30).help("MAPQ of an allocated multimapping mate.");
     optional.add({"--unallocatedMapq"}).type("int").default_value(-1).help("MAPQ of the multimapping mates of unallocated pairs.");
     optional.add({"--mhicDirectory"}).help("Directory for the files of the mHi-C pipeline.");
+    optional.add({"--regionMinSupport"})
+        .type("int")
+        .default_value(0)
+        .help("Inside an interval a junction needs the smaller of --minSupport and this number of molecules.");
+    optional.add({"--dropProblemRegions"})
+        .action(cli::Action::StoreTrue)
+        .help("Do not allocate the pairs with a candidate in a problem region instead of marking them.");
+    hicx::sv::add_resource_options(optional, false);
     optional.add({"--threads", "-t"}).type("int").default_value(4).help("Number of threads to use.");
     optional.add({"--help", "-h"}).action(cli::Action::Help).help("show this help message and exit");
     optional.add({"--version"}).version(std::string("%(prog)s ") + hicx::kVersion);
@@ -198,6 +238,17 @@ int main(int argc, char** argv) {
     if (ns.given("mhicDirectory")) {
         options.mhic_dir = ns.str("mhicDirectory");
     }
+    {
+        hicx::sv::ResourceOptions resource = hicx::sv::read_resource_options(ns, false);
+        options.selection = std::move(resource.request);
+        options.regions_mode = resource.regions_mode;
+        options.drop_problem_regions = ns.flag("dropProblemRegions");
+        options.region_min_support = ns.integer("regionMinSupport");
+        if (options.region_min_support < 0) {
+            std::fprintf(stderr, "hicAllocateMultimappers: --regionMinSupport must not be negative\n");
+            return 2;
+        }
+    }
     options.threads = static_cast<unsigned int>(std::max<std::int64_t>(1, ns.integer("threads")));
     if (options.bin_size < 1 || options.spline_bins < 4 || options.passes < 1) {
         std::fprintf(stderr, "hicAllocateMultimappers: --binSize must be positive, --splineBins at least 4 and --splinePasses at least 1\n");
@@ -206,6 +257,9 @@ int main(int argc, char** argv) {
 
     try {
         const hicx::sv::AllocateResult result = hicx::sv::allocate_multimappers(options);
+        for (const std::string& message : result.messages) {
+            std::fprintf(stderr, "hicAllocateMultimappers: %s\n", message.c_str());
+        }
         std::fputs(result.summary.c_str(), stdout);
     } catch (const std::exception& error) {
         std::fprintf(stderr, "hicAllocateMultimappers: %s\n", error.what());

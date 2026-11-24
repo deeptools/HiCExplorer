@@ -21,6 +21,8 @@
 #include <string>
 #include <vector>
 
+#include "hicx/sv/resources.hpp"
+
 namespace hicx::sv {
 
 struct AllocateOptions {
@@ -47,12 +49,18 @@ struct AllocateOptions {
     std::int32_t score_tolerance = 0;      // --scoreTolerance
     std::int32_t unallocated_mapq = -1;  // >= 0: MAPQ of the multimapping mates of pairs that are not allocated; -1: unchanged
     std::string mhic_dir;                  // when not empty: the files of the mHi-C pipeline (validPairs, step 4)
+    // Search modes and resources (docs/sv_resources_spec.md, section 6).
+    SelectionRequest selection;            // --regionsFile, --problemFile, --resources, --resourceDir
+    std::string regions_mode = "restrict"; // restrict: only multimapping pairs with a candidate in an interval are allocated
+    std::int64_t region_min_support = 0;   // > 0: a junction with a breakend in an interval needs min(minSupport, this)
+    bool drop_problem_regions = false;     // multimapping pairs with a candidate in a problem region are not allocated
     unsigned int threads = 4;
 };
 
 struct AllocateResult {
     std::map<std::string, std::int64_t> counters;
     std::string summary;  // text of the summary table
+    std::vector<std::string> messages;  // one line per resource file loaded, for the log of the tool
 };
 
 // Throws std::runtime_error.

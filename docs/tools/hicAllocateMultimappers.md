@@ -16,6 +16,12 @@ usage: hicAllocateMultimappers --samFiles MATE1 MATE2 --outFilePrefix OUTFILEPRE
                                [--candidates {all,bestScore}] [--scoreTolerance SCORETOLERANCE]
                                [--allocatedMapq ALLOCATEDMAPQ] [--unallocatedMapq UNALLOCATEDMAPQ]
                                [--mhicDirectory MHICDIRECTORY]
+                               [--regionsFile REGIONSFILE [REGIONSFILE ...]]
+                               [--resources RESOURCES [RESOURCES ...]]
+                               [--problemFile PROBLEMFILE [PROBLEMFILE ...]]
+                               [--resourceDir RESOURCEDIR] [--regionsMode {restrict,relax}]
+                               [--species SPECIES]
+                               [--regionMinSupport REGIONMINSUPPORT] [--dropProblemRegions]
                                [--threads THREADS] [--help] [--version]
 ```
 
@@ -57,6 +63,16 @@ The two per-mate BAM files of the library, the same reads in the same order (the
 ## Rearranged genome
 
 With `--junctions` the genomic distance of a candidate contact is computed along the derivative chromosomes. A junction joins breakend A (chromosome, position, side) to breakend B; side L means that the sequence left of the position is retained, R that the sequence right of it is. A position x on the retained side of A, at most `--derivativeWindow` bp from it, and a position y on the retained side of B, within the same reach, are |x - A| + |y - B| + 1 bp apart on the derivative chromosome (the bin midpoints are used). The distance of a candidate contact is the smaller of its reference distance (on one chromosome) and the smallest derivative distance over the junctions; pairs on different chromosomes without a junction keep the prior of inter-chromosomal contacts. The prior and the unique contact counts are not changed; only the distance at which the prior is read. Junctions with fewer than `--minSupport` deduplicated molecules and junctions with a hub breakend (more than three partners in the columns 11 and 12 of the table) are not used. A derivative path through two junctions (a chain of [hicChainSV](hicChainSV.md)) is not followed.
+
+## Search modes and resources
+
+The options are those of the other structural variant tools (specification `docs/sv_resources_spec.md`, section 6). They restrict the allocation to regions of interest, flag the multimapping pairs in problem regions and lower the support that a junction needs near a hot spot. Without them the tool is unchanged: the output files are byte for byte those of a run without the options.
+
+- `--regionsFile BED [BED ...]` and the region resources of `--resources` give intervals (the union of all of them; chromosome names and lengths are checked against the BAM header, an unknown naming or genome build is an error). The position of an alignment is its start plus half its aligned length. A multimapping pair is *in the intervals* when a valid candidate contact of it has a position in an interval. With `--regionsMode restrict` (default with intervals) only these pairs go into the EM; the others get the status `outside_regions`, are not allocated and their records in the BAM files stay as the input (`--unallocatedMapq` applies to them as to every unallocated pair). The tables of step 4 are not changed, so the unique contacts, the prior and the pairs that need no EM (one valid candidate, one bin pair, duplicate of a unique contact) are those of a run without intervals; the weight of the prior in the EM follows the smaller number of multi reads. With `--regionsMode relax` every pair is allocated as without intervals, and the posteriors are identical to those of a run without intervals. The tool allocates faster in `restrict` mode when the intervals are small, because the EM works on fewer reads.
+- `--problemFile BED [BED ...]` and the resources of the role `problem` (low mappability, segmental duplications, blacklists, the multimapper rich regions of the manifest) are not a search space. They are flagged: `.allocations.tsv` gets the column `in_problem_region` (1 when a valid candidate contact of the pair has a position in them). `--dropProblemRegions` does not allocate these pairs instead (status `problem_region`, records unchanged).
+- `--regionMinSupport N` (needs intervals): a junction of `--junctions` with fewer than `--minSupport` deduplicated molecules is used when it has at least N and a breakend inside an interval. The junction hub filter is not changed. Default 0: the same threshold everywhere.
+- With intervals `.allocations.tsv` gets the column `in_region` (1 or 0) after the 12 columns of the table; with problem regions the column `in_problem_region` follows. `PREFIX.summary.tsv` counts `region_intervals`, `problem_intervals`, `pairs_multi_outside_regions`, `pairs_multi_problem_region` and `multi_pairs_left_out_of_em`. One line for every resource file goes to the standard error stream.
+- Sequence resources and `--classify` are not used by this tool (it works on the alignments of the aligner) and are an error; `--species` is accepted and has no effect.
 
 ## Output
 
