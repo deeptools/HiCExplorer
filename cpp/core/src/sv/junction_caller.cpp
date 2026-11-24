@@ -17,6 +17,7 @@
 #include "hicx/sv/alignment.hpp"
 #include "hicx/sv/clip_realign.hpp"
 #include "hicx/sv/enzyme.hpp"
+#include "hicx/sv/library_index.hpp"
 #include "hicx/sv/junction_annotation.hpp"
 #include "hicx/sv/microc.hpp"
 #include "hicx/sv/reference.hpp"
@@ -76,7 +77,28 @@ struct Context {
     bool poly_g_mask = false;
     const std::unordered_set<std::uint64_t>* mate_names = nullptr;
     const RegionSearch* search = nullptr;
+    const LibraryIndex* library = nullptr;  // sequence mode
+    std::int32_t min_kmer_hits = 1;
 };
+
+// The library element that a read piece [qs, qe) of `seq` matches best, -1: none.
+std::int32_t piece_label(const Context& ctx, const std::string& seq, std::int32_t qs, std::int32_t qe) {
+    if (ctx.library == nullptr || qs < 0 || qe > static_cast<std::int32_t>(seq.size()) ||
+        qe - qs < ctx.library->k()) {
+        return -1;
+    }
+    const auto hit = ctx.library->search(std::string_view(seq).substr(static_cast<std::size_t>(qs), static_cast<std::size_t>(qe - qs)),
+                                         ctx.min_kmer_hits);
+    return hit ? hit->element : -1;
+}
+// label of the breakend `own` of an observation whose junction is in canonical order
+void set_label(JunctionObservation& o, const Breakend& own, std::int32_t label) {
+    if (o.junction.first == own) {
+        o.label1 = label;
+    } else {
+        o.label2 = label;
+    }
+}
 
 // Region modes: a call lies in an interval (or a problem region) when one of its two breakends does.
 bool breakend_in_region(const Context& ctx, const Breakend& b) {
@@ -381,6 +403,15 @@ void run_split_task(const Context& ctx, const Task& task, TaskOutput& out) {
             if (ctx.options->pair_count) {
                 observation.name_hash = name_hash;
             }
+            if (ctx.library != nullptr) {
+                // the piece a ends the read at be_a, the piece b continues it at be_b
+                set_label(observation, be_a, piece_label(ctx, w.seq, a.qs, a.qe));
+                if (observation.junction.first == be_a && observation.junction.second == be_b) {
+                    observation.label2 = piece_label(ctx, w.seq, b.qs, b.qe);
+                } else {
+                    observation.label1 = piece_label(ctx, w.seq, b.qs, b.qe);
+                }
+            }
             if (ctx.options->annotation.uniqueness) {
                 observation.mapq_min = static_cast<std::uint8_t>(std::min<std::int32_t>(255, std::min(a.mapq, b.mapq)));
                 observation.xa_count = xa_alternatives(w.record);
@@ -548,6 +579,11 @@ void run_clip_task(const Context& ctx, const Task& task, TaskOutput& out) {
             if (ctx.options->pair_count) {
                 clip_observation.name_hash = read_name_hash(w.record.qname_cstr());
             }
+            if (ctx.library != nullptr && clip.size() <= static_cast<std::size_t>(INT32_MAX)) {
+                // the clipped bases are retained at the partner breakend, the anchor side is the read's own alignment
+                const std::string clip_text(clip);
+                set_label(clip_observation, pair.second, piece_label(ctx, clip_text, 0, static_cast<std::int32_t>(clip_text.size())));
+            }
             out.observations.push_back(clip_observation);
             if (ctx.microc) {
                 MicrocExtra extra;
@@ -567,6 +603,35 @@ std::string format_number(const char* format, double value) {
     char buf[64];
     std::snprintf(buf, sizeof buf, format, value);
     return buf;
+}
+
+// Sequence mode: partner_class1, partner_element1, partner_reads1 and the same for the second breakend: the class
+// and the name of the library record that most reads of the call have at the breakend ('.' and 0: none) and
+// the number of reads. Appended before the region columns.
+void append_sequence_columns(const Context& ctx, const std::vector<ElementInfo>& info, const LibraryIndex& library,
+                             JunctionCallResult& result) {
+    result.extra_values.resize(result.calls.size());
+    for (const char* name : {"partner_class1", "partner_element1", "partner_reads1", "partner_class2",
+                             "partner_element2", "partner_reads2"}) {
+        result.extra_columns.emplace_back(name);
+    }
+    (void)ctx;
+    for (std::size_t i = 0; i < result.calls.size(); ++i) {
+        const JunctionCluster& c = result.calls[i];
+        for (int side = 0; side < 2; ++side) {
+            const std::int32_t label = side == 0 ? c.label1 : c.label2;
+            const std::int32_t reads = side == 0 ? c.label1_reads : c.label2_reads;
+            std::vector<std::string>& row = result.extra_values[i];
+            if (label < 0) {
+                row.insert(row.end(), {".", ".", "0"});
+            } else {
+                const std::string& cls = info[static_cast<std::size_t>(label)].cls;
+                row.push_back(cls.empty() ? "." : cls);
+                row.push_back(library.name(label));
+                row.push_back(std::to_string(reads));
+            }
+        }
+    }
 }
 
 // The columns in_region and in_problem_region (only when intervals or problem regions are given): 1 when a
@@ -827,6 +892,34 @@ JunctionCallResult call_junctions(const JunctionCallOptions& options) {
     ctx.search = &search;
     result.messages = search.selected.messages;
 
+    // Sequence mode: the library of the pieces.
+    std::unique_ptr<LibraryIndex> library;
+    std::vector<ElementInfo> element_info;
+    if (!options.libraries.empty() || !search.selected.sequences.empty() || !search.selected.classification.empty()) {
+        if (microc) {
+            throw std::runtime_error("--library, --classify and sequence resources are not available with --assay microc");
+        }
+        std::vector<LibraryRecord> records;
+        for (const std::string& path : options.libraries) {
+            for (LibraryRecord& record : read_library_fasta(path)) {
+                records.push_back(std::move(record));
+            }
+        }
+        for (const std::vector<LibraryRecord>* more : {&search.selected.sequences, &search.selected.classification}) {
+            for (const LibraryRecord& record : *more) {
+                records.push_back(record);
+            }
+        }
+        library = std::make_unique<LibraryIndex>(options.kmer);
+        element_info = add_records(*library, records, search.selected.species);
+        library->finish();
+        if (library->elements() == 0) {
+            throw std::runtime_error("the library has no sequence");
+        }
+        ctx.library = library.get();
+        ctx.min_kmer_hits = options.min_kmer_hits;
+    }
+
     if (search.restrict) {
         for (const SearchInterval& interval :
              search_intervals(search.selected.regions, [&](const std::string& name) { return header.tid_of(name); })) {
@@ -979,6 +1072,9 @@ JunctionCallResult call_junctions(const JunctionCallOptions& options) {
             view.dust3_sum = c.dust3_sum;
             result.extra_values.push_back(annotator.annotate(view));
         }
+    }
+    if (library) {
+        append_sequence_columns(ctx, element_info, *library, result);
     }
     append_region_columns(ctx, result);
     // The calling thread took part in the work and keeps a thread_local worker;

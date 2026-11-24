@@ -71,6 +71,14 @@ struct JunctionCallOptions {
     // > 0: --minSupport, --rescueSupport and (microc) --minExactMolecules of a call with a breakend in an interval
     // are replaced by the smaller of the threshold and this number.
     std::int32_t region_min_support = 0;
+    // Sequence mode: the read pieces retained at the two breakends of a junction (the pieces of a split read, the
+    // clip of a realigned clip) are matched against these FASTA files (header fields class, use, species), the
+    // sequence resources of --resources and the records of --classify (SelectionRequest::classify). The table
+    // then has the columns partner_class1, partner_element1, partner_reads1 and the same for 2. Not with
+    // --assay microc.
+    std::vector<std::string> libraries;
+    std::int32_t kmer = 25;          // odd
+    std::int32_t min_kmer_hits = 1;  // k-mers a piece must share with a record
 };
 
 struct JunctionCallResult {

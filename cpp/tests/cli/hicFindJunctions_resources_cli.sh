@@ -126,6 +126,37 @@ expect "microc: restrict keeps the call with a breakend in the interval" \
 expect "microc: the table has in_region as its last column" \
     bash -c "[ \"\$(sed -n 2p '$work/mc_r.tsv' | awk -F'\t' '{print \$NF}')\" = in_region ]"
 
+# ---- 4c. sequence mode: the pieces at the breakends against a library
+awk 'BEGIN{n=0} /^>/{p=($1==">chrA")} p&&!/^>/{printf "%s", $0}' "$ref" > "$work/chrA.seq"
+seqpart() { cut -c"$(( $1 + 1 ))"-"$2" "$work/chrA.seq"; }
+{ echo ">pieceX class=transposon species=human"; seqpart 20400 20700
+  echo ">vecY class=vector"; seqpart 19700 20000; } > "$work/lib.fa"
+{ echo ">pieceX class=transposon species=mouse"; seqpart 20400 20700
+  echo ">vecY class=vector"; seqpart 19700 20000; } > "$work/lib_mouse.fa"
+run seq --minSupport 1 --library "$work/lib.fa"
+expect "sequence mode appends the six partner columns" \
+    bash -c "[ \"\$(sed -n 2p '$work/seq.tsv' | cut -f13-)\" = \$'partner_class1\tpartner_element1\tpartner_reads1\tpartner_class2\tpartner_element2\tpartner_reads2' ]"
+expect "the piece right of 20500 is the transposon, the piece left of 19999 the vector" \
+    bash -c "[ \"\$(awk -F'\t' '\$2==19999 && \$5==20500' '$work/seq.tsv' | cut -f13-18 | tr '\t' ' ')\" = 'vector vecY 7 transposon pieceX 7' ]"
+expect "the other columns are those of the run without the library" \
+    bash -c "cmp -s <(cut -f1-12 '$work/seq.tsv') '$work/plain.tsv'"
+run seq_mouse --minSupport 1 --library "$work/lib_mouse.fa" --species human
+expect "a transposon of another species is transposon_other_species" \
+    bash -c "[ \"\$(awk -F'\t' '\$2==19999 && \$5==20500 {print \$16}' '$work/seq_mouse.tsv')\" = transposon_other_species ]"
+run seq_cls --minSupport 1 --classify "$work/lib.fa"
+expect "--classify names library records too" cmp -s "$work/seq.tsv" "$work/seq_cls.tsv"
+for threads in 1 4; do
+    run seq_t$threads --minSupport 1 --library "$work/lib.fa" --threads $threads --chunkSize 3000
+done
+expect "threads and task size do not change the sequence mode table" cmp -s "$work/seq_t1.tsv" "$work/seq_t4.tsv"
+run seq_region --minSupport 1 --library "$work/lib.fa" --regionsFile "$work/rep.bed" --problemFile "$work/problem.bed"
+expect "sequence columns come before in_region and in_problem_region" \
+    bash -c "[ \"\$(sed -n 2p '$work/seq_region.tsv' | cut -f19-)\" = \$'in_region\tin_problem_region' ]"
+expect "a library with a bad header field is refused" \
+    bash -c "printf '>x class=nothing\nACGTACGTACGTACGTACGTACGTACGTACGT\n' > '$work/badlib.fa'; ! '$tool' ${common[*]} -o '$work/x.tsv' --library '$work/badlib.fa' 2> '$work/err.txt' && grep -q x '$work/err.txt'"
+expect "the sequence mode with --assay microc is refused" \
+    bash -c "! '$tool' -b '$mc/microc.bam' -r '$mc/synthetic.fa' --assay microc --library '$work/lib.fa' -o '$work/x.tsv' 2> '$work/err.txt'"
+
 # ---- 5. failures
 expect "--regions together with intervals in restrict mode is refused" \
     bash -c "! '$tool' ${common[*]} -o '$work/x.tsv' --regionsFile '$work/a.bed' --regions chrA 2> '$work/err.txt' && grep -q 'regionsMode relax' '$work/err.txt'"

@@ -104,11 +104,16 @@ The columns appear after the columns of the other options. The first line lists 
 | `--chunkSize CHUNKSIZE` | Length in bases of the reference pieces that are processed as one task. The output does not depend on it. (Default: 8000000). |
 | `--threads THREADS, -t THREADS` | Number of threads. (Default: 4). |
 | `--regionsFile BED [BED ...]`, `--resources`, `--resourceDir`, `--regionsMode {restrict,relax}`, `--species`, `--problemFile BED [BED ...]` | Search modes, see below. |
+| `--library FASTA [FASTA ...]`, `--classify`, `--kmer`, `--minKmerHits` | Sequence mode, see below. |
 | `--regionMinSupport N`, `--dropProblemRegions` | Threshold inside intervals, removal of calls in problem regions, see below. |
 
 ## Search modes
 
 With none of the options below the output is unchanged (`docs/sv_resources_spec.md`). `--regionsFile BED` and the region resources of `--resources` (`--resourceDir`) give intervals (0-based, half open; names and lengths are checked against the BAM header). `--regionsMode restrict` (default with intervals) reads only the intervals, a read that overlaps two intervals once, and keeps a call when one of its two breakends lies in an interval. The molecules of such a call are those whose own alignment lies in the intervals, so a trans junction that is read mostly from the other chromosome has a lower support than in the genome-wide search; `partners1` and `partners2` count only the calls seen in the intervals. With `--regionsMode relax` the search is genome-wide (or limited by `--regions`) and the intervals only lower thresholds. `--regionMinSupport N` replaces `--minSupport` and `--rescueSupport` (and with `--assay microc` `--minExactMolecules`) of a call with a breakend in an interval by the smaller of the value and N. The last columns are `in_region` (1 when a breakend lies in an interval; one column for the pair) and, with `--problemFile` or resources of the role `problem`, `in_problem_region` (1 when a breakend lies in a problem region); `--dropProblemRegions` removes these calls. `--repeatBed` and `--panelOfNormals` are independent of this.
+
+## Sequence mode
+
+`--library FASTA [FASTA ...]` (records may carry `class=`, `use=START-END`, `species=` and `source=` fields in the header, as for `hicFindInsertions`), the sequence resources of `--resources` and `--classify` (the same, named like the resources) form a library. The read piece retained at each breakend of a call (a piece of a split read, the soft clip of a realigned clip) is matched against it (`--kmer`, default 25; `--minKmerHits`, default 1; both strands). The columns `partner_class1`, `partner_element1`, `partner_reads1` and `partner_class2`, `partner_element2`, `partner_reads2` (appended before `in_region`) give the class and record that most reads of the call have at the breakend (`.` and 0: none) and how many. A false translocation at a non-reference transposon insertion has one side made of transposon sequence; with the transposon records of the sample species (`--species`, default from the genome build) that side is labelled `transposon`, and a transposon of another species `transposon_other_species`. A record of the species transposon wins a tie against a vector that contains the same sequence. Not available with `--assay microc`. Without these options the table is unchanged.
 
 ## Example
 

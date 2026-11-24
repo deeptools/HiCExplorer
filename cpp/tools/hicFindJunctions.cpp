@@ -43,7 +43,8 @@ const char* const kUsage =
     "                        [--ponMinLibraries N] [--ponLowConfidence]\n";
 
 const char* const kUsageResources =
-    "                        [--regionMinSupport N] [--dropProblemRegions]\n";
+    "                        [--regionMinSupport N] [--dropProblemRegions]\n"
+    "                        [--library LIBRARY [LIBRARY ...]] [--kmer KMER] [--minKmerHits N]\n";
 
 const char* const kUsageTail = "                        [--help] [--version]\n";
 
@@ -56,9 +57,27 @@ const char* const kHelpResources =
     "                        and N exact molecules. Default: 0 (the thresholds are the same\n"
     "                        inside and outside).\n"
     "  --dropProblemRegions  Remove the calls with a breakend in a problem region (--problemFile,\n"
-    "                        resources of the role problem) instead of marking them.\n";
+    "                        resources of the role problem) instead of marking them.\n"
+    "  --library LIBRARY [LIBRARY ...]\n"
+    "                        Sequence mode: FASTA file(s) (records may carry class=, use=START-END,\n"
+    "                        species= and source= fields in the header, as for hicFindInsertions;\n"
+    "                        also the sequence resources of --resources and the records of --classify).\n"
+    "                        The read piece retained at each breakend of a call (a piece of a split read,\n"
+    "                        the soft clip of a realigned clip) is matched against them. Not with\n"
+    "                        --assay microc.\n"
+    "  --kmer KMER           Odd k-mer size of the library search. (Default: 25).\n"
+    "  --minKmerHits N       k-mers a read piece must share with a library record. (Default: 1).\n";
 
 const char* const kHelpResourcesOutput =
+    "\n"
+    "Sequence mode (--library, --classify, sequence resources): the columns partner_class1,\n"
+    "partner_element1, partner_reads1 and partner_class2, partner_element2, partner_reads2 follow the\n"
+    "other columns. They name the class (vector, virus, transgene, tag, transposon, other, or\n"
+    "transposon_other_species for a transposon of another species than --species or the genome build) and\n"
+    "the library record that most reads of the call have as the sequence retained at the breakend ('.' and\n"
+    "0: none), and how many reads have it. A false translocation at a non-reference transposon insertion has\n"
+    "one side made of transposon sequence, which these columns show; a record of the species transposon wins\n"
+    "a tie against a vector that contains the same sequence.\n"
     "\n"
     "Intervals (--regionsFile, region resources): --regionsMode restrict reads only the\n"
     "intervals (a read that overlaps two intervals once) and keeps a call when one of its two\n"
@@ -232,11 +251,22 @@ int main(int argc, char** argv) {
     namespace cli = hicx::cli;
     cli::Parser parser("hicFindJunctions",
                        "Finds genomic junctions (candidate structural variant breakpoints) in Hi-C split reads.");
-    const std::string usage = std::string(kUsage) + kUsageResources + hicx::sv::resource_usage_text(false) + kUsageTail;
+    const std::string usage = std::string(kUsage) + kUsageResources + hicx::sv::resource_usage_text(true) + kUsageTail;
     std::string help_text = hicx::sv::insert_before(
         kHelp, "  --help, -h            show this help message and exit\n",
-        std::string(kHelpResources) + hicx::sv::resource_help_text(false));
+        std::string(kHelpResources) + hicx::sv::resource_help_text(true));
     help_text = hicx::sv::insert_before(help_text, "\n--assay microc. Micro-C", kHelpResourcesOutput);
+    {
+        // --classify here is another way to name library records, not a labelling of events
+        const std::size_t from = help_text.find("  --classify CLASSIFY [CLASSIFY ...]\n");
+        const std::size_t to = help_text.find("inserted_kmers.\n", from);
+        if (from != std::string::npos && to != std::string::npos) {
+            help_text.replace(from, to + std::string("inserted_kmers.\n").size() - from,
+                              "  --classify CLASSIFY [CLASSIFY ...]\n"
+                              "                        Sequence resources (names of the manifest) or FASTA files that are added to\n"
+                              "                        the library of the sequence mode.\n");
+        }
+    }
     parser.set_usage(usage).set_help(help_text).set_version_string(hicx::kVersion);
 
     cli::ArgumentGroup& required = parser.group("Required arguments");
@@ -312,7 +342,10 @@ int main(int argc, char** argv) {
         .default_value(8000000)
         .help("Length in bp of the reference pieces processed as one task; the output does not depend on it.");
     hicx::sv::add_region_threshold_options(optional, true);
-    hicx::sv::add_resource_options(optional, false);
+    optional.add({"--library"}).nargs("+").input({"fasta"}).help("Sequence mode: FASTA file(s) the read pieces at the breakends are matched against.");
+    optional.add({"--kmer"}).type("int").default_value(25).help("Odd k-mer size of the library search.");
+    optional.add({"--minKmerHits"}).type("int").default_value(1).help("k-mers a read piece must share with a library record.");
+    hicx::sv::add_resource_options(optional, true);
     optional.add({"--threads", "-t"}).type("int").default_value(4).help("Number of threads to use.");
     optional.add({"--help", "-h"}).action(cli::Action::Help).help("show this help message and exit");
     optional.add({"--version"}).version(std::string("%(prog)s ") + hicx::kVersion);
@@ -390,9 +423,14 @@ int main(int argc, char** argv) {
     options.cluster_distance = static_cast<std::int32_t>(ns.integer("clusterDistance"));
     options.min_support = static_cast<std::int32_t>(ns.integer("minSupport"));
     {
-        hicx::sv::ResourceOptions resource = hicx::sv::read_resource_options(ns, false);
+        hicx::sv::ResourceOptions resource = hicx::sv::read_resource_options(ns, true);
         options.selection = std::move(resource.request);
         options.regions_mode = resource.regions_mode;
+        if (ns.given("library")) {
+            options.libraries = ns.strs("library");
+        }
+        options.kmer = static_cast<std::int32_t>(ns.integer("kmer"));
+        options.min_kmer_hits = static_cast<std::int32_t>(ns.integer("minKmerHits"));
         std::string error;
         if (!hicx::sv::read_region_threshold_options(ns, true, options.region_min_support, options.drop_problem_regions, error)) {
             std::fprintf(stderr, "hicFindJunctions: %s\n", error.c_str());

@@ -96,6 +96,10 @@ struct JunctionObservation {
     // Hash of the read name (0: unknown). When set, observations of one read name are one molecule in
     // cluster_junctions: a pair whose two mates read the same junction counts once.
     std::uint64_t name_hash = 0;
+    // Sequence mode (hicFindJunctions --library): the library element (index of the record) that the read piece
+    // retained at breakend 1 / breakend 2 of `junction` matches, -1: none or not asked.
+    std::int32_t label1 = -1;
+    std::int32_t label2 = -1;
 };
 
 struct JunctionCluster {
@@ -111,6 +115,10 @@ struct JunctionCluster {
     std::int32_t xa_reads = 0;        // members whose primary record has XA alternatives
     std::int32_t dust3_sum = 0;       // sum of the per-read DUST scores times three
     std::int32_t unique_reads = 0;    // members without XA alternatives and with minimum MAPQ >= unique_mapq
+    // Sequence mode: the library element most members have at the breakend (ties: the lower index), -1 when no
+    // member has one, and the number of members that have it.
+    std::int32_t label1 = -1, label2 = -1;
+    std::int32_t label1_reads = 0, label2_reads = 0;
 };
 
 // Groups observations of one chromosome pair and one pair of sides whose two

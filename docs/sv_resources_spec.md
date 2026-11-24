@@ -270,8 +270,11 @@ shared part is `hicx/sv/region_search.hpp`):
   `--regionMinSupport` lowers `--minSupport` and `--rescueSupport`, and with `--assay microc` also
   `--minExactMolecules`, of a call with a breakend in an interval. In restrict mode the molecules of
   a call are those whose own alignment lies in the intervals (a read whose primary record lies
-  elsewhere and whose supplementary record lies in the interval is not read). The sequence mode
-  (`--library`, `partner_class`) and `--classify` are not integrated yet.
+  elsewhere and whose supplementary record lies in the interval is not read). Sequence mode: `--library`, the sequence
+  resources and `--classify` (same effect, they all add records) form one library; the read piece retained at each
+  breakend (split read piece, realigned clip) is matched; the columns `partner_class1/2`, `partner_element1/2`,
+  `partner_reads1/2` give the label most reads of the call have (the class is `transposon_other_species` for a
+  foreign transposon). Not with `--assay microc`.
 * hicFindSmallVariants: an event belongs to an interval when its start does; `--minLength` is not
   a support threshold and stays. `--dropProblemRegions` and `in_problem_region` as for the junctions.
 * hicPrepareVariantBam: restrict writes the read pairs of which a mapped record overlaps an interval
