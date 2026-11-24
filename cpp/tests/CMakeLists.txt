@@ -159,6 +159,10 @@ add_test(NAME microc_assay_cli
 add_test(NAME hicFindJunctions_cli
          COMMAND ${HICX_BASH} "${CMAKE_CURRENT_SOURCE_DIR}/cli/hicFindJunctions_cli.sh"
                  $<TARGET_FILE:hicFindJunctions> "${CMAKE_CURRENT_SOURCE_DIR}/fixtures/sv_junctions")
+# hicFindJunctions search modes (docs/sv_resources_spec.md): intervals, lowered thresholds, problem regions.
+add_test(NAME hicFindJunctions_resources_cli
+         COMMAND ${HICX_BASH} "${CMAKE_CURRENT_SOURCE_DIR}/cli/hicFindJunctions_resources_cli.sh"
+                 $<TARGET_FILE:hicFindJunctions> "${CMAKE_CURRENT_SOURCE_DIR}/fixtures/sv_junctions")
 
 # hicMoleculeWalks (no Python counterpart): its four outputs equal the tables
 # the prototype molecule_walks.py wrote for the same synthetic libraries.

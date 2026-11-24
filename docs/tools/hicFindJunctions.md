@@ -103,6 +103,12 @@ The columns appear after the columns of the other options. The first line lists 
 | `--minSupport MINSUPPORT` | Minimum number of distinct molecules of a call. (Default: 2). |
 | `--chunkSize CHUNKSIZE` | Length in bases of the reference pieces that are processed as one task. The output does not depend on it. (Default: 8000000). |
 | `--threads THREADS, -t THREADS` | Number of threads. (Default: 4). |
+| `--regionsFile BED [BED ...]`, `--resources`, `--resourceDir`, `--regionsMode {restrict,relax}`, `--species`, `--problemFile BED [BED ...]` | Search modes, see below. |
+| `--regionMinSupport N`, `--dropProblemRegions` | Threshold inside intervals, removal of calls in problem regions, see below. |
+
+## Search modes
+
+With none of the options below the output is unchanged (`docs/sv_resources_spec.md`). `--regionsFile BED` and the region resources of `--resources` (`--resourceDir`) give intervals (0-based, half open; names and lengths are checked against the BAM header). `--regionsMode restrict` (default with intervals) reads only the intervals, a read that overlaps two intervals once, and keeps a call when one of its two breakends lies in an interval. The molecules of such a call are those whose own alignment lies in the intervals, so a trans junction that is read mostly from the other chromosome has a lower support than in the genome-wide search; `partners1` and `partners2` count only the calls seen in the intervals. With `--regionsMode relax` the search is genome-wide (or limited by `--regions`) and the intervals only lower thresholds. `--regionMinSupport N` replaces `--minSupport` and `--rescueSupport` (and with `--assay microc` `--minExactMolecules`) of a call with a breakend in an interval by the smaller of the value and N. The last columns are `in_region` (1 when a breakend lies in an interval; one column for the pair) and, with `--problemFile` or resources of the role `problem`, `in_problem_region` (1 when a breakend lies in a problem region); `--dropProblemRegions` removes these calls. `--repeatBed` and `--panelOfNormals` are independent of this.
 
 ## Example
 

@@ -26,6 +26,7 @@
 #include "hicx/sv/chrom_table.hpp"
 #include "hicx/sv/junction.hpp"
 #include "hicx/sv/junction_annotation.hpp"
+#include "hicx/sv/resources.hpp"
 
 namespace hicx::sv {
 
@@ -63,6 +64,13 @@ struct JunctionCallOptions {
     // Contact matrix (cool or mcool URI) of the same library: scales the expected number of ligation molecules of a
     // call by the contact density of its pixel (the larger of the observed and the matrix based count).
     std::string matrix;
+    // Search modes and resources (docs/sv_resources_spec.md); all empty: the default search.
+    SelectionRequest selection;             // --regionsFile, --problemFile, --resources, --resourceDir, --species
+    std::string regions_mode = "restrict";  // restrict: only the intervals; relax: genome wide, thresholds lowered
+    bool drop_problem_regions = false;      // calls with a breakend in a problem region are removed instead of marked
+    // > 0: --minSupport, --rescueSupport and (microc) --minExactMolecules of a call with a breakend in an interval
+    // are replaced by the smaller of the threshold and this number.
+    std::int32_t region_min_support = 0;
 };
 
 struct JunctionCallResult {
@@ -75,6 +83,7 @@ struct JunctionCallResult {
     // --assay microc only: the null model curve (text) and the library summary (text, key=value lines)
     std::string null_curve_text;
     std::string summary_text;
+    std::vector<std::string> messages;  // log lines of the resource selection
 };
 
 [[nodiscard]] JunctionCallResult call_junctions(const JunctionCallOptions& options);

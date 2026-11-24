@@ -291,7 +291,8 @@ std::vector<std::string> JunctionAnnotator::annotate(const CallView& c) const {
     }
     if (repeat_count > 0) {
         const bool anchors = c.has_anchor_evidence && c.mapq_best >= o.anchor_mapq && c.unique_reads >= o.anchor_reads;
-        const bool rescued = o.rescue_support > 0 && c.support >= o.rescue_support;
+        const std::int32_t rescue = c.rescue_support >= 0 ? c.rescue_support : o.rescue_support;
+        const bool rescued = rescue > 0 && c.support >= rescue;
         if (!anchors && !rescued) {
             const char* name = repeat_count == 2 ? "repeat_both" : "repeat_one";
             reason += reason.empty() ? name : std::string(";") + name;
