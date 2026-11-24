@@ -205,8 +205,10 @@ expect "--resourceDir wins over the environment variable" bash -c "
 run res_classify --library "$lib" --resourceDir "$res" --classify te --species human
 expect "--classify takes a sequence resource" \
     bash -c "[ \"\$(awk -F'\t' '\$2==8001{print \$22}' '$work/res_classify.tsv')\" = transposon ]"
-expect "the shipped placeholder manifest loads (the BED of the placeholder does not fit this BAM)" \
-    bash -c "! '$tool' -b '$bam' -r '$ref' -o '$work/ph.tsv' --resourceDir '$data' --resources hg19:placeholder_regions 2> '$work/ph.err' && grep -q 'wrong chromosome naming' '$work/ph.err'"
+for shipped in fusion_breakpoints problem_blacklist_v2 problem_segdups; do
+    expect "the shipped $shipped (gzip BED) loads and is refused for this BAM only by its chromosome names" \
+        bash -c "! '$tool' -b '$bam' -r '$ref' -o '$work/ph.tsv' --resourceDir '$data' --resources hg19:$shipped 2> '$work/ph.err' && grep -q 'wrong chromosome naming' '$work/ph.err'"
+done
 
 fails() { # description, expected message, command...
     local description=$1 message=$2
