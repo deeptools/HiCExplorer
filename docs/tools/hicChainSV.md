@@ -8,6 +8,12 @@ usage: hicChainSV --contactBam CONTACTBAM --calls CALLS [CALLS ...]
                   [--minSupport MINSUPPORT] [--maxSegment MAXSEGMENT]
                   [--templated TEMPLATED] [--minEnrichment MINENRICHMENT]
                   [--minContacts MINCONTACTS] [--minExpected MINEXPECTED]
+                  [--regionMinSupport REGIONMINSUPPORT]
+                  [--regionsFile REGIONSFILE [REGIONSFILE ...]]
+                  [--resources RESOURCES [RESOURCES ...]]
+                  [--problemFile PROBLEMFILE [PROBLEMFILE ...]]
+                  [--resourceDir RESOURCEDIR] [--regionsMode {restrict,relax}]
+                  [--species SPECIES]
                   [--threads THREADS] [--help] [--version]
 ```
 
@@ -30,6 +36,20 @@ A complex rearrangement can join the same two loci through a third, shorter piec
 `PREFIX.links.tsv`: `outer_A`, `segment`, `segment_len`, `outer_B`, `class` (`adjacent_deletions`: reference order kept, two deletions in cis; `templated_insertion`; `segment_link`), `support_A`, `support_B`, `rr`, `ctrl`, `enrich`, `expected`.
 
 `PREFIX.chains.tsv`: `chain`, `n_junctions`, `junctions` (separated by `;`, each `chrom:pos side|chrom:pos side`), `segments`.
+
+With intervals the columns `in_region` and with problem regions `in_problem_region` follow the columns of both tables (1 when a junction of the link or of the chain has a breakend in an interval or a problem region).
+
+## Search modes and resources
+
+With none of these options the table is unchanged (the specification is `docs/sv_resources_spec.md`).
+
+| Flag | Meaning |
+|---|---|
+| `--regionsFile BED [BED ...]`, `--resources SPEC [SPEC ...]` | Intervals (0-based, half open, chromosome names of the BAM header; names and lengths are checked, a wrong naming or genome build is an error); region resources of the manifest act as `--regionsFile`. |
+| `--regionsMode {restrict,relax}` | `restrict` (default with intervals): a chain is kept, with its links, when one of its junctions has a breakend in an interval; the chains keep the numbers of the run without intervals. `relax`: all chains are written, `in_region` marks them. |
+| `--regionMinSupport N` | With intervals a junction with a breakend in an interval needs the smaller of `--minSupport` and N deduplicated reads, and a link through such a junction the smaller of `--minContacts` and N read pairs (default 0: no change). |
+| `--problemFile BED [BED ...]` | Problem regions (low mappability, duplications, blacklists), flagged in `in_problem_region`, not a search space; region resources of the role `problem` act the same way. |
+| `--resourceDir DIR`, `--species SPECIES` | Folder with `manifest.tsv` (default: `HICX_SV_RESOURCES`, else the installed data); species of the sample. |
 
 ## Parallelism
 

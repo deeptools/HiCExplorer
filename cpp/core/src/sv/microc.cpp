@@ -370,7 +370,10 @@ MicrocStage1 microc_stage1(const std::vector<JunctionObservation>& observations,
             std::sort(keyed.begin(), keyed.end());
             const std::int32_t support_dedup =
                 static_cast<std::int32_t>(std::unique(keyed.begin(), keyed.end()) - keyed.begin());
-            const bool keep = best_k >= 2 || (options.keep_ligation && support_dedup >= options.min_support);
+            const std::int32_t support_needed =
+                options.lower ? options.lower(options.min_support, Breakend{g.c1, modal.p1, g.s1}, Breakend{g.c2, modal.p2, g.s2})
+                              : options.min_support;
+            const bool keep = best_k >= 2 || (options.keep_ligation && support_dedup >= support_needed);
             if (!keep) {
                 continue;
             }
@@ -618,7 +621,10 @@ MicrocStage1 microc_stage1(const std::vector<JunctionObservation>& observations,
     }
     for (Retained& r : retained) {
         MicrocCall& c = r.call;
-        if (c.exact_molecules >= options.min_exact && c.q <= options.fdr) {
+        const std::int32_t exact_needed =
+            options.lower ? options.lower(options.min_exact, c.cluster.junction.first, c.cluster.junction.second)
+                          : options.min_exact;
+        if (c.exact_molecules >= exact_needed && c.q <= options.fdr) {
             c.klass = AssayClass::Genomic;
         } else if (c.exact_molecules >= 2) {
             c.klass = AssayClass::Uncertain;
@@ -643,7 +649,10 @@ MicrocStage1 microc_stage1(const std::vector<JunctionObservation>& observations,
 
 namespace {
 bool reported(const MicrocCall& c, const MicrocOptions& options) {
-    return c.cluster.support_dedup >= options.min_support &&
+    const std::int32_t support_needed =
+        options.lower ? options.lower(options.min_support, c.cluster.junction.first, c.cluster.junction.second)
+                      : options.min_support;
+    return c.cluster.support_dedup >= support_needed &&
            (c.klass != AssayClass::Ligation || options.keep_ligation);
 }
 }  // namespace

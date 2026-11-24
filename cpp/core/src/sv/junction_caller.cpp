@@ -17,9 +17,11 @@
 #include "hicx/sv/alignment.hpp"
 #include "hicx/sv/clip_realign.hpp"
 #include "hicx/sv/enzyme.hpp"
+#include "hicx/sv/library_index.hpp"
 #include "hicx/sv/junction_annotation.hpp"
 #include "hicx/sv/microc.hpp"
 #include "hicx/sv/reference.hpp"
+#include "hicx/sv/region_search.hpp"
 
 namespace hicx::sv {
 namespace {
@@ -46,6 +48,7 @@ struct Region {
     std::int32_t tid;
     std::int64_t beg;
     std::int64_t end;
+    std::int64_t prev_end = -1;  // end of the previous interval of a region set on the same reference (a read that starts before it was seen there)
 };
 
 struct Task {
@@ -73,7 +76,44 @@ struct Context {
     bool microc = false;
     bool poly_g_mask = false;
     const std::unordered_set<std::uint64_t>* mate_names = nullptr;
+    const RegionSearch* search = nullptr;
+    const LibraryIndex* library = nullptr;  // sequence mode
+    std::int32_t min_kmer_hits = 1;
 };
+
+// The library element that a read piece [qs, qe) of `seq` matches best, -1: none.
+std::int32_t piece_label(const Context& ctx, const std::string& seq, std::int32_t qs, std::int32_t qe) {
+    if (ctx.library == nullptr || qs < 0 || qe > static_cast<std::int32_t>(seq.size()) ||
+        qe - qs < ctx.library->k()) {
+        return -1;
+    }
+    const auto hit = ctx.library->search(std::string_view(seq).substr(static_cast<std::size_t>(qs), static_cast<std::size_t>(qe - qs)),
+                                         ctx.min_kmer_hits);
+    return hit ? hit->element : -1;
+}
+// label of the breakend `own` of an observation whose junction is in canonical order
+void set_label(JunctionObservation& o, const Breakend& own, std::int32_t label) {
+    if (o.junction.first == own) {
+        o.label1 = label;
+    } else {
+        o.label2 = label;
+    }
+}
+
+// Region modes: a call lies in an interval (or a problem region) when one of its two breakends does.
+bool breakend_in_region(const Context& ctx, const Breakend& b) {
+    return ctx.search->in_region(ctx.chroms->name(b.chrom), b.pos);
+}
+bool call_in_region(const Context& ctx, const Breakend& a, const Breakend& b) {
+    return breakend_in_region(ctx, a) || breakend_in_region(ctx, b);
+}
+bool call_in_problem(const Context& ctx, const Breakend& a, const Breakend& b) {
+    return ctx.search->in_problem(ctx.chroms->name(a.chrom), a.pos) || ctx.search->in_problem(ctx.chroms->name(b.chrom), b.pos);
+}
+// --regionMinSupport: the threshold of a call with a breakend in an interval.
+std::int32_t lowered_for(const Context& ctx, std::int32_t threshold, const Breakend& a, const Breakend& b) {
+    return ctx.search->min_support > 0 && call_in_region(ctx, a, b) ? std::min(threshold, ctx.search->min_support) : threshold;
+}
 
 // Per thread handles, rebuilt when a new run starts.
 struct Worker {
@@ -295,6 +335,9 @@ void run_split_task(const Context& ctx, const Task& task, TaskOutput& out) {
     Counters& cnt = out.counters;
     while (w.bam->read(w.record)) {
         const std::uint16_t flag = w.record.flag();
+        if (task.first_chunk && w.record.pos() < region.prev_end) {
+            continue;
+        }
         if (ctx.microc && (flag & kSplitExclude) == 0 && (task.first_chunk || w.record.pos() >= task.beg)) {
             ++cnt.records_primary;
         }
@@ -359,6 +402,15 @@ void run_split_task(const Context& ctx, const Task& task, TaskOutput& out) {
             JunctionObservation observation{canonical_pair(be_a, be_b), molecule_ends(ps), b.qs - a.qe};
             if (ctx.options->pair_count) {
                 observation.name_hash = name_hash;
+            }
+            if (ctx.library != nullptr) {
+                // the piece a ends the read at be_a, the piece b continues it at be_b
+                set_label(observation, be_a, piece_label(ctx, w.seq, a.qs, a.qe));
+                if (observation.junction.first == be_a && observation.junction.second == be_b) {
+                    observation.label2 = piece_label(ctx, w.seq, b.qs, b.qe);
+                } else {
+                    observation.label1 = piece_label(ctx, w.seq, b.qs, b.qe);
+                }
             }
             if (ctx.options->annotation.uniqueness) {
                 observation.mapq_min = static_cast<std::uint8_t>(std::min<std::int32_t>(255, std::min(a.mapq, b.mapq)));
@@ -454,6 +506,9 @@ void run_clip_task(const Context& ctx, const Task& task, TaskOutput& out) {
         if (!task.first_chunk && w.record.pos() < task.beg) {
             continue;
         }
+        if (task.first_chunk && w.record.pos() < region.prev_end) {
+            continue;
+        }
         w.record.cigar_into(w.cigar);
         if (std::none_of(w.cigar.begin(), w.cigar.end(),
                          [](const CigarElement& e) { return e.op == 'S'; })) {
@@ -524,6 +579,11 @@ void run_clip_task(const Context& ctx, const Task& task, TaskOutput& out) {
             if (ctx.options->pair_count) {
                 clip_observation.name_hash = read_name_hash(w.record.qname_cstr());
             }
+            if (ctx.library != nullptr && clip.size() <= static_cast<std::size_t>(INT32_MAX)) {
+                // the clipped bases are retained at the partner breakend, the anchor side is the read's own alignment
+                const std::string clip_text(clip);
+                set_label(clip_observation, pair.second, piece_label(ctx, clip_text, 0, static_cast<std::int32_t>(clip_text.size())));
+            }
             out.observations.push_back(clip_observation);
             if (ctx.microc) {
                 MicrocExtra extra;
@@ -543,6 +603,60 @@ std::string format_number(const char* format, double value) {
     char buf[64];
     std::snprintf(buf, sizeof buf, format, value);
     return buf;
+}
+
+// Sequence mode: partner_class1, partner_element1, partner_reads1 and the same for the second breakend: the class
+// and the name of the library record that most reads of the call have at the breakend ('.' and 0: none) and
+// the number of reads. Appended before the region columns.
+void append_sequence_columns(const Context& ctx, const std::vector<ElementInfo>& info, const LibraryIndex& library,
+                             JunctionCallResult& result) {
+    result.extra_values.resize(result.calls.size());
+    for (const char* name : {"partner_class1", "partner_element1", "partner_reads1", "partner_class2",
+                             "partner_element2", "partner_reads2"}) {
+        result.extra_columns.emplace_back(name);
+    }
+    (void)ctx;
+    for (std::size_t i = 0; i < result.calls.size(); ++i) {
+        const JunctionCluster& c = result.calls[i];
+        for (int side = 0; side < 2; ++side) {
+            const std::int32_t label = side == 0 ? c.label1 : c.label2;
+            const std::int32_t reads = side == 0 ? c.label1_reads : c.label2_reads;
+            std::vector<std::string>& row = result.extra_values[i];
+            if (label < 0) {
+                row.insert(row.end(), {".", ".", "0"});
+            } else {
+                const std::string& cls = info[static_cast<std::size_t>(label)].cls;
+                row.push_back(cls.empty() ? "." : cls);
+                row.push_back(library.name(label));
+                row.push_back(std::to_string(reads));
+            }
+        }
+    }
+}
+
+// The columns in_region and in_problem_region (only when intervals or problem regions are given): 1 when a
+// breakend of the call lies in one. Appended after every other extra column.
+void append_region_columns(const Context& ctx, JunctionCallResult& result) {
+    if (!ctx.search->regions && !ctx.search->problem) {
+        return;
+    }
+    result.extra_values.resize(result.calls.size());
+    if (ctx.search->regions) {
+        result.extra_columns.emplace_back("in_region");
+    }
+    if (ctx.search->problem) {
+        result.extra_columns.emplace_back("in_problem_region");
+    }
+    for (std::size_t i = 0; i < result.calls.size(); ++i) {
+        const Breakend& a = result.calls[i].junction.first;
+        const Breakend& b = result.calls[i].junction.second;
+        if (ctx.search->regions) {
+            result.extra_values[i].emplace_back(call_in_region(ctx, a, b) ? "1" : "0");
+        }
+        if (ctx.search->problem) {
+            result.extra_values[i].emplace_back(call_in_problem(ctx, a, b) ? "1" : "0");
+        }
+    }
 }
 
 // The part of the run that follows the read scan in --assay microc: exact recurrence
@@ -580,6 +694,9 @@ void run_microc_assay(const JunctionCallOptions& options, Context& ctx, const Ba
     mo.keep_ligation = options.keep_ligation;
     mo.min_support = options.min_support;
     mo.cluster_distance = options.cluster_distance;
+    if (ctx.search->min_support > 0) {
+        mo.lower = [&ctx](std::int32_t threshold, const Breakend& a, const Breakend& b) { return lowered_for(ctx, threshold, a, b); };
+    }
     if (cool) {
         const double rate = static_cast<double>(observations.size()) / std::max(1.0, total_contacts);
         const double area = std::pow(static_cast<double>(mo.window) / static_cast<double>(bin_size), 2.0);
@@ -672,8 +789,14 @@ void run_microc_assay(const JunctionCallOptions& options, Context& ctx, const Ba
 
     std::vector<const MicrocCall*> reported;
     for (const MicrocCall& c : stage.calls) {
-        if (c.cluster.support_dedup >= options.min_support &&
+        if (c.cluster.support_dedup >= lowered_for(ctx, options.min_support, c.cluster.junction.first, c.cluster.junction.second) &&
             (c.klass != AssayClass::Ligation || options.keep_ligation)) {
+            if (ctx.search->restrict && !call_in_region(ctx, c.cluster.junction.first, c.cluster.junction.second)) {
+                continue;
+            }
+            if (ctx.search->drop_problem && call_in_problem(ctx, c.cluster.junction.first, c.cluster.junction.second)) {
+                continue;
+            }
             reported.push_back(&c);
             result.calls.push_back(c.cluster);
         }
@@ -692,6 +815,9 @@ void run_microc_assay(const JunctionCallOptions& options, Context& ctx, const Ba
             view.side2 = c.junction.second.side;
             view.support = c.support_dedup;
             view.support_reads = c.support_reads;
+            if (ctx.search->min_support > 0 && options.annotation.rescue_support > 0) {
+                view.rescue_support = lowered_for(ctx, options.annotation.rescue_support, c.junction.first, c.junction.second);
+            }
             view.has_uniqueness = false;
             view.has_anchor_evidence = false;
             result.extra_values.push_back(annotator.annotate(view));
@@ -716,6 +842,7 @@ void run_microc_assay(const JunctionCallOptions& options, Context& ctx, const Ba
         row.push_back(std::to_string(c.cluster_molecules));
     }
 
+    append_region_columns(ctx, result);
     result.null_curve_text = format_null_curve(stage.null_curve);
     const auto ratio = [](std::int64_t a, std::int64_t b) { return b > 0 ? static_cast<double>(a) / static_cast<double>(b) : 0.0; };
     std::string& text = result.summary_text;
@@ -759,8 +886,46 @@ JunctionCallResult call_junctions(const JunctionCallOptions& options) {
         throw std::runtime_error("unknown polyG mask '" + options.poly_g_mask + "' (auto, on or off)");
     }
     ctx.poly_g_mask = options.poly_g_mask == "on" || (options.poly_g_mask == "auto" && microc);
+    RegionSearch search;
+    search.select(options.selection, options.regions_mode, options.region_min_support, options.drop_problem_regions,
+                  !options.regions.empty(), header.references(), header.lengths());
+    ctx.search = &search;
+    result.messages = search.selected.messages;
 
-    if (options.regions.empty()) {
+    // Sequence mode: the library of the pieces.
+    std::unique_ptr<LibraryIndex> library;
+    std::vector<ElementInfo> element_info;
+    if (!options.libraries.empty() || !search.selected.sequences.empty() || !search.selected.classification.empty()) {
+        if (microc) {
+            throw std::runtime_error("--library, --classify and sequence resources are not available with --assay microc");
+        }
+        std::vector<LibraryRecord> records;
+        for (const std::string& path : options.libraries) {
+            for (LibraryRecord& record : read_library_fasta(path)) {
+                records.push_back(std::move(record));
+            }
+        }
+        for (const std::vector<LibraryRecord>* more : {&search.selected.sequences, &search.selected.classification}) {
+            for (const LibraryRecord& record : *more) {
+                records.push_back(record);
+            }
+        }
+        library = std::make_unique<LibraryIndex>(options.kmer);
+        element_info = add_records(*library, records, search.selected.species);
+        library->finish();
+        if (library->elements() == 0) {
+            throw std::runtime_error("the library has no sequence");
+        }
+        ctx.library = library.get();
+        ctx.min_kmer_hits = options.min_kmer_hits;
+    }
+
+    if (search.restrict) {
+        for (const SearchInterval& interval :
+             search_intervals(search.selected.regions, [&](const std::string& name) { return header.tid_of(name); })) {
+            ctx.regions.push_back(Region{interval.tid, interval.beg, interval.end, interval.prev_end});
+        }
+    } else if (options.regions.empty()) {
         for (std::size_t tid = 0; tid < header.references().size(); ++tid) {
             ctx.regions.push_back(Region{static_cast<std::int32_t>(tid), 0, header.lengths()[tid]});
         }
@@ -869,7 +1034,13 @@ JunctionCallResult call_junctions(const JunctionCallOptions& options) {
     count_partners(clusters);
     result.clusters = clusters.size();
     for (const JunctionCluster& c : clusters) {
-        if (c.support_dedup >= options.min_support) {
+        if (c.support_dedup >= lowered_for(ctx, options.min_support, c.junction.first, c.junction.second)) {
+            if (search.restrict && !call_in_region(ctx, c.junction.first, c.junction.second)) {
+                continue;
+            }
+            if (search.drop_problem && call_in_problem(ctx, c.junction.first, c.junction.second)) {
+                continue;
+            }
             result.calls.push_back(c);
         }
     }
@@ -890,6 +1061,9 @@ JunctionCallResult call_junctions(const JunctionCallOptions& options) {
             view.side2 = c.junction.second.side;
             view.support = c.support_dedup;
             view.support_reads = c.support_reads;
+            if (ctx.search->min_support > 0 && options.annotation.rescue_support > 0) {
+                view.rescue_support = lowered_for(ctx, options.annotation.rescue_support, c.junction.first, c.junction.second);
+            }
             view.has_uniqueness = options.annotation.uniqueness;
             view.has_anchor_evidence = options.annotation.uniqueness;
             view.mapq_best = c.mapq_best;
@@ -899,6 +1073,10 @@ JunctionCallResult call_junctions(const JunctionCallOptions& options) {
             result.extra_values.push_back(annotator.annotate(view));
         }
     }
+    if (library) {
+        append_sequence_columns(ctx, element_info, *library, result);
+    }
+    append_region_columns(ctx, result);
     // The calling thread took part in the work and keeps a thread_local worker;
     // drop its file handles now that the run is over.
     Worker& caller = thread_worker();

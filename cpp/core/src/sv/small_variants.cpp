@@ -17,6 +17,7 @@
 #include "hicx/sv/enzyme.hpp"
 #include "hicx/sv/microc.hpp"
 #include "hicx/sv/reference.hpp"
+#include "hicx/sv/region_search.hpp"
 #include "hicx/sv/text_search.hpp"
 
 namespace hicx::sv {
@@ -151,6 +152,7 @@ struct Region {
     std::int32_t tid;
     std::int64_t beg;
     std::int64_t end;
+    std::int64_t prev_end = -1;  // end of the previous interval of a region set on the same reference (a read that starts before it was seen there)
 };
 
 struct Task {
@@ -340,6 +342,9 @@ void run_task(const Context& ctx, const Task& task, EventTable& table) {
         if (!task.first_chunk && w.record.pos() < task.beg) {
             continue;
         }
+        if (task.first_chunk && w.record.pos() < region.prev_end) {
+            continue;
+        }
         w.record.cigar_into(w.cigar);
         if (w.cigar.empty()) {
             continue;
@@ -469,7 +474,15 @@ SmallVariantResult call_small_variants(const SmallVariantOptions& options) {
     ctx.enzyme = &enzyme;
     ctx.names = header.references();
     ctx.run_id = ++g_run_counter;
-    if (options.regions.empty()) {
+    RegionSearch search;
+    search.select(options.selection, options.regions_mode, options.region_min_support, options.drop_problem_regions,
+                  !options.regions.empty(), header.references(), header.lengths());
+    if (search.restrict) {
+        for (const SearchInterval& interval :
+             search_intervals(search.selected.regions, [&](const std::string& name) { return header.tid_of(name); })) {
+            ctx.regions.push_back(Region{interval.tid, interval.beg, interval.end, interval.prev_end});
+        }
+    } else if (options.regions.empty()) {
         for (std::size_t tid = 0; tid < header.references().size(); ++tid) {
             ctx.regions.push_back(Region{static_cast<std::int32_t>(tid), 0, header.lengths()[tid]});
         }
@@ -573,6 +586,18 @@ SmallVariantResult call_small_variants(const SmallVariantOptions& options) {
     std::vector<ClipClass> class_of(merged.entries.size());
     std::vector<bool> has_class(merged.entries.size(), false);
 
+    // An event is kept with enough molecules (the threshold is lowered inside an interval), when it starts in an
+    // interval in --regionsMode restrict, and not in a problem region with --dropProblemRegions.
+    const auto accepted = [&](const Entry& entry, std::int64_t support) {
+        const std::string& chrom = ctx.names[static_cast<std::size_t>(entry.key.tid)];
+        if (support < search.lowered(options.min_support, chrom, entry.key.start)) {
+            return false;
+        }
+        if (search.restrict && !search.in_region(chrom, entry.key.start)) {
+            return false;
+        }
+        return !(search.drop_problem && search.in_problem(chrom, entry.key.start));
+    };
     // The events with enough molecules, in order of first appearance.
     std::vector<std::size_t> kept;
     for (std::size_t i = 0; i < merged.entries.size(); ++i) {
@@ -600,7 +625,7 @@ SmallVariantResult call_small_variants(const SmallVariantOptions& options) {
                 }
             }
             support_of[i] = support;
-            if (support >= options.min_support) {
+            if (accepted(entry, support)) {
                 kept.push_back(i);
             }
             continue;
@@ -650,7 +675,7 @@ SmallVariantResult call_small_variants(const SmallVariantOptions& options) {
             support = static_cast<std::int64_t>(m.size());
         }
         support_of[i] = support;
-        if (support >= options.min_support) {
+        if (accepted(entry, support)) {
             kept.push_back(i);
         }
     }
@@ -683,6 +708,8 @@ SmallVariantResult call_small_variants(const SmallVariantOptions& options) {
         }
         c.cigar_reads = e.cigar_reads;
         c.clip_reads = e.clip_reads;
+        c.in_region = search.in_region(chrom, e.key.start);
+        c.in_problem_region = search.in_problem(chrom, e.key.start);
         const bool insertion = e.key.kind == Kind::Ins || e.key.kind == Kind::Dup;
         if (insertion && e.key.length == 4 &&
             (is_fill_in_rotation(e.key.seq) || is_fill_in_rotation(w.reference->view_upper(chrom, e.key.start, e.key.start + 4)))) {
@@ -699,6 +726,9 @@ SmallVariantResult call_small_variants(const SmallVariantOptions& options) {
     result.calls = std::move(calls);
     result.microc = microc;
     result.null_curve_text = std::move(null_curve_text);
+    result.region_column = search.regions;
+    result.problem_column = search.problem;
+    result.messages = search.selected.messages;
     return result;
 }
 
@@ -706,6 +736,12 @@ std::string format_small_variant_table(const SmallVariantResult& result) {
     std::string out = "chrom\tstart0\ttype\tlength\tins_seq\tsupport\tcigar_reads\tclip_reads\tref_reads\taf\tflag";
     if (result.microc) {
         out += "\tclip_molecules\tligation_expected\tp_recurrence\tq_recurrence\tassay_class";
+    }
+    if (result.region_column) {
+        out += "\tin_region";
+    }
+    if (result.problem_column) {
+        out += "\tin_problem_region";
     }
     out += '\n';
     for (const SmallVariantCall& c : result.calls) {
@@ -726,6 +762,12 @@ std::string format_small_variant_table(const SmallVariantResult& result) {
             std::snprintf(nb, sizeof nb, "\t%lld\t%.4g\t%.4g\t%.4g\t", static_cast<long long>(c.clip_molecules),
                           c.expected, c.p, c.q);
             out += nb + c.assay_class;
+        }
+        if (result.region_column) {
+            out += c.in_region ? "\t1" : "\t0";
+        }
+        if (result.problem_column) {
+            out += c.in_problem_region ? "\t1" : "\t0";
         }
         out += '\n';
     }

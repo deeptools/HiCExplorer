@@ -19,3 +19,22 @@ def test_parse_arguments():
     assert args.noDetect is False
     assert args.cnv is False
     assert args.threads == 4
+    assert args.regionsMode == 'restrict'
+    assert args.problemMode == 'add'
+    assert args.regionMinSupport == 0
+    assert not args.dropProblemRegions
+
+
+def test_parse_arguments_resources():
+    parser = hicMatrixSV.parse_arguments()
+    args = parser.parse_args(['--matrix', 'a.mcool', '--outFileName', 'sv.tsv', '--regionsFile', 'a.bed', 'b.bed',
+                              '--resources', 'hg38:fusion_breakpoints,problem_regions', '--problemFile', 'p.bed',
+                              '--regionsMode', 'relax', '--regionMinSupport', '2', '--problemMode', 'replace',
+                              '--dropProblemRegions'])
+    assert args.regionsFile == ['a.bed', 'b.bed']
+    assert args.resources == ['hg38:fusion_breakpoints,problem_regions']
+    assert args.problemFile == ['p.bed']
+    assert args.regionsMode == 'relax'
+    assert args.regionMinSupport == 2
+    assert args.problemMode == 'replace'
+    assert args.dropProblemRegions

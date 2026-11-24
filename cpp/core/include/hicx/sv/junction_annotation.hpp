@@ -66,6 +66,7 @@ struct CallView {
     std::int32_t support_reads = 0;
     std::int32_t mapq_best = 0, xa_reads = 0, unique_reads = 0, dust3_sum = 0;
     bool has_anchor_evidence = false;  // mapq_best and unique_reads are known (table: columns present)
+    std::int32_t rescue_support = -1;  // >= 0: replaces AnnotationOptions::rescue_support for this call (--regionMinSupport)
 };
 
 class JunctionAnnotator {

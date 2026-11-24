@@ -43,6 +43,7 @@
 #include "hicx/plot_bridge.hpp"
 #include "hicx/plot_tiles.hpp"
 #include "hicx/resource_usage.hpp"
+#include "hicx/sv/resource_options.hpp"
 #include "hicx/version.hpp"
 
 namespace {
@@ -66,18 +67,20 @@ const std::array<const char*, 6> kTypeClasses = {"interchromosomal", "deletion",
 const std::array<const char*, 6> kSizeClasses = {"interchromosomal", "< 1 kb", "1 kb - 100 kb",
                                                  "100 kb - 1 Mb", "1 Mb - 10 Mb", ">= 10 Mb"};
 
-const char* const kUsage =
+const char* const kUsageHead =
     "usage: hicPlotSV --matrix MATRIX --svs SVS --outFolder OUTFOLDER\n"
     "                 [--smallVariants SMALLVARIANTS] [--genomeMatrix GENOMEMATRIX]\n"
     "                 [--sampleName SAMPLENAME] [--maxEvents MAXEVENTS]\n"
     "                 [--minSupport MINSUPPORT] [--genomeMinSupport N]\n"
     "                 [--genomeMaxPartners N] [--genomeMaxEvents N] [--hideLowConfidence]\n"
     "                 [--maxSmallEvents N] [--smallMinSupport N]\n"
-    "                 [--itdMinLength N] [--excludeRegions BED [BED ...]]\n"
+    "                 [--itdMinLength N] [--excludeRegions BED_OR_NAME [BED_OR_NAME ...]]\n";
+
+const char* const kUsageTail =
     "                 [--dpi DPI] [--threads THREADS]\n"
     "                 [--help] [--version]\n";
 
-const char* const kHelp =
+const char* const kHelpHead =
     "\n"
     "Draws the structural variants of a sample: one page per event with the contact matrix\n"
     "around its breakpoints, and genome wide circos, matrix, karyogram and summary pages,\n"
@@ -132,10 +135,14 @@ const char* const kHelp =
     "                        ranks first among the small variants (default: 15). Then come\n"
     "                        other variants with AF > 0 by support x AF; AF = 0 or a flag\n"
     "                        set: last, marked low_confidence.\n"
-    "  --excludeRegions BED [BED ...]\n"
+    "  --excludeRegions BED_OR_NAME [BED_OR_NAME ...]\n"
     "                        Regions to hide; events with a breakend inside are hidden from\n"
     "                        the genome wide pages, get no event page and are flagged in\n"
-    "                        events.tsv.\n"
+    "                        events.tsv. An entry is a BED file or, when no such file exists,\n"
+    "                        a resource name of the manifest ([BUILD:]NAME, see --resources),\n"
+    "                        which counts as a file of its own in the caption.\n";
+
+const char* const kHelpTail =
     "  --dpi DPI             Resolution of the raster parts of the figures (default: 200).\n"
     "  --threads THREADS, -t THREADS\n"
     "                        Accepted for compatibility; the output does not depend on it\n"
@@ -146,7 +153,15 @@ const char* const kHelp =
     "The figures are drawn with matplotlib, which needs a Python interpreter with\n"
     "matplotlib (HICX_PLOT_PYTHON selects it). The option --plotData FILE (new in\n"
     "HiCExplorer 4) writes the data of the figures as JSON to FILE instead of drawing\n"
-    "them.\n";
+    "them.\n"
+    "\n"
+    "Search modes and resources: with intervals (--regionsFile, region resources) only the\n"
+    "events with a breakend in an interval are drawn (--regionsMode restrict, default; the others\n"
+    "get the status outside_regions in events.tsv); with --regionsMode relax all events are drawn\n"
+    "and the column in_region of events.tsv marks those in an interval. Problem regions\n"
+    "(--problemFile, resources of the role problem) hide events like --excludeRegions, as a file\n"
+    "of their own. The column in_region exists only with intervals. The chromosome names and\n"
+    "lengths for the checks of these files are those of --matrix.\n";
 
 struct Arguments {
     std::string matrix;
@@ -161,6 +176,7 @@ struct Arguments {
     bool hide_low_confidence = false;
     double genome_max_partners = 3;
     std::vector<std::string> exclude_regions;
+    hicx::sv::ResourceOptions resource;
     std::int64_t itd_min_length = 15;
     std::int64_t genome_max_events = 100;
     std::int64_t max_small_events = 50;
@@ -176,7 +192,9 @@ Arguments parse_arguments(int argc, char** argv) {
                        "Figures and a PDF report of structural variants: one page per event with "
                        "the contact matrix around its breakpoints, genome wide circos, matrix, "
                        "karyogram and summary pages.");
-    parser.set_usage(kUsage).set_help(kHelp).set_version_string(hicx::kVersion);
+    const std::string usage = std::string(kUsageHead) + hicx::sv::resource_usage_text(false) + kUsageTail;
+    const std::string help_text = std::string(kHelpHead) + hicx::sv::resource_help_text(false) + kHelpTail;
+    parser.set_usage(usage).set_help(help_text).set_version_string(hicx::kVersion);
     cli::ArgumentGroup& required = parser.group("Required arguments");
     required.add({"--matrix", "-m"})
         .required()
@@ -231,6 +249,7 @@ Arguments parse_arguments(int argc, char** argv) {
         "BED files of regions to hide; events with a breakend inside a region of any file are hidden "
         "from the genome wide pages and get no event page, and are flagged in events.tsv. The caption "
         "lists the number of hidden events per file.");
+    hicx::sv::add_resource_options(optional, false);
     optional.add({"--dpi"}).type("int").default_value(200).help(
         "Resolution of the raster parts of the figures.");
     optional.add({"--threads", "-t"}).type("int").default_value(4).help(
@@ -257,6 +276,7 @@ Arguments parse_arguments(int argc, char** argv) {
     a.hide_low_confidence = ns.flag("hideLowConfidence");
     a.genome_max_partners = ns.real("genomeMaxPartners");
     if (ns.given("excludeRegions")) a.exclude_regions = ns.strs("excludeRegions");
+    a.resource = hicx::sv::read_resource_options(ns, false);
     a.itd_min_length = ns.integer("itdMinLength");
     a.genome_max_events = ns.integer("genomeMaxEvents");
     a.max_small_events = ns.integer("maxSmallEvents");
@@ -427,6 +447,7 @@ struct Event {
     bool genome = false;                       // shown on the genome pages
     bool page_ok = false;                      // may get an event page
     bool excluded = false;
+    bool in_region = false;  // a breakend lies in an interval (--regionsFile, region resources)
     // set by the selection
     std::string status = "page";
     int page = 0;
@@ -1580,8 +1601,51 @@ int main(int argc, char** argv) {
             all.insert(all.end(), small.begin(), small.end());
         }
         std::vector<std::vector<Region>> region_files;
-        for (const std::string& path : args.exclude_regions) region_files.push_back(read_regions(path));
+        std::vector<std::string> region_labels;
+        const auto to_regions = [](const hicx::sv::RegionSet& set) {
+            std::vector<Region> out;
+            for (const hicx::sv::Interval& i : set.intervals()) out.push_back({i.chrom, i.begin, i.end});
+            merge_regions(out);
+            return out;
+        };
+        for (const std::string& path : args.exclude_regions) {
+            if (fs::exists(path)) {
+                region_files.push_back(read_regions(path));
+                region_labels.push_back(fs::path(path).filename().string());
+            } else {
+                // not a file: names of the manifest (regions of either role)
+                hicx::sv::SelectionRequest request;
+                request.resources = {path};
+                request.resource_dir = args.resource.request.resource_dir;
+                hicx::sv::SelectedResources named = hicx::sv::select_resources(request, matrix.chroms(), matrix.lengths());
+                for (const std::string& line : named.messages) std::fprintf(stderr, "hicPlotSV: %s\n", line.c_str());
+                if (!named.has_regions && !named.has_problem) {
+                    throw std::runtime_error("--excludeRegions " + path + ": neither a file nor a region resource");
+                }
+                hicx::sv::RegionSet both = named.regions;
+                both.merge(named.problem);
+                region_files.push_back(to_regions(both));
+                region_labels.push_back(path);
+            }
+        }
+        // search modes: intervals to draw, problem regions to hide
+        hicx::sv::SelectedResources resources;
+        {
+            const hicx::sv::SelectionRequest& wanted = args.resource.request;
+            if (!wanted.region_files.empty() || !wanted.problem_files.empty() || !wanted.resources.empty()) {
+                resources = hicx::sv::select_resources(wanted, matrix.chroms(), matrix.lengths());
+                for (const std::string& line : resources.messages) std::fprintf(stderr, "hicPlotSV: %s\n", line.c_str());
+                if (!resources.sequences.empty()) throw std::runtime_error("sequence resources are not used by hicPlotSV");
+            }
+        }
+        const std::vector<Region> interest = to_regions(resources.regions);
+        const bool restrict_to_regions = resources.has_regions && args.resource.regions_mode != "relax";
+        if (resources.has_problem) {
+            region_files.push_back(to_regions(resources.problem));
+            region_labels.push_back("problem regions");
+        }
         std::vector<std::int64_t> region_hits(region_files.size(), 0);
+        std::int64_t n_outside = 0;
         std::vector<Event> kept, skipped;
         std::int64_t n_low = 0, n_excluded = 0, n_chrom = 0, n_beyond = 0, n_small_shown = 0;
         for (Event& e : all) {
@@ -1590,6 +1654,15 @@ int main(int argc, char** argv) {
                 skipped.push_back(e);
                 ++n_chrom;
                 continue;
+            }
+            if (resources.has_regions) {
+                e.in_region = in_regions(interest, e.chrom1, e.pos1) || in_regions(interest, e.chrom2, e.pos2);
+                if (restrict_to_regions && !e.in_region) {
+                    e.status = "outside_regions";
+                    skipped.push_back(e);
+                    ++n_outside;
+                    continue;
+                }
             }
             e.excluded = false;
             for (std::size_t f = 0; f < region_files.size(); ++f) {
@@ -1784,7 +1857,8 @@ int main(int argc, char** argv) {
         // events.tsv
         {
             std::ofstream out(fs::path(args.out_folder) / "events.tsv");
-            out << "page\tid\tfile\tchrom1\tpos1\tside1\tchrom2\tpos2\tside2\ttype\tsize\tlayer\tsupport\tsource\tstatus\tgenome_page\tflag\n";
+            out << "page\tid\tfile\tchrom1\tpos1\tside1\tchrom2\tpos2\tside2\ttype\tsize\tlayer\tsupport\tsource\tstatus\tgenome_page\tflag"
+                << (resources.has_regions ? "\tin_region" : "") << '\n';
             const auto write = [&](const Event& e) {
                 out << (e.page > 0 ? std::to_string(e.page) : "NA") << '\t' << (e.id.empty() ? "NA" : e.id) << '\t'
                     << (e.page > 0 ? "events/" + e.file : "NA") << '\t' << e.chrom1 << '\t' << e.pos1 << '\t' << e.side1
@@ -1793,7 +1867,9 @@ int main(int argc, char** argv) {
                     << (e.size ? std::to_string(*e.size) : "NA") << '\t' << layer_name(e) << '\t'
                     << (std::isnan(e.support) ? "NA" : std::to_string(static_cast<std::int64_t>(e.support))) << '\t'
                     << e.source << '\t' << e.status << '\t' << (e.genome ? "yes" : "no") << '\t'
-                    << (e.excluded ? "excluded_region" : ((e.genome && !e.low_conf) ? "NA" : "low_confidence")) << '\n';
+                    << (e.excluded ? "excluded_region" : ((e.genome && !e.low_conf) ? "NA" : "low_confidence"));
+                if (resources.has_regions) out << (e.in_region ? "\t1" : "\t0");
+                out << '\n';
             };
             for (const std::size_t i : selected) write(kept[i]);
             for (std::size_t i = 0; i < kept.size(); ++i) {
@@ -1804,10 +1880,10 @@ int main(int argc, char** argv) {
         }
 
         std::string region_detail;
-        if (!args.exclude_regions.empty()) {
+        if (!region_files.empty()) {
             region_detail = " (";
-            for (std::size_t f = 0; f < args.exclude_regions.size(); ++f) {
-                region_detail += (f ? ", " : "") + fs::path(args.exclude_regions[f]).filename().string() + ": " +
+            for (std::size_t f = 0; f < region_files.size(); ++f) {
+                region_detail += (f ? ", " : "") + region_labels[f] + ": " +
                                  std::to_string(region_hits[f]);
             }
             region_detail += ")";
@@ -1815,11 +1891,12 @@ int main(int argc, char** argv) {
         const std::string caption =
             "Shown: " + std::to_string(shown.size() - static_cast<std::size_t>(n_small_shown)) + " events by priority" +
             (n_small_shown > 0 ? " and " + std::to_string(n_small_shown) + " small variants" : std::string()) +
-            ". Hidden: " + std::to_string(n_low + n_excluded + n_beyond + n_chrom) + " (support < " +
+            ". Hidden: " + std::to_string(n_low + n_excluded + n_beyond + n_chrom + n_outside) + " (support < " +
             fmt_double(args.genome_min_support, "%g") + " or partners > " + fmt_double(args.genome_max_partners, "%g") +
             ": " + std::to_string(n_low) + "; excluded regions: " + std::to_string(n_excluded) + region_detail +
             "; beyond the limit of " + std::to_string(args.genome_max_events) + ": " + std::to_string(n_beyond) +
-            "; chromosome not in the matrix: " + std::to_string(n_chrom) + ").";
+            "; chromosome not in the matrix: " + std::to_string(n_chrom) +
+            (resources.has_regions ? "; outside the intervals: " + std::to_string(n_outside) : std::string()) + ").";
         plot::JsonObject data;
         data.add("outFolder", plot::json_string(args.out_folder));
         data.add("sampleName", plot::json_string(args.sample_name));
@@ -1854,7 +1931,7 @@ int main(int argc, char** argv) {
             t.add("filter", plot::json_string("Genome wide pages: layers both and matrix_only, and read_only events with support >= " +
                                               fmt_double(args.genome_min_support, "%g") + " and partners <= " +
                                               fmt_double(args.genome_max_partners, "%g") + "; " +
-                                              (args.exclude_regions.empty() ? std::string("no regions excluded") : "regions of " + std::to_string(args.exclude_regions.size()) + " BED file(s) excluded")));
+                                              (region_files.empty() ? std::string("no regions excluded") : (args.exclude_regions.size() == region_files.size() ? "regions of " + std::to_string(args.exclude_regions.size()) + " BED file(s) excluded" : "regions of " + std::to_string(region_files.size()) + " file(s) or resources excluded"))));
             t.add("event_pages", plot::json_int(static_cast<std::int64_t>(selected.size())));
             t.add("skipped", plot::json_int(static_cast<std::int64_t>(skipped.size())));
             return t.str();

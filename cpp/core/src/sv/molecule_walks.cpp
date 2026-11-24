@@ -19,8 +19,10 @@
 #include "hicx/sv/chrom_table.hpp"
 #include "hicx/sv/enzyme.hpp"
 #include "hicx/sv/junction.hpp"
+#include "hicx/sv/library_index.hpp"
 #include "hicx/sv/reference.hpp"
 #include "hicx/sv/walk.hpp"
+#include "hicx/sv/resources.hpp"
 
 namespace hicx::sv {
 namespace {
@@ -68,6 +70,8 @@ class Source {
     virtual void fill(RawBatch& batch, std::size_t molecules) = 0;
     // Names of the chromosomes by provisional id (BAM: the final ids).
     [[nodiscard]] virtual NameListPtr names() const = 0;
+    // Reference names and lengths of the input header (BAM input), for the intervals of the regions mode.
+    virtual bool header(std::vector<std::string>&, std::vector<std::int64_t>&) const { return false; }
 };
 
 bool next_primary(BamReader& reader, BamRecord& record) {
@@ -98,6 +102,11 @@ class HicSource final : public Source {
     }
     [[nodiscard]] const ChromTable& chroms() const { return *chroms_; }
     [[nodiscard]] NameListPtr names() const override { return names_; }
+    bool header(std::vector<std::string>& n, std::vector<std::int64_t>& l) const override {
+        n = reader1_.references();
+        l = reader1_.lengths();
+        return true;
+    }
     [[nodiscard]] std::vector<std::int32_t> tid_map(int mate) const {
         const BamReader& reader = mate == 1 ? reader1_ : reader2_;
         std::vector<std::int32_t> map;
@@ -148,6 +157,11 @@ class LongReadSource final : public Source {
     }
     [[nodiscard]] const ChromTable& chroms() const { return *chroms_; }
     [[nodiscard]] NameListPtr names() const override { return names_; }
+    bool header(std::vector<std::string>& n, std::vector<std::int64_t>& l) const override {
+        n = reader_.references();
+        l = reader_.lengths();
+        return true;
+    }
     [[nodiscard]] std::vector<std::int32_t> tid_map() const {
         std::vector<std::int32_t> map;
         for (const std::string& name : reader_.references()) {
@@ -441,6 +455,8 @@ struct KeptWalk {
 
 struct BatchOutput {
     std::int64_t molecules = 0;
+    std::int64_t outside = 0;  // restrict: walks without a locus in an interval
+    std::int64_t library_nodes = 0;
     std::array<std::int64_t, 256> edges{};
     std::int64_t trivial = 0;
     std::array<std::int64_t, 11> loci{};
@@ -472,6 +488,14 @@ struct Context {
     const std::vector<std::int32_t>* tid_map1;
     const std::vector<std::int32_t>* tid_map2;
     const JunctionMatcher* matcher = nullptr;  // --assay microc
+    const RegionSet* regions = nullptr;        // intervals (column in_region)
+    const RegionSet* problem = nullptr;        // problem regions (column in_problem_region)
+    bool restrict_regions = false;             // keep only walks with a locus in an interval
+    const LibraryIndex* library = nullptr;     // walk nodes from a sequence library
+    const std::vector<ElementInfo>* element_info = nullptr;
+    const NameList* library_names = nullptr;   // chromosome names, then the names of the records
+    std::int32_t library_base = 0;             // id of the first record = number of chromosomes
+    [[nodiscard]] bool is_library(const Segment& s) const noexcept { return library != nullptr && s.chrom >= library_base; }
 };
 
 struct Scratch {
@@ -479,9 +503,47 @@ struct Scratch {
     std::vector<CigarElement> cigar_scratch;
     std::vector<SaHit> sa_scratch;
     std::string seq;
+    std::string library_seq;
     std::unique_ptr<ReferenceFasta> reference;
     std::unique_ptr<SiteTest> site;
 };
+
+// The node of the library for read_seq[from, to), when the piece is long enough and matches a record.
+void library_node(const Context& ctx, std::string_view read_seq, std::int32_t from, std::int32_t to,
+                  std::vector<Segment>& out) {
+    const MoleculeWalkOptions& o = *ctx.options;
+    if (to - from < std::max(o.library_min_length, o.max_gap + 1)) {
+        return;
+    }
+    const auto hit = ctx.library->search(read_seq.substr(static_cast<std::size_t>(from), static_cast<std::size_t>(to - from)),
+                                         o.library_min_hits);
+    if (!hit) {
+        return;
+    }
+    Segment node;
+    node.qs = from + hit->query_start;
+    node.qe = from + hit->query_end;
+    node.chrom = ctx.library_base + hit->element;
+    node.rs = hit->start;
+    node.re = hit->end;
+    node.same_strand = hit->strand == '+';
+    node.mapq = 60;
+    out.push_back(node);
+}
+
+// Adds the nodes of the library for the unaligned pieces of the read: before the first piece, between
+// two pieces and after the last. `read_seq` is the read as it was sequenced.
+void add_library_nodes(const Context& ctx, std::string_view read_seq, std::int32_t read_length, Walk& walk) {
+    std::vector<Segment> out;
+    std::int32_t cursor = 0;
+    for (const Segment& s : walk.segments) {
+        library_node(ctx, read_seq, cursor, std::max(cursor, s.qs), out);
+        out.push_back(s);
+        cursor = std::max(cursor, s.qe);
+    }
+    library_node(ctx, read_seq, cursor, read_length, out);
+    walk.segments = std::move(out);
+}
 
 // The walk of one alignment record: primary and SA pieces in the read frame,
 // merged where contiguous, with the edge symbols. `seq` receives the read in
@@ -517,6 +579,15 @@ void record_walk(const Context& ctx, Scratch& scratch, const BamRecord& record,
     filter_pieces(walk.segments, o.min_mapq, o.min_len);
     sort_by_query_start(walk.segments);
     merge_contiguous(walk.segments, o.min_event);
+    if (ctx.library != nullptr) {
+        record.sequence_into(scratch.library_seq);
+        if (reverse) {
+            scratch.library_seq = reverse_complement_acgtn(scratch.library_seq);
+        }
+        if (static_cast<std::int32_t>(scratch.library_seq.size()) == read_length) {
+            add_library_nodes(ctx, scratch.library_seq, read_length, walk);
+        }
+    }
     if (walk.segments.size() < 2) {
         return;
     }
@@ -531,6 +602,10 @@ void record_walk(const Context& ctx, Scratch& scratch, const BamRecord& record,
     for (std::size_t i = 0; i + 1 < walk.segments.size(); ++i) {
         const Segment& a = walk.segments[i];
         const Segment& b = walk.segments[i + 1];
+        if (ctx.is_library(a) || ctx.is_library(b)) {
+            walk.edges.push_back(kEdgeLibrary);
+            continue;
+        }
         walk.edges.push_back(edge_symbol(a, b, o.max_gap, [&] {
             if (ctx.matcher != nullptr) {
                 // Micro-C / Omni-C: a ligation unless the edge is a called genomic junction
@@ -553,6 +628,14 @@ void record_walk(const Context& ctx, Scratch& scratch, const BamRecord& record,
                    site.near(names[static_cast<std::size_t>(eb.chrom)], eb.pos);
         }));
     }
+}
+
+// An unmapped mate (a read that is entirely vector, virus or transposon sequence) is one library node.
+void unmapped_walk(const Context& ctx, Scratch& scratch, const BamRecord& record, Walk& walk) {
+    walk.segments.clear();
+    walk.edges.clear();
+    record.sequence_into(scratch.library_seq);
+    library_node(ctx, scratch.library_seq, 0, static_cast<std::int32_t>(scratch.library_seq.size()), walk.segments);
 }
 
 void fragment_walk(const Context& ctx, Scratch& scratch, const Fragment* begin, const Fragment* end,
@@ -605,11 +688,27 @@ void fragment_walk(const Context& ctx, Scratch& scratch, const Fragment* begin, 
     }
 }
 
-void emit(const Context& ctx, BatchOutput& out, std::int64_t index, const std::string& name, const Walk& walk,
-          const NameList& names) {
+// `full` is the walk with the nodes of the library, `walk` the one without them (the walk of a run
+// without a library, from the same reads): everything that is counted and called (loci, edges,
+// junctions, contacts) uses `walk`, so that a library does not change it.
+void emit(const Context& ctx, BatchOutput& out, std::int64_t index, const std::string& name, const Walk& full,
+          const Walk& walk, const NameList& names) {
     ++out.molecules;
     if (walk.segments.empty()) {
-        return;
+        return;  // nothing aligned (a walk of library nodes only is not reported)
+    }
+    bool in_region = false;
+    bool in_problem = false;
+    if (ctx.regions != nullptr || ctx.problem != nullptr) {
+        for (const Segment& segment : walk.segments) {
+            const std::string& chrom = names[static_cast<std::size_t>(segment.chrom)];
+            in_region = in_region || (ctx.regions != nullptr && ctx.regions->overlaps(chrom, segment.rs, segment.re));
+            in_problem = in_problem || (ctx.problem != nullptr && ctx.problem->overlaps(chrom, segment.rs, segment.re));
+        }
+        if (ctx.restrict_regions && !in_region) {
+            ++out.outside;
+            return;
+        }
     }
     const std::int32_t loci = count_loci(walk.segments);
     ++out.loci[static_cast<std::size_t>(std::min(loci, 10))];
@@ -617,7 +716,29 @@ void emit(const Context& ctx, BatchOutput& out, std::int64_t index, const std::s
     out.walks.push_back('\t');
     out.walks += std::to_string(loci);
     out.walks.push_back('\t');
-    append_walk_text(out.walks, walk, names);
+    append_walk_text(out.walks, full, names);
+    if (ctx.library != nullptr) {
+        std::string classes;
+        for (const Segment& node : full.segments) {
+            if (ctx.is_library(node)) {
+                const std::string& cls = (*ctx.element_info)[static_cast<std::size_t>(node.chrom - ctx.library_base)].cls;
+                classes += (classes.empty() ? "" : ",") + (cls.empty() ? std::string("other") : cls);
+                ++out.library_nodes;
+            }
+        }
+        out.walks += '\t' + (classes.empty() ? std::string(".") : classes);
+        for (const char edge : full.edges) {
+            if (edge == kEdgeLibrary) {
+                ++out.edges[static_cast<unsigned char>(edge)];
+            }
+        }
+    }
+    if (ctx.regions != nullptr) {
+        out.walks += in_region ? "\t1" : "\t0";
+    }
+    if (ctx.problem != nullptr) {
+        out.walks += in_problem ? "\t1" : "\t0";
+    }
     out.walks.push_back('\n');
     bool has_genomic = false;
     for (std::size_t i = 0; i < walk.edges.size(); ++i) {
@@ -647,38 +768,56 @@ void process_batch(const Context& ctx, const RawBatch& batch, BatchOutput& out) 
         scratch.reference = std::make_unique<ReferenceFasta>(o.reference);
     }
     scratch.site = std::make_unique<SiteTest>(scratch.reference.get(), *ctx.enzyme, o.site_tolerance);
-    const NameList& names = *batch.chrom_names;
+    const NameList& names = ctx.library_names != nullptr ? *ctx.library_names : *batch.chrom_names;
+    Context plain = ctx;  // the same run without the library
+    plain.library = nullptr;
     Walk walk;
+    Walk genomic;
+    const bool with_library = ctx.library != nullptr;
     if (o.input == WalkInput::HicMates) {
         Walk read1;
         Walk read2;
+        Walk plain1;
+        Walk plain2;
+        const auto mate_walk = [&](const Context& c, const BamRecord& r, const std::vector<std::int32_t>& tid_map,
+                                   Walk& into) {
+            into.segments.clear();
+            into.edges.clear();
+            if ((r.flag() & kUnmapped) == 0) {
+                record_walk(c, scratch, r, tid_map, names, into);
+            } else if (c.library != nullptr) {
+                unmapped_walk(c, scratch, r, into);
+            }
+        };
         for (std::size_t m = 0; m < batch.molecules; ++m) {
             const BamRecord& r1 = batch.records[2 * m];
             const BamRecord& r2 = batch.records[2 * m + 1];
-            read1.segments.clear();
-            read1.edges.clear();
-            read2.segments.clear();
-            read2.edges.clear();
-            if ((r1.flag() & kUnmapped) == 0) {
-                record_walk(ctx, scratch, r1, *ctx.tid_map1, names, read1);
-            }
-            if ((r2.flag() & kUnmapped) == 0) {
-                record_walk(ctx, scratch, r2, *ctx.tid_map2, names, read2);
-            }
+            mate_walk(ctx, r1, *ctx.tid_map1, read1);
+            mate_walk(ctx, r2, *ctx.tid_map2, read2);
             walk = join_mates(read1, read2, o.min_event);
-            emit(ctx, out, batch.first_index + static_cast<std::int64_t>(m), r1.qname(), walk, names);
+            if (with_library) {
+                mate_walk(plain, r1, *ctx.tid_map1, plain1);
+                mate_walk(plain, r2, *ctx.tid_map2, plain2);
+                genomic = join_mates(plain1, plain2, o.min_event);
+            }
+            emit(ctx, out, batch.first_index + static_cast<std::int64_t>(m), r1.qname(), walk,
+                 with_library ? genomic : walk, names);
         }
     } else if (o.input == WalkInput::LongReads) {
         for (std::size_t m = 0; m < batch.molecules; ++m) {
             record_walk(ctx, scratch, batch.records[m], *ctx.tid_map1, names, walk);
-            emit(ctx, out, batch.first_index + static_cast<std::int64_t>(m), batch.records[m].qname(), walk, names);
+            if (with_library) {
+                record_walk(plain, scratch, batch.records[m], *ctx.tid_map1, names, genomic);
+            }
+            emit(ctx, out, batch.first_index + static_cast<std::int64_t>(m), batch.records[m].qname(), walk,
+                 with_library ? genomic : walk, names);
         }
     } else {
         std::size_t begin = 0;
         for (std::size_t m = 0; m < batch.molecules; ++m) {
             const std::size_t end = batch.fragment_end[m];
             fragment_walk(ctx, scratch, batch.fragments.data() + begin, batch.fragments.data() + end, names, walk);
-            emit(ctx, out, batch.first_index + static_cast<std::int64_t>(m), batch.names[m], walk, names);
+            emit(ctx, out, batch.first_index + static_cast<std::int64_t>(m), batch.names[m], walk, walk, names);
             begin = end;
         }
     }
@@ -809,6 +948,78 @@ MoleculeWalkResult run_molecule_walks(const MoleculeWalkOptions& o) {
     }
     Context ctx{&o, &enzyme, o.input == WalkInput::HicMates || o.read_motif, chroms, map1.get(), map2.get()};
     ctx.matcher = matcher.get();
+
+    // Search modes and resources.
+    SelectedResources selected;
+    const SelectionRequest& wanted = o.selection;
+    if (!wanted.region_files.empty() || !wanted.problem_files.empty() || !wanted.resources.empty() ||
+        !wanted.species.empty() || !wanted.classify.empty()) {
+        std::vector<std::string> header_names;
+        std::vector<std::int64_t> header_lengths;
+        if (!source->header(header_names, header_lengths)) {
+            // Pore-C tables have no header: the names and lengths of the reference index
+            if (o.reference.empty()) {
+                fail("intervals and resources with --poreCTable need --reference (names and lengths of the chromosomes)");
+            }
+            ReferenceFasta indexed(o.reference);  // builds the .fai when it is missing
+            std::ifstream fai(o.reference + ".fai");
+            std::string line;
+            while (std::getline(fai, line)) {
+                const std::size_t first = line.find('\t');
+                const std::size_t second = line.find('\t', first + 1);
+                if (first == std::string::npos || second == std::string::npos) {
+                    continue;
+                }
+                header_names.push_back(line.substr(0, first));
+                header_lengths.push_back(std::atoll(line.substr(first + 1, second - first - 1).c_str()));
+            }
+        }
+        selected = select_resources(wanted, header_names, header_lengths);
+    }
+    if (o.region_min_support > 0 && !selected.has_regions) {
+        fail("--regionMinSupport needs intervals (--regionsFile or a region resource)");
+    }
+    std::unique_ptr<LibraryIndex> library;
+    std::vector<ElementInfo> element_info;
+    NameList library_names;
+    if (!o.libraries.empty() || !selected.sequences.empty() || !selected.classification.empty()) {
+        if (o.input == WalkInput::PoreCTable) {
+            fail("--library, sequence resources and --classify apply to BAM input");
+        }
+        std::vector<LibraryRecord> records;
+        for (const std::string& path : o.libraries) {
+            for (LibraryRecord& record : read_library_fasta(path)) {
+                records.push_back(std::move(record));
+            }
+        }
+        for (LibraryRecord& record : selected.sequences) {
+            records.push_back(std::move(record));
+        }
+        for (LibraryRecord& record : selected.classification) {
+            records.push_back(std::move(record));
+        }
+        if (records.empty()) {
+            fail("the library has no sequence");
+        }
+        library = std::make_unique<LibraryIndex>(o.library_kmer);
+        element_info = add_records(*library, records, selected.species);
+        library->finish();
+        library_names = *source->names();
+        for (std::size_t e = 0; e < library->elements(); ++e) {
+            library_names.push_back(library->name(static_cast<std::int32_t>(e)));
+        }
+        ctx.library = library.get();
+        ctx.element_info = &element_info;
+        ctx.library_names = &library_names;
+        ctx.library_base = static_cast<std::int32_t>(source->names()->size());
+    }
+    if (selected.has_regions) {
+        ctx.regions = &selected.regions;
+        ctx.restrict_regions = o.regions_mode != "relax";
+    }
+    if (selected.has_problem) {
+        ctx.problem = &selected.problem;
+    }
     // Only a Hi-C read pair or a long read BAM with --read-motif has a motif test.
     if (o.input == WalkInput::PoreCTable) {
         ctx.read_motif = false;
@@ -817,12 +1028,16 @@ MoleculeWalkResult run_molecule_walks(const MoleculeWalkOptions& o) {
     // The walks file is a sequence of gzip members: the header and one member per
     // batch, compressed by the worker that made the batch.
     text::TextWriter walks(o.out_prefix + ".walks.tsv.gz", false);
-    walks.write(text::gzip_member("molecule\tn_loci\twalk\n"));
+    walks.write(text::gzip_member(std::string("molecule\tn_loci\twalk") + (ctx.library != nullptr ? "\tlibrary_class" : "") +
+                                  (ctx.regions != nullptr ? "\tin_region" : "") +
+                                  (ctx.problem != nullptr ? "\tin_problem_region" : "") + "\n"));
 
     MoleculeWalkResult result;
     std::array<std::int64_t, 256> edge_totals{};
     std::int64_t trivial = 0;
     std::int64_t molecule_total = 0;
+    std::int64_t outside_total = 0;
+    std::int64_t library_total = 0;
     std::vector<JunctionObservation> observations;
     std::vector<ObsInfo> info;
     std::vector<KeptWalk> kept;
@@ -860,6 +1075,8 @@ MoleculeWalkResult run_molecule_walks(const MoleculeWalkOptions& o) {
         for (BatchOutput& out : outputs) {
             walks.write(out.walks);
             molecule_total += out.molecules;
+            outside_total += out.outside;
+            library_total += out.library_nodes;
             for (std::size_t e = 0; e < edge_totals.size(); ++e) {
                 edge_totals[e] += out.edges[e];
             }
@@ -923,6 +1140,12 @@ MoleculeWalkResult run_molecule_walks(const MoleculeWalkOptions& o) {
     if (trivial != 0) {
         result.counters["edge=_trivial"] = trivial;
     }
+    if (library_total != 0) {
+        result.counters["library_nodes"] = library_total;
+    }
+    if (outside_total != 0) {
+        result.counters["molecules_outside_regions"] = outside_total;
+    }
 
     // Junction clusters.
     LinkedClusters linked = cluster_junctions_single_linkage(observations, o.cluster_distance);
@@ -942,7 +1165,16 @@ MoleculeWalkResult run_molecule_walks(const MoleculeWalkOptions& o) {
     std::vector<std::string> junction_id(linked.clusters.size());
     for (std::size_t c = 0; c < linked.clusters.size(); ++c) {
         const std::int32_t support = linked.clusters[c].support_dedup;
-        if (support < o.min_support) {
+        std::int32_t threshold = o.min_support;
+        if (o.region_min_support > 0 && ctx.regions != nullptr) {
+            const Breakend& first = linked.clusters[c].junction.first;
+            const Breakend& second = linked.clusters[c].junction.second;
+            if (ctx.regions->contains(final_names[static_cast<std::size_t>(first.chrom)], first.pos) ||
+                ctx.regions->contains(final_names[static_cast<std::size_t>(second.chrom)], second.pos)) {
+                threshold = std::min(threshold, o.region_min_support);
+            }
+        }
+        if (support < threshold) {
             continue;
         }
         std::vector<std::int64_t> multi;
@@ -970,7 +1202,14 @@ MoleculeWalkResult run_molecule_walks(const MoleculeWalkOptions& o) {
             jt += std::to_string(loci) + ":" + std::to_string(count);
         }
     }
-    jt += "\nchrom1\tpos1\tside1\tchrom2\tpos2\tside2\ttype\tsupport_dedup\tsupport_reads\tgap\tpartners1\tpartners2\tid\tmultiway\n";
+    jt += "\nchrom1\tpos1\tside1\tchrom2\tpos2\tside2\ttype\tsupport_dedup\tsupport_reads\tgap\tpartners1\tpartners2\tid\tmultiway";
+    if (ctx.regions != nullptr) {
+        jt += "\tin_region";
+    }
+    if (ctx.problem != nullptr) {
+        jt += "\tin_problem_region";
+    }
+    jt += "\n";
     std::vector<Called> ordered = rows;
     std::stable_sort(ordered.begin(), ordered.end(),
                      [](const Called& a, const Called& b) { return a.support > b.support; });
@@ -983,7 +1222,19 @@ MoleculeWalkResult run_molecule_walks(const MoleculeWalkOptions& o) {
               junction_type_name(classify(c.junction)) + "\t" + std::to_string(row.support) + "\t" +
               std::to_string(c.support_reads) + "\t0\t" + std::to_string(c.partners_first) + "\t" +
               std::to_string(c.partners_second) + "\t" + junction_id[row.cluster] + "\t" +
-              std::to_string(row.multiway) + "\n";
+              std::to_string(row.multiway);
+        const auto flag = [&](const RegionSet* set) {
+            const std::string& n1 = final_names[static_cast<std::size_t>(c.junction.first.chrom)];
+            const std::string& n2 = final_names[static_cast<std::size_t>(c.junction.second.chrom)];
+            return set->contains(n1, c.junction.first.pos) || set->contains(n2, c.junction.second.pos) ? "\t1" : "\t0";
+        };
+        if (ctx.regions != nullptr) {
+            jt += flag(ctx.regions);
+        }
+        if (ctx.problem != nullptr) {
+            jt += flag(ctx.problem);
+        }
+        jt += "\n";
     }
 
     // Contacts of the rearranged allele and junction pairs on one molecule.
@@ -1104,6 +1355,7 @@ MoleculeWalkResult run_molecule_walks(const MoleculeWalkOptions& o) {
               std::to_string(m.second) + "\n";
     }
     result.pair_count = pair_keys.size();
+    result.messages = selected.messages;
     return result;
 }
 

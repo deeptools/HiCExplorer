@@ -6,6 +6,8 @@
 
 #include <cstdio>
 #include <cstdlib>
+#include <filesystem>
+#include <algorithm>
 #include <fstream>
 #include <map>
 #include <set>
@@ -18,6 +20,7 @@
 
 #include "hicx/matrix_cnv.hpp"
 #include "hicx/matrix_sv.hpp"
+#include "hicx/sv/resources.hpp"
 #include "sv_fixture.hpp"
 
 namespace {
@@ -537,4 +540,281 @@ TEST_CASE("hicMatrixSV reports the copy-number segments and the steps at the bre
     o.cnv = false;
     const hicx::matrixsv::Result off = hicx::matrixsv::run(o);
     CHECK(off.copy_ratio.empty());
+}
+
+// ---------------------------------------------------------------------------------------------
+// Search modes and resources (docs/sv_resources_spec.md, section 6).
+
+namespace {
+
+// The table without one column (found in the header line).
+std::string without_column(const std::string& tsv, const std::string& column) {
+    std::istringstream in(tsv);
+    std::string line, out;
+    std::size_t drop = static_cast<std::size_t>(-1);
+    while (std::getline(in, line)) {
+        if (line.empty() || line[0] == '#') {
+            out += line + "\n";
+            continue;
+        }
+        std::vector<std::string> f;
+        std::istringstream ls(line);
+        std::string cell;
+        while (std::getline(ls, cell, '\t')) f.push_back(cell);
+        if (drop == static_cast<std::size_t>(-1)) {
+            for (std::size_t k = 0; k < f.size(); ++k) {
+                if (f[k] == column) drop = k;
+            }
+        }
+        std::string joined;
+        for (std::size_t k = 0; k < f.size(); ++k) {
+            if (k != drop) joined += (joined.empty() ? "" : "\t") + f[k];
+        }
+        out += joined + "\n";
+    }
+    return out;
+}
+
+bool has_column(const Table& t, const std::string& name) {
+    return std::find(t.header.begin(), t.header.end(), name) != t.header.end();
+}
+
+std::string body(const std::string& tsv) {
+    std::istringstream in(tsv);
+    std::string line, out;
+    while (std::getline(in, line)) {
+        if (line.empty() || line[0] != '#') out += line + "\n";
+    }
+    return out;
+}
+
+std::string breakends(const std::map<std::string, std::string>& r) {
+    return r.at("chrom1") + ":" + r.at("pos1") + ":" + r.at("side1") + "-" + r.at("chrom2") + ":" + r.at("pos2") + ":" + r.at("side2");
+}
+
+// recip1 and recip2 have their chrA breakends at 10.25 Mb: an interval around it
+std::string interval_bed(const std::string& name) { return write_text(name, "chrA\t10000000\t10500000\n"); }
+
+hicx::matrixsv::Options resource_options(const std::string& prefix) {
+    hicx::matrixsv::Options o = base_options(prefix);
+    o.cnv = false;
+    return o;
+}
+
+}  // namespace
+
+TEST_CASE("hicMatrixSV without resource options has no new column and no new comment") {
+    make_fixtures();
+    hicx::matrixsv::Options o = resource_options(kDir + "/sv_events");
+    const hicx::matrixsv::Result r = hicx::matrixsv::run(o);
+    const Table t = parse(r.tsv);
+    for (const std::string& name : t.header) {
+        CHECK(name != "in_region");
+        CHECK(name != "in_problem_region");
+    }
+    CHECK(r.tsv.find("# regions:") == std::string::npos);
+    CHECK_FALSE(r.has_regions);
+    CHECK(r.messages.empty());
+}
+
+TEST_CASE("hicMatrixSV restrict mode keeps the matrix-only candidates with a breakend in an interval") {
+    make_fixtures();
+    hicx::matrixsv::Options o = resource_options(kDir + "/sv_events");
+    const Table all = parse(hicx::matrixsv::run(o).tsv);
+    REQUIRE(all.rows.size() == 6);
+    o.selection.region_files = {interval_bed("sv_region.bed")};
+    const hicx::matrixsv::Result restricted = hicx::matrixsv::run(o);
+    const Table t = parse(restricted.tsv);
+    CHECK(has_column(t, "in_region"));
+    CHECK_FALSE(has_column(t, "in_problem_region"));
+    // the subset of the unrestricted rows with a chrA breakend in [10.0, 10.5) Mb
+    std::set<std::string> expected;
+    for (const auto& r : all.rows) {
+        const auto in = [](const std::string& chrom, const std::string& pos) {
+            return chrom == "chrA" && std::stoll(pos) >= 10000000 && std::stoll(pos) < 10500000;
+        };
+        if (in(r.at("chrom1"), r.at("pos1")) || in(r.at("chrom2"), r.at("pos2"))) expected.insert(breakends(r));
+    }
+    REQUIRE(expected.size() == 2);
+    std::set<std::string> got;
+    for (const auto& r : t.rows) {
+        got.insert(breakends(r));
+        CHECK(r.at("in_region") == "1");
+    }
+    CHECK(got == expected);
+    CHECK(restricted.outside_regions >= 4);  // candidates before the final filters
+    CHECK(restricted.tsv.find("# regions: mode=restrict intervals=1") != std::string::npos);
+    // a BED file and the same intervals as a second file are the same set
+    hicx::matrixsv::Options two = o;
+    two.selection.region_files = {interval_bed("sv_region.bed"), interval_bed("sv_region2.bed")};
+    CHECK(body(hicx::matrixsv::run(two).tsv) == body(restricted.tsv));
+}
+
+TEST_CASE("hicMatrixSV relax mode changes no value and flags the events in an interval") {
+    make_fixtures();
+    hicx::matrixsv::Options o = resource_options(kDir + "/sv_events");
+    o.junctions = write_text("sv_junctions.tsv", junction_text());
+    const hicx::matrixsv::Result plain = hicx::matrixsv::run(o);
+    o.selection.region_files = {interval_bed("sv_region.bed")};
+    o.regions_mode = "relax";
+    const hicx::matrixsv::Result relaxed = hicx::matrixsv::run(o);
+    CHECK(body(without_column(relaxed.tsv, "in_region")) == body(plain.tsv));
+    const Table t = parse(relaxed.tsv);
+    std::size_t flagged = 0;
+    for (const auto& r : t.rows) {
+        const bool inside = (r.at("chrom1") == "chrA" && std::stoll(r.at("pos1")) >= 10000000 && std::stoll(r.at("pos1")) < 10500000) ||
+                            (r.at("chrom2") == "chrA" && std::stoll(r.at("pos2")) >= 10000000 && std::stoll(r.at("pos2")) < 10500000);
+        CHECK(r.at("in_region") == (inside ? "1" : "0"));
+        flagged += inside ? 1 : 0;
+    }
+    CHECK(flagged >= 2);
+    CHECK(relaxed.outside_regions == 0);
+}
+
+TEST_CASE("hicMatrixSV restrict mode scores only the read junctions with a breakend in an interval") {
+    make_fixtures();
+    const auto ev = svfixture::events();
+    const std::string head = std::string(kJunctionHeader);
+    std::string text = head;
+    text += junction_line("chrA", svfixture::pos_of(ev[0].a), 'L', "chrB", svfixture::pos_of(ev[0].b), 'R', "in_region", 5);
+    text += junction_line("chrA", svfixture::pos_of(ev[3].a), 'L', "chrA", svfixture::pos_of(ev[3].b), 'R', "outside", 5);
+    // the weak junction of recip2: support 2
+    text += junction_line("chrA", svfixture::pos_of(ev[1].a), 'R', "chrB", svfixture::pos_of(ev[1].b), 'L', "weak_in_region", 2);
+    hicx::matrixsv::Options o = resource_options(kDir + "/sv_events");
+    o.detect = false;
+    o.min_support = 3;
+    o.junctions = write_text("sv_resj.tsv", text);
+    CHECK(hicx::matrixsv::run(o).read_junctions == 3);
+    const hicx::matrixsv::Result unrestricted = hicx::matrixsv::run(o);
+    CHECK(unrestricted.skipped_junctions == 1);
+    CHECK(parse(unrestricted.tsv).rows.size() == 2);
+
+    o.selection.region_files = {interval_bed("sv_region.bed")};
+    const hicx::matrixsv::Result restricted = hicx::matrixsv::run(o);
+    const Table t = parse(restricted.tsv);
+    REQUIRE(t.rows.size() == 1);
+    CHECK(t.rows[0].at("type") == "in_region");
+    CHECK(restricted.skipped_junctions == 2);
+    CHECK(restricted.outside_regions == 1);
+
+    // --regionMinSupport lets the weak junction of the interval in, and only that one
+    o.region_min_support = 2;
+    const Table lowered = parse(hicx::matrixsv::run(o).tsv);
+    REQUIRE(lowered.rows.size() == 2);
+    std::set<std::string> types;
+    for (const auto& r : lowered.rows) types.insert(r.at("type"));
+    CHECK(types == std::set<std::string>{"in_region", "weak_in_region"});
+    // in relax mode the junction outside is scored too
+    o.regions_mode = "relax";
+    CHECK(parse(hicx::matrixsv::run(o).tsv).rows.size() == 3);
+}
+
+TEST_CASE("hicMatrixSV problem regions act as the panel of normals, add or replace it") {
+    make_fixtures();
+    const auto ev = svfixture::events();
+    hicx::matrixsv::Options o = resource_options(kDir + "/sv_events");
+    o.junctions = write_text("sv_junctions.tsv", junction_text());
+    const Table plain = parse(hicx::matrixsv::run(o).tsv);
+    // the problem region lies on the chrC breakend of the inversions
+    o.selection.problem_files = {write_text("sv_problem.bed", "chrC\t7400000\t7600000\n")};
+    const hicx::matrixsv::Result marked = hicx::matrixsv::run(o);
+    const Table t = parse(marked.tsv);
+    CHECK(has_column(t, "in_problem_region"));
+    CHECK(marked.in_problem > 0);
+    std::size_t problems = 0;
+    for (const auto& r : t.rows) {
+        if (r.at("in_problem_region") == "1") {
+            ++problems;
+            CHECK(r.at("artefact_blacklist") == "yes");
+            CHECK(r.at("status_50000") == "blacklisted");
+        } else {
+            CHECK(r.at("artefact_blacklist") == "no");
+        }
+    }
+    CHECK(problems == marked.in_problem);
+    // a table without intervals has no in_region column
+    for (const std::string& name : t.header) CHECK(name != "in_region");
+    // dropping removes the rows
+    o.drop_problem_regions = true;
+    const Table dropped = parse(hicx::matrixsv::run(o).tsv);
+    CHECK(dropped.rows.size() == t.rows.size() - problems);
+    for (const auto& r : dropped.rows) CHECK(r.at("in_problem_region") == "0");
+    o.drop_problem_regions = false;
+
+    // an exclusion BEDPE on recip1; add: both act, replace: only the problem regions
+    const std::int64_t pa = svfixture::pos_of(ev[0].a), pb = svfixture::pos_of(ev[0].b);
+    o.exclude_junctions = write_text("sv_blacklist.bedpe",
+        "chrA\t" + std::to_string(pa) + "\t" + std::to_string(pa + 1) + "\tchrB\t" + std::to_string(pb) + "\t" + std::to_string(pb + 1) + "\tn\t1\t.\t.\n");
+    const auto flagged = [](const Table& table) {
+        std::size_t n = 0;
+        for (const auto& r : table.rows) n += r.at("artefact_blacklist") == "yes" ? 1 : 0;
+        return n;
+    };
+    const std::size_t only_exclusion = [&] {
+        hicx::matrixsv::Options p = o;
+        p.selection.problem_files.clear();
+        return flagged(parse(hicx::matrixsv::run(p).tsv));
+    }();
+    CHECK(only_exclusion > 0);
+    const std::size_t added = flagged(parse(hicx::matrixsv::run(o).tsv));
+    CHECK(added >= std::max(only_exclusion, problems));
+    CHECK(added <= only_exclusion + problems);
+    o.problem_mode = "replace";
+    CHECK(flagged(parse(hicx::matrixsv::run(o).tsv)) == problems);
+    CHECK(plain.rows.size() >= t.rows.size());
+}
+
+TEST_CASE("hicMatrixSV with resources gives the same output for any number of threads") {
+    make_fixtures();
+    hicx::matrixsv::Options o = resource_options(kDir + "/sv_events");
+    o.junctions = write_text("sv_junctions.tsv", junction_text());
+    o.selection.region_files = {interval_bed("sv_region.bed")};
+    o.selection.problem_files = {write_text("sv_problem.bed", "chrC\t7400000\t7600000\n")};
+    o.threads = 1;
+    const hicx::matrixsv::Result one = hicx::matrixsv::run(o);
+    o.threads = 7;
+    const hicx::matrixsv::Result seven = hicx::matrixsv::run(o);
+    CHECK(one.tsv == seven.tsv);
+    CHECK(one.bedpe == seven.bedpe);
+}
+
+TEST_CASE("hicMatrixSV resource names come from a manifest, wrong files fail") {
+    make_fixtures();
+    namespace fs = std::filesystem;
+    const std::string dir = kDir + "/sv_resdir";
+    fs::remove_all(dir);
+    fs::create_directories(dir + "/hg19");
+    std::ofstream(dir + "/hg19/hot.bed") << "chrA\t10000000\t10500000\n";
+    std::ofstream(dir + "/hg19/bad.bed") << "chrC\t7400000\t7600000\n";
+    const auto row = [&](const std::string& name, const std::string& role) {
+        return name + "\thg19\tregions\t" + role + "\t-\thg19/" + name + ".bed\ttest\t-\tCC0\tsha256:" +
+               hicx::sv::sha256_file_hex(dir + "/hg19/" + name + ".bed") + "\n";
+    };
+    std::ofstream(dir + "/manifest.tsv") << "name\tbuild\ttype\tclass\tspecies\tfile\tsource\taccession\tlicence\tchecksum\n"
+                                         << row("hot", "-") << row("bad", "problem");
+    hicx::matrixsv::Options o = resource_options(kDir + "/sv_events");
+    o.selection.resource_dir = dir;
+    o.selection.resources = {"hg19:hot"};
+    const hicx::matrixsv::Result by_name = hicx::matrixsv::run(o);
+    hicx::matrixsv::Options file = resource_options(kDir + "/sv_events");
+    file.selection.region_files = {dir + "/hg19/hot.bed"};
+    CHECK(body(by_name.tsv) == body(hicx::matrixsv::run(file).tsv));
+    CHECK_FALSE(by_name.messages.empty());
+    // a resource of the role problem is a problem region
+    o.selection.resources = {"hg19:hot,bad"};
+    const hicx::matrixsv::Result both = hicx::matrixsv::run(o);
+    CHECK(both.has_regions);
+    CHECK(both.has_problem);
+    // unknown name, wrong naming, missing intervals for --regionMinSupport, drop without problem regions
+    o.selection.resources = {"hg19:nothing"};
+    CHECK_THROWS_WITH_AS(hicx::matrixsv::run(o), doctest::Contains("available"), std::runtime_error);
+    o.selection.resources.clear();
+    o.selection.region_files = {write_text("sv_naming.bed", "1\t100\t200\n")};
+    CHECK_THROWS_WITH_AS(hicx::matrixsv::run(o), doctest::Contains("wrong chromosome naming"), std::runtime_error);
+    o.selection.region_files.clear();
+    o.region_min_support = 2;
+    CHECK_THROWS_WITH_AS(hicx::matrixsv::run(o), doctest::Contains("needs intervals"), std::runtime_error);
+    o.region_min_support = 0;
+    o.drop_problem_regions = true;
+    CHECK_THROWS_WITH_AS(hicx::matrixsv::run(o), doctest::Contains("needs problem regions"), std::runtime_error);
 }

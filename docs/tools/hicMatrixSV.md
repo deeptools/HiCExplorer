@@ -16,7 +16,14 @@ usage: hicMatrixSV --matrix MATRIX [MATRIX ...] --outFileName OUTFILENAME
                    [--discoveryResolutions N [N ...]] [--discoveryProposalZ Z]
                    [--cnv] [--cnvResolution BP] [--cnvPenalty X] [--cnvMinStep X] [--cnvMinBins N]
                    [--cnvMinZ Z] [--cnvGainLog2 X] [--cnvRescueCoverage X] [--cnvAnchored]
-                   [--outCopyRatio FILE] [--threads INT] [--help] [--version]
+                   [--outCopyRatio FILE]
+                   [--regionMinSupport N] [--problemMode {add,replace}] [--dropProblemRegions]
+                   [--regionsFile REGIONSFILE [REGIONSFILE ...]]
+                   [--resources RESOURCES [RESOURCES ...]]
+                   [--problemFile PROBLEMFILE [PROBLEMFILE ...]]
+                   [--resourceDir RESOURCEDIR] [--regionsMode {restrict,relax}]
+                   [--species SPECIES]
+                   [--threads INT] [--help] [--version]
 ```
 
 `hicMatrixSV` scores junctions from read-level calling against the balanced contact matrix and detects structural
@@ -292,3 +299,19 @@ rearranged K562 genome the layer proposes several hundred boundary pairs and non
 the coverage of such a genome has many steps, and the corner test at 10 kb does not separate them. The layer is
 therefore off by default and switched on with `--cnv`; the numbers above for U-937 and MOLM-13 are with `--cnv`. The layers do not recover the chr15 cluster of U-937, whose breakends are not
 steps of the coverage.
+
+## Search modes and resources
+
+The default scores every read junction and scans the whole genome. With the options of this section (specification: `docs/sv_resources_spec.md`) known regions restrict the search, or known problem regions are excluded. With none of them the output is byte-identical to the one without them: no column, no comment line and no counter is added.
+
+| Option | Meaning |
+|---|---|
+| `--regionsFile BED [BED ...]` | Intervals (0-based, half open). The chromosome names and lengths are checked against the first matrix; a wrong naming or genome build is an error. |
+| `--resources [BUILD:]NAME[,NAME ...]` | Region resources of the manifest of the resource folder (for example `hg38:fusion_breakpoints`), used as `--regionsFile`; resources of the role `problem` are problem regions. `--resourceDir` or the environment variable `HICX_SV_RESOURCES` select the folder. The checksum of every file is verified. |
+| `--regionsMode {restrict,relax}` | `restrict` (default with intervals): only read junctions and matrix-only candidates with a breakend in an interval are scored and reported. `relax`: all of them, the intervals only set the column `in_region` and `--regionMinSupport`. |
+| `--regionMinSupport N` | A read junction with a breakend in an interval needs the smaller of `--minSupport` and N (default 0: the same threshold inside and outside). |
+| `--problemFile BED [BED ...]` | Problem regions (low mappability, segmental duplications, blacklists). The events with a breakend in them are artefacts like the entries of `--excludeJunctions`: `artefact_blacklist` = `yes`, status `blacklisted`, never `supported`; a matrix-only candidate in them is dropped. |
+| `--problemMode {add,replace}` | `add` (default): problem regions and `--excludeJunctions` act together. `replace`: the problem regions are used instead of `--excludeJunctions`. |
+| `--dropProblemRegions` | Remove the events in problem regions instead of marking them. |
+
+A breakend is in a region when its bin of the finest resolution overlaps it. Intervals add the column `in_region` and problem regions the column `in_problem_region` (1 or 0), after `cn_step2`, only when the option is given; a line `# regions:` records the mode and the counts. In restrict mode the scans of the matrix are not restricted, because the null of the detection is calibrated over all corners of the genome: the matrix-only candidates are the subset of the unrestricted ones with a breakend in an interval. The scored junctions are only the ones in an interval, so the Benjamini-Hochberg q of a row is taken over fewer rows. The output does not depend on the number of threads.

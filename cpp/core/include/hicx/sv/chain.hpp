@@ -26,6 +26,8 @@
 #include <string>
 #include <vector>
 
+#include "hicx/sv/resources.hpp"
+
 namespace hicx::sv {
 
 struct ChainOptions {
@@ -38,6 +40,12 @@ struct ChainOptions {
     std::int64_t min_contacts = 5;
     double min_expected = 0.25;
     unsigned int threads = 1;
+    // Search modes and resources (docs/sv_resources_spec.md section 6); all empty: the default run.
+    // restrict: a chain is kept (with its links) when one of its calls has a breakend in an interval;
+    // relax: all chains, the column in_region marks them.
+    SelectionRequest selection;           // --regionsFile, --problemFile, --resources, --resourceDir, --species
+    std::string regions_mode = "restrict";
+    std::int32_t region_min_support = 0;  // > 0: min_support and min_contacts are min(value, this) for a call with a breakend in an interval
 };
 
 struct ChainResult {
@@ -47,6 +55,10 @@ struct ChainResult {
     std::size_t candidates = 0;
     std::size_t links = 0;
     std::size_t chains = 0;
+    bool region_column = false;
+    bool problem_column = false;
+    std::size_t chains_outside = 0;      // restrict: chains that were left out
+    std::vector<std::string> messages;   // log lines of the resource selection
 };
 
 [[nodiscard]] ChainResult chain_junctions(const ChainOptions& options);

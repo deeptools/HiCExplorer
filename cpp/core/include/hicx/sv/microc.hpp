@@ -95,6 +95,9 @@ struct MicrocOptions {
     bool keep_ligation = false;     // also report calls classified as ligation
     std::int32_t min_support = 2;
     std::int32_t cluster_distance = 10;
+    // --regionMinSupport: the threshold (min_support, min_exact) of a call whose breakends are given; empty: the
+    // threshold itself.
+    std::function<std::int32_t(std::int32_t threshold, const Breakend& first, const Breakend& second)> lower;
     // Optional contact density hint (--matrix): the number of split molecules expected between the two
     // windows from the contact matrix. The window count of a call is the larger of the observed one and the hint,
     // so that a sparse window does not make a recurrence look significant. Called from one thread.

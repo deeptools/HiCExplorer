@@ -446,7 +446,8 @@ std::int64_t to_int(const std::string& text, const std::string& path) {
 
 }  // namespace
 
-std::vector<HaplotypeEvent> junction_events(const std::string& path, std::int32_t min_support, std::int32_t top) {
+std::vector<HaplotypeEvent> junction_events(const std::string& path, std::int32_t min_support, std::int32_t top,
+                                            const RegionSet* regions, std::int32_t lowered_support) {
     std::vector<HaplotypeEvent> events;
     text::LineReader lines(path);
     std::string line;
@@ -459,7 +460,12 @@ std::vector<HaplotypeEvent> junction_events(const std::string& path, std::int32_
         if (f.size() < 8) {
             throw std::runtime_error("junction table '" + path + "': a line has fewer than 8 columns");
         }
-        if (to_int(f[7], path) < min_support) {
+        std::int32_t threshold = min_support;
+        if (regions != nullptr && lowered_support > 0 &&
+            (regions->contains(f[0], to_int(f[1], path)) || regions->contains(f[3], to_int(f[4], path)))) {
+            threshold = std::min(threshold, lowered_support);
+        }
+        if (to_int(f[7], path) < threshold) {
             continue;
         }
         ++n;
@@ -518,13 +524,49 @@ std::vector<HaplotypeEvent> vcf_events(const std::string& path) {
 
 HaplotypeResult assign_haplotypes(const HaplotypeOptions& options) {
     PhasedSites phased = PhasedSites::load(options.phased_vcf);
+    std::vector<std::string> references;
+    SelectedResources selected;
+    {
+        BamReader header(options.bam);
+        header.load_index();
+        references = header.references();
+        const SelectionRequest& wanted = options.selection;
+        if (!wanted.region_files.empty() || !wanted.problem_files.empty() || !wanted.resources.empty() ||
+            !wanted.species.empty()) {
+            selected = select_resources(wanted, header.references(), header.lengths());
+        }
+    }
+    if (options.region_min_support > 0 && !selected.has_regions) {
+        throw std::runtime_error("--regionMinSupport needs intervals (--regionsFile or a region resource)");
+    }
+    if (!selected.sequences.empty() || !selected.classification.empty()) {
+        throw std::runtime_error("hicSVHaplotype takes region resources only; a sequence resource was given");
+    }
     std::vector<HaplotypeEvent> events;
     if (!options.junctions.empty()) {
-        events = junction_events(options.junctions, options.min_support, options.top);
+        events = junction_events(options.junctions, options.min_support, options.top,
+                                 selected.has_regions ? &selected.regions : nullptr, options.region_min_support);
     }
     if (!options.events_vcf.empty()) {
         std::vector<HaplotypeEvent> more = vcf_events(options.events_vcf);
         events.insert(events.end(), std::make_move_iterator(more.begin()), std::make_move_iterator(more.end()));
+    }
+    std::size_t skipped_outside = 0;
+    if (selected.has_regions || selected.has_problem) {
+        const auto hit = [](const RegionSet& set, const HaplotypeEvent& ev) {
+            return set.contains(ev.chrom, ev.pos) || (ev.has_partner && set.contains(ev.partner_chrom, ev.partner_pos));
+        };
+        std::vector<HaplotypeEvent> kept;
+        for (HaplotypeEvent& ev : events) {
+            ev.in_region = selected.has_regions && hit(selected.regions, ev);
+            ev.in_problem = selected.has_problem && hit(selected.problem, ev);
+            if (selected.has_regions && options.regions_mode != "relax" && !ev.in_region) {
+                ++skipped_outside;
+                continue;
+            }
+            kept.push_back(std::move(ev));
+        }
+        events = std::move(kept);
     }
     if (options.holdout) {
         for (const HaplotypeEvent& ev : events) {
@@ -534,19 +576,22 @@ HaplotypeResult assign_haplotypes(const HaplotypeOptions& options) {
     Shared shared;
     shared.options = &options;
     shared.phased = &phased;
-    {
-        BamReader header(options.bam);
-        header.load_index();
-        shared.references = header.references();
-    }
+    shared.references = std::move(references);
     shared.sites = phased.by_tid(shared.references);
 
     HaplotypeResult result;
     result.min_votes = options.min_votes;
     result.skipped_genotypes = phased.skipped();
+    result.region_column = selected.has_regions;
+    result.problem_column = selected.has_problem;
+    result.skipped_outside = skipped_outside;
+    result.messages = selected.messages;
     result.rows.resize(events.size());
-    parallel_for(events.size(), std::max(1U, options.threads),
-                 [&](std::size_t i) { result.rows[i] = assess(shared, events[i]); });
+    parallel_for(events.size(), std::max(1U, options.threads), [&](std::size_t i) {
+        result.rows[i] = assess(shared, events[i]);
+        result.rows[i].in_region = events[i].in_region;
+        result.rows[i].in_problem = events[i].in_problem;
+    });
     release_thread_bam_reader();
     return result;
 }
@@ -554,14 +599,28 @@ HaplotypeResult assign_haplotypes(const HaplotypeOptions& options) {
 std::string format_haplotype_table(const HaplotypeResult& result) {
     std::string out =
         "id\tchrom\tpos\tkind\talt_reads\tref_reads\tblock\talt_h1\talt_h2\talt_far\tp\thap\tref_h1\tref_h2\t"
-        "ref_consistent\tcontact_pairs\tct_h1\tct_h2\n";
+        "ref_consistent\tcontact_pairs\tct_h1\tct_h2";
+    if (result.region_column) {
+        out += "\tin_region";
+    }
+    if (result.problem_column) {
+        out += "\tin_problem_region";
+    }
+    out += '\n';
     const auto block_text = [](const HaplotypeRow& r) { return r.block ? std::to_string(*r.block) : std::string("NA"); };
     for (const HaplotypeRow& r : result.rows) {
         out += r.id + '\t' + r.chrom + '\t' + std::to_string(r.pos) + '\t' + r.kind + '\t' + std::to_string(r.alt_reads) +
                '\t' + std::to_string(r.ref_reads) + '\t' + block_text(r) + '\t' + std::to_string(r.alt_h1) + '\t' +
                std::to_string(r.alt_h2) + '\t' + std::to_string(r.alt_far) + '\t' + r.p + '\t' + r.hap + '\t' +
                std::to_string(r.ref_h1) + '\t' + std::to_string(r.ref_h2) + '\t' + r.ref_consistent + '\t' +
-               std::to_string(r.contact_pairs) + '\t' + std::to_string(r.ct_h1) + '\t' + std::to_string(r.ct_h2) + '\n';
+               std::to_string(r.contact_pairs) + '\t' + std::to_string(r.ct_h1) + '\t' + std::to_string(r.ct_h2);
+        if (result.region_column) {
+            out += r.in_region ? "\t1" : "\t0";
+        }
+        if (result.problem_column) {
+            out += r.in_problem ? "\t1" : "\t0";
+        }
+        out += '\n';
     }
     out += "\n#cis/trans\tevent1\tevent2\tblock\trelation\n";
     std::vector<const HaplotypeRow*> ok;

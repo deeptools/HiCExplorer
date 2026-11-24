@@ -1670,6 +1670,8 @@ struct Row {
     bool cnv_only = false;   // proposed by the copy-number layer alone
     bool amplified = false;  // both breakends keep a copy-number gain: no decay is asked
     int64_t disc_res = 0;    // resolution of the discovery; 0: a read junction
+    bool in_region = false;  // a breakend lies in an interval (only reported with intervals)
+    bool in_problem = false; // a breakend lies in a problem region (only reported with problem regions)
 };
 
 std::string num(double v, const char* fmt) {
@@ -1774,6 +1776,42 @@ Result run(const Options& options) {
         load_resolution(cfg.res[k], options, threads, cfg.chroms);
         log("expected values of resolution " + std::to_string(cfg.res[k].res));
     }
+    // Search modes and resources: intervals and problem regions against the header of the matrix.
+    sv::SelectedResources selected;
+    {
+        const sv::SelectionRequest& wanted = options.selection;
+        if (!wanted.region_files.empty() || !wanted.problem_files.empty() || !wanted.resources.empty()) {
+            std::vector<int64_t> lengths;
+            for (size_t c = 0; c < cfg.chroms.size(); ++c) lengths.push_back(cfg.res.front().length(c));
+            selected = sv::select_resources(wanted, cfg.chroms, lengths);
+            if (!selected.sequences.empty()) fail("sequence resources are not used by hicMatrixSV");
+        }
+        if (options.region_min_support > 0 && !selected.has_regions) {
+            fail("--regionMinSupport needs intervals (--regionsFile or a region resource)");
+        }
+        if (options.problem_mode != "add" && options.problem_mode != "replace") fail("--problemMode must be add or replace");
+        if (options.drop_problem_regions && !selected.has_problem) {
+            fail("--dropProblemRegions needs problem regions (--problemFile or a resource of the role problem)");
+        }
+    }
+    const bool has_regions = selected.has_regions;
+    const bool has_problem = selected.has_problem;
+    const bool restrict_to_regions = has_regions && options.regions_mode != "relax";
+    // A breakend is in a set when its bin of the finest resolution overlaps an interval.
+    const auto bin_in = [&](const sv::RegionSet& set, int chrom, int64_t pos) {
+        if (chrom < 0 || static_cast<size_t>(chrom) >= cfg.chroms.size()) return false;
+        const int64_t bin = cfg.res.front().res;
+        const int64_t begin = std::max<int64_t>(0, pos) / bin * bin;
+        return set.overlaps(cfg.chroms[static_cast<size_t>(chrom)], begin, begin + bin);
+    };
+    const auto pair_in = [&](const sv::RegionSet& set, int c1, int64_t p1, int c2, int64_t p2) {
+        return bin_in(set, c1, p1) || bin_in(set, c2, p2);
+    };
+    Result result;
+    result.messages = selected.messages;
+    result.has_regions = has_regions;
+    result.has_problem = has_problem;
+
     for (size_t k = 0; k < cfg.res.size(); ++k) {
         cfg.res[k].n = options.quadrant_bins > 0 ? static_cast<int>(options.quadrant_bins)
                                                  : (k + 1 == cfg.res.size() && cfg.res.size() > 1 ? 5
@@ -1787,7 +1825,6 @@ Result run(const Options& options) {
     const Resolution& coarse = cfg.res.back();
     const Resolution& fine = cfg.res.front();
 
-    Result result;
     const auto set_defaults = [&](Resolution& rd) {
         rd.n = options.quadrant_bins > 0 ? static_cast<int>(options.quadrant_bins) : 10;
         rd.k = options.exclude_corner_bp <= 0 ? 0
@@ -1874,7 +1911,22 @@ Result run(const Options& options) {
     };
     std::vector<ReadJ> reads;
     for (const Junction& j : table.junctions) {
-        reads.push_back({&j, chrom_index(cfg, j.chrom1), chrom_index(cfg, j.chrom2), j.support >= options.min_support});
+        const int c1 = chrom_index(cfg, j.chrom1), c2 = chrom_index(cfg, j.chrom2);
+        bool scored = true;
+        if (has_regions) {
+            const bool inside = pair_in(selected.regions, c1, j.pos1, c2, j.pos2);
+            const int64_t threshold = (options.region_min_support > 0 && inside)
+                                          ? std::min(options.min_support, options.region_min_support)
+                                          : options.min_support;
+            scored = j.support >= threshold;
+            if (restrict_to_regions && !inside) {
+                if (scored) ++result.outside_regions;
+                scored = false;
+            }
+        } else {
+            scored = j.support >= options.min_support;
+        }
+        reads.push_back({&j, c1, c2, scored});
     }
     std::vector<Row> rows;
     std::vector<size_t> row_of_read(reads.size(), static_cast<size_t>(-1));
@@ -1942,6 +1994,15 @@ Result run(const Options& options) {
         }
         // (candidates that no scan of the matrix and no copy-number layer reached keep their flags)
         merge_candidates(candidates, coarse.res, static_cast<int64_t>(coarse.n) * coarse.res, 2 * fine.res);
+        if (restrict_to_regions) {
+            // The scans calibrate their null over all corners of the genome, so they are not restricted: the candidates
+            // are the subset of the unrestricted ones with a breakend in an interval.
+            const size_t before = candidates.size();
+            candidates.erase(std::remove_if(candidates.begin(), candidates.end(),
+                                            [&](const Candidate& c) { return !pair_in(selected.regions, c.ca, c.pos_a, c.cb, c.pos_b); }),
+                             candidates.end());
+            result.outside_regions += before - candidates.size();
+        }
     }
 
     // Merge: a candidate that matches a read junction of enough support belongs to it.
@@ -1997,7 +2058,20 @@ Result run(const Options& options) {
 
     // The panel of normals: a row whose two breakends are both within --matchTolerance coarse bins of an
     // entry is an artefact and is never supported.
-    if (!options.exclude_junctions.empty()) {
+    if (has_regions || has_problem) {
+        for (Row& r : rows) {
+            if (has_regions) r.in_region = pair_in(selected.regions, r.c1, r.pos1, r.c2, r.pos2);
+            if (has_problem) r.in_problem = pair_in(selected.problem, r.c1, r.pos1, r.c2, r.pos2);
+        }
+    }
+    // Problem regions are an exclusion input like the panel of normals: their events are artefacts. --problemMode
+    // replace uses them instead of --excludeJunctions.
+    if (has_problem) {
+        for (Row& r : rows) {
+            if (r.in_problem) r.blacklisted = true;
+        }
+    }
+    if (!options.exclude_junctions.empty() && !(has_problem && options.problem_mode == "replace")) {
         struct Entry {
             int c1, c2;
             int64_t lo1, hi1, lo2, hi2;
@@ -2123,6 +2197,12 @@ Result run(const Options& options) {
                                          (r.scores.front().status != "supported" || (r.proposal && !coarse_step(r)));
                               }),
                rows.end());
+    if (has_problem) {
+        for (const Row& r : rows) result.in_problem += r.in_problem ? 1 : 0;
+        if (options.drop_problem_regions) {
+            rows.erase(std::remove_if(rows.begin(), rows.end(), [](const Row& r) { return r.in_problem; }), rows.end());
+        }
+    }
     for (Row& r : rows) {
         if (r.layer.empty()) {
             const bool supported = std::any_of(r.scores.begin(), r.scores.end(),
@@ -2267,6 +2347,12 @@ Result run(const Options& options) {
                   static_cast<long long>(cfg.cn.has_value() ? cfg.cn->res : 0), options.cnv_penalty, options.cnv_min_step,
                   static_cast<long long>(options.cnv_min_bins), options.cnv_gain_log2);
     out += thr;
+    if (has_regions || has_problem) {
+        out += "# regions: mode=" + std::string(has_regions ? options.regions_mode : "none") + " intervals=" +
+               std::to_string(selected.regions.size()) + " regionMinSupport=" + std::to_string(options.region_min_support) +
+               " problemRegions=" + std::to_string(selected.problem.size()) + " problemMode=" + options.problem_mode +
+               " dropProblemRegions=" + (options.drop_problem_regions ? "yes" : "no") + "\n";
+    }
     std::vector<std::string> header = {"id",   "chrom1", "pos1",     "side1",   "chrom2",     "pos2",
                                        "side2", "type",   "size",     "support_dedup", "partners1",
                                        "partners2", "layer", "position_precision"};
@@ -2281,6 +2367,8 @@ Result run(const Options& options) {
     header.push_back("end_distance");
     header.push_back("secondary_of");
     for (const char* name : {"discovery_resolution", "cn_ratio1", "cn_ratio2", "cn_step1", "cn_step2"}) header.push_back(name);
+    if (has_regions) header.push_back("in_region");
+    if (has_problem) header.push_back("in_problem_region");
     const std::set<std::string> taken(header.begin(), header.end());
     for (const std::string& name : table.extra_names) {
         header.push_back(taken.count(name) ? "input_" + name : name);
@@ -2330,6 +2418,8 @@ Result run(const Options& options) {
             for (int e = 0; e < 2; ++e) line += "\t" + num(std::exp2(kept[e]), "%.3f");
             for (int e = 0; e < 2; ++e) line += "\t" + num(kept[e] - lost[e], "%.3f");
         }
+        if (has_regions) line += r.in_region ? "\t1" : "\t0";
+        if (has_problem) line += r.in_problem ? "\t1" : "\t0";
         for (size_t k = 0; k < table.extra_names.size(); ++k) {
             line += "\t" + (k < r.extra.size() ? r.extra[k] : std::string("NA"));
         }

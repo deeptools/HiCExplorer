@@ -186,7 +186,9 @@ the places looked at; it occurs only when a resource is requested.
 hg38 and the build independent `viruses`. A name resolves to the entries with
 that name and the requested build or the build `all`; several species give
 several entries. A name that is not in the manifest is an error that lists
-the names. The default build for items without prefix is the build of the BAM
+the names. The name `problem_regions` is a group alias: unless an entry has that name, it expands to every
+regions entry of the role problem of the build (`problem_blacklist_v2`, `problem_gaps`, `problem_satellites`,
+`problem_segdups`; the builds without one of them give the others). The default build for items without prefix is the build of the BAM
 header (3.5); if that is unknown a region resource needs the prefix.
 Region resources go to the regions mode; sequence resources are appended to the
 library of the sequence mode. Sample species (when not given by `--species`):
@@ -261,6 +263,51 @@ unmapped tail always read) and the `lowered(threshold, chrom, pos)` rule.
 | hicChainSV (hicChainStructuralVariants) | a chain is kept when one of its calls lies in an interval | `--minSupport`, `--minContacts` | none | `in_region` column |
 | hicAllocateMultimappers | done (4.1 line): `--regionsFile`/region resources with `restrict` (the EM runs only on multimapping pairs with a valid candidate position, start plus half the aligned length, in an interval; the others get the status `outside_regions` and their records stay; unique contacts and the prior always use the whole genome) and `relax` (as without intervals, column only) | `--regionMinSupport` lowers `--minSupport` of a junction with a breakend in an interval; the posterior threshold `--threshold` is not a support and is not changed | none: the tool works on the alignments of the aligner, sequence resources and `--classify` are an error, `--species` has no effect | `in_region` and `in_problem_region` columns of `.allocations.tsv` (only with the option), `--problemFile`, role `problem`, `--dropProblemRegions` (status `problem_region`); the multimapper rich regions of the manifest are the natural problem input |
 | hicPlotSV (hicPlotStructuralVariants) | draw only events that lie in the intervals | `--minSupport`, `--smallMinSupport`, `--genomeMinSupport` | `--classify` columns of the call tables are drawn as labels | `--excludeRegions` takes problem regions and `--resources` of the role problem |
+
+Decisions of the first integration (hicFindJunctions, hicFindSmallVariants, hicPrepareVariantBam; the
+shared part is `hicx/sv/region_search.hpp`):
+
+* hicFindJunctions: one `in_region` column for the pair (1 when one of the two breakends lies in an
+  interval), one `in_problem_region`. The columns come after all other columns (annotation, microc).
+  `--regionMinSupport` lowers `--minSupport` and `--rescueSupport`, and with `--assay microc` also
+  `--minExactMolecules`, of a call with a breakend in an interval. In restrict mode the molecules of
+  a call are those whose own alignment lies in the intervals (a read whose primary record lies
+  elsewhere and whose supplementary record lies in the interval is not read). Sequence mode: `--library`, the sequence
+  resources and `--classify` (same effect, they all add records) form one library; the read piece retained at each
+  breakend (split read piece, realigned clip) is matched; the columns `partner_class1/2`, `partner_element1/2`,
+  `partner_reads1/2` give the label most reads of the call have (the class is `transposon_other_species` for a
+  foreign transposon). Not with `--assay microc`.
+* hicFindSmallVariants: an event belongs to an interval when its start does; `--minLength` is not
+  a support threshold and stays. `--dropProblemRegions` and `in_problem_region` as for the junctions.
+* hicPrepareVariantBam: restrict writes the read pairs of which a mapped record overlaps an interval
+  and the pairs without a mapped record; relax writes all; problem regions set the base quality of
+  the aligned bases inside them to 2 (the "mask").
+
+Done for hicMatrixSV and hicPlotSV (as implemented):
+
+* hicMatrixSV: intervals restrict (`--regionsMode restrict`) the scored read junctions and the
+  matrix-only candidates to those with a breakend in an interval, or only flag them (`relax`); a
+  breakend is in an interval when its bin of the finest resolution overlaps it; the scans are not
+  restricted (the detection null is calibrated over all corners), so the candidates are a subset of
+  the unrestricted ones. `--regionMinSupport` lowers `--minSupport` for junctions in an interval.
+  Problem regions mark events like `--excludeJunctions` (`artefact_blacklist`, never supported);
+  `--problemMode add|replace` combines them with `--excludeJunctions`; `--dropProblemRegions`.
+  Columns `in_region` and `in_problem_region` (1 or 0) after `cn_step2` only with their option.
+* hicPlotSV: `--excludeRegions` entries that are no file are resource names; intervals select the
+  drawn events (`outside_regions` in events.tsv, column `in_region`); problem regions hide events as
+  a file of their own.
+
+Status of the first integrations (branch sv-res-walks): hicMoleculeWalks, hicSVHaplotype and
+hicChainSV take `--regionsFile`, `--resources`, `--problemFile`, `--resourceDir`, `--regionsMode` and
+`--species` (hicMoleculeWalks also `--classify`) and `--regionMinSupport`, which lowers `--minSupport`
+(and `--minContacts` of hicChainSV) for a junction with a breakend in an interval; `--minEvent` of
+hicMoleculeWalks is not lowered. Decisions: the input of hicMoleculeWalks is always read completely (the
+mates of a molecule lie far apart and the file is unsorted), so restrict keeps the walks with a segment in
+an interval; the junction tables and the pair tools have one `in_region` column, 1 when either breakend (or,
+for a chain, any junction) lies in an interval; problem regions are flagged only. hicMoleculeWalks
+library nodes use the edge symbol `*` and the chromosome name of the record; the loci, junctions and
+contacts are computed from the walk without them, so a library never changes them, and the walks file gets
+the column `library_class`.
 
 Shared work that is still open and needed before the tools above: a per-tool
 `--dropProblemRegions` where wanted, the decision on one or two `in_region`
