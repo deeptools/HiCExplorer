@@ -25,6 +25,8 @@
 #include <string>
 #include <vector>
 
+#include "hicx/sv/resources.hpp"
+
 namespace hicx::sv {
 
 struct SmallVariantOptions {
@@ -50,6 +52,11 @@ struct SmallVariantOptions {
     double assay_fdr = 0.01;
     std::int32_t null_window = 1000;
     bool null_heldout = true;
+    // Search modes and resources (docs/sv_resources_spec.md); all empty: the default search.
+    SelectionRequest selection;             // --regionsFile, --problemFile, --resources, --resourceDir, --species
+    std::string regions_mode = "restrict";  // restrict: only the intervals; relax: genome wide, support lowered
+    bool drop_problem_regions = false;      // events in problem regions are removed instead of marked
+    std::int32_t region_min_support = 0;    // > 0: min_support is min(min_support, this) for an event starting in an interval
 };
 
 struct SmallVariantCall {
@@ -70,12 +77,17 @@ struct SmallVariantCall {
     double p = 1;
     double q = 1;
     std::string assay_class;          // genomic, uncertain, ligation, or cigar (no clip evidence)
+    bool in_region = false;           // the event starts in an interval
+    bool in_problem_region = false;   // the event starts in a problem region
 };
 
 struct SmallVariantResult {
     std::vector<SmallVariantCall> calls;  // by decreasing support, ties in order of first appearance
     bool microc = false;                  // the table has the --assay microc columns
     std::string null_curve_text;          // --assay microc
+    bool region_column = false;           // in_region: intervals given
+    bool problem_column = false;          // in_problem_region: problem regions given
+    std::vector<std::string> messages;    // log lines of the resource selection
 };
 
 [[nodiscard]] SmallVariantResult call_small_variants(const SmallVariantOptions& options);

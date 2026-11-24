@@ -175,6 +175,10 @@ add_test(NAME hicMoleculeWalks_cli
 add_test(NAME hicFindSmallVariants_cli
          COMMAND ${HICX_BASH} "${CMAKE_CURRENT_SOURCE_DIR}/cli/hicFindSmallVariants_cli.sh"
                  $<TARGET_FILE:hicFindSmallVariants> "${CMAKE_CURRENT_SOURCE_DIR}/fixtures/sv_small")
+# hicFindSmallVariants search modes (docs/sv_resources_spec.md): intervals, lowered threshold, problem regions.
+add_test(NAME hicFindSmallVariants_resources_cli
+         COMMAND ${HICX_BASH} "${CMAKE_CURRENT_SOURCE_DIR}/cli/hicFindSmallVariants_resources_cli.sh"
+                 $<TARGET_FILE:hicFindSmallVariants> "${CMAKE_CURRENT_SOURCE_DIR}/fixtures/sv_small")
 
 # hicFindInsertions (no Python counterpart): the k-mer hits equal bbduk's (the search of
 # scripts/transgene.py), the insertions of a synthetic Hi-C library are found, the control has none.
