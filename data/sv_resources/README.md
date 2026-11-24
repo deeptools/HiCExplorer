@@ -27,9 +27,14 @@ role interest; MANE Select transcripts on UCSC refGene coordinates), and the rol
 
 The files come from /mnt/processed/wolffjoa/flt3itd_hic/sv_resources_staging (its README.md
 and provenance.tsv describe the download and the derivation of each file). The only
-processing here: records and files were taken byte for byte, the FASTA records were split by
+processing here: records and files were taken byte for byte (sequence lines and BED rows unchanged), the FASTA records were split by
 class into the files above, and every file was compressed with `gzip -9 -n` (no name or time
-stamp, so the checksums are reproducible). The loader reads gzip FASTA and BED, comment lines
+stamp, so the checksums are reproducible). Only FASTA header words were adapted to the
+loader, which accepts `use=START-END` in record coordinates only: `use=full` was dropped (the
+whole record is used), and the coordinates of an element in its source record (for example
+`use=CDS:1105-1527`) became `region=CDS:1105-1527`, a field the loader ignores; the free text
+`mutated:...` of FKBP12 F36V became `mutation=F36V(c.106-108,TTT>GTG)`. `use=1-9709` of HIV-1
+NL4-3 is kept (provirus within the 14825 bp plasmid record). The loader reads gzip FASTA and BED, comment lines
 of the BED files are skipped. No interval was merged, dropped or changed; the added size is
 11.2 MB, below the limit of 50 MB, so no file was slimmed (the largest file is
 mm10/problem_segdups.bed.gz with 8.5 MB; if slimming is needed later, merging the
