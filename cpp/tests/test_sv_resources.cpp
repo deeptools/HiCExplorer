@@ -518,11 +518,11 @@ TEST_CASE("sv resources: the shipped resource folder has a valid manifest and ma
         CHECK_FALSE(e.licence.empty());
         CHECK_FALSE(e.source.empty());
     }
-    // every file of the folder is in the manifest
+    // every file of the folder is in the manifest (the README is documentation)
     std::size_t files = 0;
     for (const auto& item : fs::recursive_directory_iterator(HICX_SV_RESOURCES_SOURCE_DIR)) {
         if (item.is_regular_file() && item.path().filename() != "manifest.tsv" &&
-            item.path().filename().string()[0] != '.') {
+            item.path().filename() != "README.md" && item.path().filename().string()[0] != '.') {
             ++files;
         }
     }
