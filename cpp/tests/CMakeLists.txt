@@ -196,6 +196,10 @@ add_test(NAME hicFindInsertions_resources_cli
 add_test(NAME hicPrepareVariantBam_cli
          COMMAND ${HICX_BASH} "${CMAKE_CURRENT_SOURCE_DIR}/cli/hicPrepareVariantBam_cli.sh"
                  $<TARGET_FILE:hicPrepareVariantBam> "${CMAKE_CURRENT_SOURCE_DIR}/fixtures/sv_prepare")
+# hicPrepareVariantBam search modes (docs/sv_resources_spec.md): the subset of the intervals, problem regions as mask.
+add_test(NAME hicPrepareVariantBam_resources_cli
+         COMMAND ${HICX_BASH} "${CMAKE_CURRENT_SOURCE_DIR}/cli/hicPrepareVariantBam_resources_cli.sh"
+                 $<TARGET_FILE:hicPrepareVariantBam> "${CMAKE_CURRENT_SOURCE_DIR}/fixtures/sv_prepare")
 
 # hicSVHaplotype (no Python counterpart): its tables equal the ones the prototype wrote for the
 # same synthetic library (fixtures/sv_haplo).

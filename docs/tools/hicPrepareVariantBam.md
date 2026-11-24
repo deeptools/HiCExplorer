@@ -26,6 +26,10 @@ Hi-C reads are genomic reads, so a Hi-C library can be used like a whole genome 
 
 A coordinate sorted BAM file with an index (`.bai`, or `.csi` for very long references), with `@HD SO:coordinate` and an `@PG` line of the tool. With `--metrics` the statistics of `samtools markdup -s` (reads examined, pairs, duplicates, estimated library size) are written to a file. The BAM file does not depend on `--threads`, `--sortMemory` or `--tmpDir`.
 
+## Search modes
+
+`--regionsFile BED` and the region resources of `--resources` (`--resourceDir`; 0-based, half open, names and lengths checked against the header) write the subset of a hot spot. With `--regionsMode restrict` (default with intervals) only the read pairs of which a mapped record overlaps an interval, and the pairs without any mapped record (the unplaced tail), are written. The mates that lie outside the intervals stay in the file by name, so every pair is whole; the duplicate statistics are those of this subset, and `--regionsMode relax` writes every pair (the tool has no threshold that intervals could lower). `--problemFile BED` and resources of the role `problem` (low mappability, segmental duplications, blacklists) are the mask of regions: the aligned bases inside them get base quality 2, like the bases next to a soft clip, so that callers with a base quality threshold ignore them (the mate score tag `ms` follows the qualities). The options given are part of the `@PG` line; without them the file is unchanged.
+
 ## Memory
 
 Records are held in memory until `--sortMemory` megabytes are reached. Then they are sorted and written to a temporary run in `--tmpDir`, and the runs are merged. The duplicate search holds the records of a window of `--duplicateWindow` bases.

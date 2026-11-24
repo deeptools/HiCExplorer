@@ -23,6 +23,9 @@
 
 #include <cstdint>
 #include <string>
+#include <vector>
+
+#include "hicx/sv/resources.hpp"
 
 namespace hicx::sv {
 
@@ -38,6 +41,14 @@ struct VariantBamOptions {
     unsigned int threads = 4;               // BGZF threads (the output does not depend on them)
     bool index = true;                      // write a BAM index next to the output
     std::string command_line;               // for the @PG line
+    // Search modes and resources (docs/sv_resources_spec.md); all empty: every read pair is written.
+    // --regionsFile and the region resources with regions_mode restrict: only the read pairs of which a
+    // mapped record overlaps an interval, and the pairs without any mapped record (the unplaced tail), are
+    // written (the mates outside the intervals are kept by name, so the pair stays whole). regions_mode relax writes every pair
+    // (this tool has no thresholds the intervals could lower). --problemFile and the resources of the
+    // role problem: the aligned bases inside them get base quality 2 like the bases next to a soft clip.
+    SelectionRequest selection;
+    std::string regions_mode = "restrict";
 };
 
 struct VariantBamCounts {
@@ -51,6 +62,9 @@ struct VariantBamCounts {
     std::int64_t single = 0;
     std::int64_t duplicate_pair = 0;
     std::int64_t duplicate_single = 0;
+    std::int64_t pairs_outside = 0;           // restrict: pairs left out (no mate in an interval, none unplaced)
+    std::int64_t problem_bases_masked = 0;    // bases inside problem regions set to quality 2
+    std::vector<std::string> messages;        // log lines of the resource selection
 };
 
 // Throws std::runtime_error (mate files out of step, unreadable files, ...).
