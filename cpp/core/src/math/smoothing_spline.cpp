@@ -240,174 +240,174 @@ SmoothingSpline fit_smoothing_spline(const std::vector<double>& xs, const std::v
         set_interpolation_knots();
     }
     for (int call = 0; call < 2; ++call) {
-    if (call == 1) {
-        // Second call of FITPACK (iopt = 1) with nest = m + k + 1: fpint and nrdata are resized by cycling their
-        // contents (numpy.resize), then the fit goes on from the knots of the first call.
-        const int old_nest = nest;
-        nest = nest_max;
-        for (int p = old_nest + 1; p <= nest; ++p) {
-            fpint[p] = fpint[(p - 1) % old_nest + 1];
-            nrdata[p] = nrdata[(p - 1) % old_nest + 1];
-        }
-        accepted = false;
-        bool restart_from_polynomial = (n == nmin);
-        if (!restart_from_polynomial) {
-            fp0 = fpint[n];
-            fpold = fpint[n - 1];
-            nplus = nrdata[n];
-            restart_from_polynomial = !(fp0 > s);
-        }
-        if (restart_from_polynomial) {
-            n = nmin;
-            fpold = 0.0;
-            nplus = 0;
-            nrdata[1] = m - 2;
-        }
-        // ier is 1 on entry, as SciPy passes the code of the first call.
-    }
-    for (int iter = 1; iter <= m + 1; ++iter) {
-        if (n == nmin) {
-            ier = -2;
-        }
-        nrint = n - nmin + 1;
-        const int nk1 = n - kK1;
-        {
-            int i = n;
-            for (int j = 1; j <= kK1; ++j) {
-                t[j] = xb;
-                t[i] = xe;
-                --i;
+        if (call == 1) {
+            // Second call of FITPACK (iopt = 1) with nest = m + k + 1: fpint and nrdata are resized by cycling their
+            // contents (numpy.resize), then the fit goes on from the knots of the first call.
+            const int old_nest = nest;
+            nest = nest_max;
+            for (int p = old_nest + 1; p <= nest; ++p) {
+                fpint[p] = fpint[(p - 1) % old_nest + 1];
+                nrdata[p] = nrdata[(p - 1) % old_nest + 1];
             }
-        }
-        // Least-squares spline: observation matrix reduced by Givens rotations.
-        fp = 0.0;
-        for (int i = 1; i <= nk1; ++i) {
-            z[i] = 0.0;
-            for (int j = 1; j <= kK1; ++j) {
-                a[i][j] = 0.0;
+            accepted = false;
+            bool restart_from_polynomial = (n == nmin);
+            if (!restart_from_polynomial) {
+                fp0 = fpint[n];
+                fpold = fpint[n - 1];
+                nplus = nrdata[n];
+                restart_from_polynomial = !(fp0 > s);
             }
-        }
-        int l = kK1;
-        std::array<double, kK1 + 1> h{};
-        for (int it = 1; it <= m; ++it) {
-            const double xi = x[it];
-            double yi = y[it];
-            while (!(xi < t[l + 1] || l == nk1)) {
-                ++l;
+            if (restart_from_polynomial) {
+                n = nmin;
+                fpold = 0.0;
+                nplus = 0;
+                nrdata[1] = m - 2;
             }
-            bspline_values(t, xi, l, h);
-            for (int i = 1; i <= kK1; ++i) {
-                q[it][i] = h[i];
+            // ier is 1 on entry, as SciPy passes the code of the first call.
+        }
+        for (int iter = 1; iter <= m + 1; ++iter) {
+            if (n == nmin) {
+                ier = -2;
             }
-            int j = l - kK1;
-            for (int i = 1; i <= kK1; ++i) {
-                ++j;
-                const double piv = h[i];
-                if (piv == 0.0) {
-                    continue;
-                }
-                double cs, sn;
-                givens(piv, a[j][1], cs, sn);
-                rotate(cs, sn, yi, z[j]);
-                if (i == kK1) {
-                    break;
-                }
-                int i2 = 1;
-                for (int i1 = i + 1; i1 <= kK1; ++i1) {
-                    ++i2;
-                    rotate(cs, sn, h[i1], a[j][i2]);
-                }
-            }
-            fp += yi * yi;
-        }
-        if (ier == -2) {
-            fp0 = fp;
-        }
-        fpint[n] = fp0;
-        fpint[n - 1] = fpold;
-        nrdata[n] = nplus;
-        back_substitute(a, z, nk1, kK1, c);
-
-        fpms = fp - s;
-        if (std::fabs(fpms) < acc) {
-            accepted = true;
-            break;
-        }
-        if (fpms < 0.0) {
-            smoothing = true;
-            break;
-        }
-        if (n == nmax) {
-            ier = -1;
-            accepted = true;
-            break;
-        }
-        if (n == nest) {
-            ier = 1;
-            accepted = true;
-            break;
-        }
-        // Number of knots to add.
-        if (ier == 0) {
-            int npl1 = nplus * 2;
-            const double rn = nplus;
-            if (fpold - fp > acc) {
-                npl1 = static_cast<int>(rn * fpms / (fpold - fp));
-            }
-            nplus = std::min(nplus * 2, std::max({npl1, nplus / 2, 1}));
-        } else {
-            nplus = 1;
-            ier = 0;
-        }
-        fpold = fp;
-        // Squared residuals per knot interval.
-        {
-            double fpart = 0.0;
-            int i = 1;
-            int ll = kK2;
-            bool fresh = false;
-            for (int it = 1; it <= m; ++it) {
-                if (!(x[it] < t[ll] || ll > nk1)) {
-                    fresh = true;
-                    ++ll;
-                }
-                double term = 0.0;
-                int l0 = ll - kK2;
+            nrint = n - nmin + 1;
+            const int nk1 = n - kK1;
+            {
+                int i = n;
                 for (int j = 1; j <= kK1; ++j) {
-                    ++l0;
-                    term += c[l0] * q[it][j];
-                }
-                term = (term - y[it]) * (term - y[it]);
-                fpart += term;
-                if (fresh) {
-                    const double store = term * 0.5;
-                    fpint[i] = fpart - store;
-                    ++i;
-                    fpart = store;
-                    fresh = false;
+                    t[j] = xb;
+                    t[i] = xe;
+                    --i;
                 }
             }
-            fpint[nrint] = fpart;
-        }
-        bool reached_nmax = false;
-        for (int add = 1; add <= nplus; ++add) {
-            if (!add_knot(x, t, n, fpint, nrdata, nrint)) {
-                throw std::runtime_error("smoothing spline: no interval can take another knot");
+            // Least-squares spline: observation matrix reduced by Givens rotations.
+            fp = 0.0;
+            for (int i = 1; i <= nk1; ++i) {
+                z[i] = 0.0;
+                for (int j = 1; j <= kK1; ++j) {
+                    a[i][j] = 0.0;
+                }
+            }
+            int l = kK1;
+            std::array<double, kK1 + 1> h{};
+            for (int it = 1; it <= m; ++it) {
+                const double xi = x[it];
+                double yi = y[it];
+                while (!(xi < t[l + 1] || l == nk1)) {
+                    ++l;
+                }
+                bspline_values(t, xi, l, h);
+                for (int i = 1; i <= kK1; ++i) {
+                    q[it][i] = h[i];
+                }
+                int j = l - kK1;
+                for (int i = 1; i <= kK1; ++i) {
+                    ++j;
+                    const double piv = h[i];
+                    if (piv == 0.0) {
+                        continue;
+                    }
+                    double cs, sn;
+                    givens(piv, a[j][1], cs, sn);
+                    rotate(cs, sn, yi, z[j]);
+                    if (i == kK1) {
+                        break;
+                    }
+                    int i2 = 1;
+                    for (int i1 = i + 1; i1 <= kK1; ++i1) {
+                        ++i2;
+                        rotate(cs, sn, h[i1], a[j][i2]);
+                    }
+                }
+                fp += yi * yi;
+            }
+            if (ier == -2) {
+                fp0 = fp;
+            }
+            fpint[n] = fp0;
+            fpint[n - 1] = fpold;
+            nrdata[n] = nplus;
+            back_substitute(a, z, nk1, kK1, c);
+
+            fpms = fp - s;
+            if (std::fabs(fpms) < acc) {
+                accepted = true;
+                break;
+            }
+            if (fpms < 0.0) {
+                smoothing = true;
+                break;
             }
             if (n == nmax) {
-                set_interpolation_knots();
-                reached_nmax = true;
+                ier = -1;
+                accepted = true;
                 break;
             }
             if (n == nest) {
+                ier = 1;
+                accepted = true;
                 break;
             }
+            // Number of knots to add.
+            if (ier == 0) {
+                int npl1 = nplus * 2;
+                const double rn = nplus;
+                if (fpold - fp > acc) {
+                    npl1 = static_cast<int>(rn * fpms / (fpold - fp));
+                }
+                nplus = std::min(nplus * 2, std::max({npl1, nplus / 2, 1}));
+            } else {
+                nplus = 1;
+                ier = 0;
+            }
+            fpold = fp;
+            // Squared residuals per knot interval.
+            {
+                double fpart = 0.0;
+                int i = 1;
+                int ll = kK2;
+                bool fresh = false;
+                for (int it = 1; it <= m; ++it) {
+                    if (!(x[it] < t[ll] || ll > nk1)) {
+                        fresh = true;
+                        ++ll;
+                    }
+                    double term = 0.0;
+                    int l0 = ll - kK2;
+                    for (int j = 1; j <= kK1; ++j) {
+                        ++l0;
+                        term += c[l0] * q[it][j];
+                    }
+                    term = (term - y[it]) * (term - y[it]);
+                    fpart += term;
+                    if (fresh) {
+                        const double store = term * 0.5;
+                        fpint[i] = fpart - store;
+                        ++i;
+                        fpart = store;
+                        fresh = false;
+                    }
+                }
+                fpint[nrint] = fpart;
+            }
+            bool reached_nmax = false;
+            for (int add = 1; add <= nplus; ++add) {
+                if (!add_knot(x, t, n, fpint, nrdata, nrint)) {
+                    throw std::runtime_error("smoothing spline: no interval can take another knot");
+                }
+                if (n == nmax) {
+                    set_interpolation_knots();
+                    reached_nmax = true;
+                    break;
+                }
+                if (n == nest) {
+                    break;
+                }
+            }
+            (void)reached_nmax;
         }
-        (void)reached_nmax;
-    }
-    if (!(call == 0 && ier == 1 && accepted && nest < nest_max)) {
-        break;
-    }
+        if (!(call == 0 && ier == 1 && accepted && nest < nest_max)) {
+            break;
+        }
     }
 
     if (!accepted) {
