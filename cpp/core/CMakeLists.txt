@@ -165,6 +165,8 @@ add_library(hicx4core
     src/sv/reference.cpp
     src/sv/small_variants.cpp
     src/sv/library_index.cpp
+    src/sv/resources.cpp
+    src/sv/resource_options.cpp
     src/sv/consensus.cpp
     src/sv/insertions.cpp
     src/sv/phase.cpp

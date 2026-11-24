@@ -7,7 +7,8 @@
 # so running a tool starts the C++ executable with no Python in between. The
 # drawing package goes to the data directory as share/hicexplorer/plot
 # (<prefix>/share/hicexplorer/plot), which hicx::plot finds from the binary as
-# <bin>/../share/hicexplorer/plot. Outside scikit-build-core the same layout
+# <bin>/../share/hicexplorer/plot. The resource collection of the structural variant tools
+# goes to share/hicexplorer/sv_resources the same way. Outside scikit-build-core the same layout
 # is bin/ and share/hicexplorer/plot under CMAKE_INSTALL_PREFIX. The extension
 # hicexplorer._hicx goes into the hicexplorer package of the wheel's platlib
 # (SKBUILD_PLATLIB_DIR), outside scikit-build-core into
@@ -31,6 +32,11 @@ if(DEFINED SKBUILD_DATA_DIR)
 else()
     set(_hicx_plot_destination share/hicexplorer/plot)
 endif()
+if(DEFINED SKBUILD_DATA_DIR)
+    set(_hicx_sv_resources_destination "${SKBUILD_DATA_DIR}/share/hicexplorer/sv_resources")
+else()
+    set(_hicx_sv_resources_destination share/hicexplorer/sv_resources)
+endif()
 
 get_directory_property(_hicx_tool_targets DIRECTORY "${CMAKE_CURRENT_LIST_DIR}/../tools" BUILDSYSTEM_TARGETS)
 foreach(_target IN LISTS _hicx_tool_targets)
@@ -43,5 +49,10 @@ endforeach()
 install(DIRECTORY "${CMAKE_CURRENT_LIST_DIR}/../../plot/hicexplorer_plot"
         DESTINATION "${_hicx_plot_destination}"
         PATTERN "__pycache__" EXCLUDE)
+
+# The resource collection of the structural variant tools (docs/sv_resources_spec.md); the tools
+# find it from the binary as <bin>/../share/hicexplorer/sv_resources.
+install(DIRECTORY "${CMAKE_CURRENT_LIST_DIR}/../../data/sv_resources/"
+        DESTINATION "${_hicx_sv_resources_destination}")
 
 install(TARGETS _hicx LIBRARY DESTINATION "${_hicx_python_destination}")

@@ -71,11 +71,20 @@ void LibraryIndex::for_each_window(std::string_view text, bool query, Visit&& vi
     }
 }
 
-void LibraryIndex::add(const std::string& name, std::string_view sequence) {
+void LibraryIndex::add(const std::string& name, std::string_view sequence, std::int64_t use_begin,
+                       std::int64_t use_end, int priority) {
     const auto element = static_cast<std::uint32_t>(names_.size());
     names_.push_back(name);
     lengths_.push_back(static_cast<std::int64_t>(sequence.size()));
+    priorities_.push_back(priority);
+    if (use_end < 0) {
+        use_end = static_cast<std::int64_t>(sequence.size());
+    }
+    const bool restricted = use_begin > 0 || use_end < static_cast<std::int64_t>(sequence.size());
     for_each_window(sequence, false, [&](const Window& w) {
+        if (restricted && (w.offset < use_begin || static_cast<std::int64_t>(w.offset) + k_ > use_end)) {
+            return;
+        }
         pending_.emplace_back(w.key, Posting{element, static_cast<std::uint32_t>(w.offset), w.forward});
     });
 }
@@ -185,7 +194,8 @@ std::optional<LibraryHit> LibraryIndex::search(std::string_view query, int min_h
             ++j;
         }
         const auto count = static_cast<std::int32_t>(j - i);
-        if (count > best_count) {
+        if (count > best_count ||
+            (count == best_count && count > 0 && priorities_[votes[i].element] < priorities_[best.element])) {
             best_count = count;
             best.element = static_cast<std::int32_t>(votes[i].element);
             best.strand = votes[i].strand;

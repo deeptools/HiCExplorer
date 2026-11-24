@@ -44,7 +44,12 @@ class LibraryIndex {
     explicit LibraryIndex(int k);
 
     // Adds one library sequence (case insensitive; every letter but A, C, G, T is N).
-    void add(const std::string& name, std::string_view sequence);
+    // Only the k-mers that lie completely in [use_begin, use_end) (0-based, half open; use_end < 0:
+    // the end of the sequence) are indexed, the coordinates of a hit stay those of the whole sequence
+    // (the `use=START-END` field of a library header). `priority` decides between two groups with the
+    // same number of k-mers: the lower value wins (all records have 0 unless the caller sets classes).
+    void add(const std::string& name, std::string_view sequence, std::int64_t use_begin = 0,
+             std::int64_t use_end = -1, int priority = 0);
     // Builds the lookup table; call once after the last add().
     void finish();
 
@@ -82,6 +87,7 @@ class LibraryIndex {
     int k_;
     std::vector<std::string> names_;
     std::vector<std::int64_t> lengths_;
+    std::vector<int> priorities_;
     std::vector<std::pair<std::uint64_t, Posting>> pending_;
     std::vector<std::uint64_t> keys_;          // distinct keys, ascending
     std::vector<std::uint32_t> first_;         // postings_ range per key (size keys_ + 1)

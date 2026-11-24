@@ -61,6 +61,7 @@ add_executable(hicx_tests
     test_ent3c.cpp
     test_arrowhead.cpp
     test_sv.cpp
+    test_sv_resources.cpp
     test_python_api_core.cpp
     test_api_aggregate.cpp
     test_api_loops_correct.cpp
@@ -88,6 +89,7 @@ target_link_libraries(hicx_tests PRIVATE hicx::core doctest_header hicx_compile_
 set_source_files_properties(../tools/stripes_impl.cpp ../tools/stripes_numpy.cpp
                             PROPERTIES COMPILE_OPTIONS "-ffp-contract=off")
 target_compile_definitions(hicx_tests PRIVATE
+    HICX_SV_RESOURCES_SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}/../../data/sv_resources"
     HICX_STRIPES_FIXTURE_DIR="${CMAKE_CURRENT_SOURCE_DIR}/fixtures/stripenn"
     HICX_NUMPY_ORACLE_DIR="${CMAKE_CURRENT_SOURCE_DIR}/fixtures/numpy_oracle"
     HICX_SKLEARN_FIXTURE_DIR="${CMAKE_CURRENT_SOURCE_DIR}/fixtures/sklearn"
