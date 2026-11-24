@@ -24,6 +24,8 @@
 #include <string>
 #include <vector>
 
+#include "hicx/sv/resources.hpp"
+
 namespace hicx::sv {
 
 struct HaplotypeOptions {
@@ -38,6 +40,13 @@ struct HaplotypeOptions {
     bool far_only = false;         // vote only with sites >= 10 kb from the event
     bool holdout = false;          // hide the event positions from the phased sites
     unsigned int threads = 1;
+    // Search modes and resources (docs/sv_resources_spec.md section 6); all empty: the default run.
+    // restrict: events (junctions: both breakends, a junction counts when one of them lies in an
+    // interval; VCF records: their position) outside the intervals are skipped; relax: all events,
+    // the column in_region marks them.
+    SelectionRequest selection;           // --regionsFile, --problemFile, --resources, --resourceDir, --species
+    std::string regions_mode = "restrict";
+    std::int32_t region_min_support = 0;  // > 0: a junction with a breakend in an interval needs min(min_support, this)
 };
 
 enum class EventKind { Breakend, Indel, Snv };
@@ -56,6 +65,8 @@ struct HaplotypeEvent {
     // Indel and SNV: VCF alleles.
     std::string ref;
     std::string alt;
+    bool in_region = false;   // the event (a breakend: or its partner) lies in an interval
+    bool in_problem = false;  // ... in a problem region
 };
 
 struct HaplotypeRow {
@@ -77,18 +88,27 @@ struct HaplotypeRow {
     std::int64_t contact_pairs = 0;
     std::int64_t ct_h1 = 0;
     std::int64_t ct_h2 = 0;
+    bool in_region = false;
+    bool in_problem = false;
 };
 
 struct HaplotypeResult {
     std::vector<HaplotypeRow> rows;
     std::int32_t min_votes = 3;
     std::size_t skipped_genotypes = 0;
+    bool region_column = false;           // intervals given: column in_region
+    bool problem_column = false;          // problem regions given: column in_problem_region
+    std::size_t skipped_outside = 0;      // restrict: events outside the intervals
+    std::vector<std::string> messages;    // log lines of the resource selection
 };
 
 // The events of a hicFindJunctions table (both breakends of each call) and of a
 // VCF (one event per record, first ALT).
+// With `regions` and lowered_support > 0 a junction with a breakend in an interval needs only
+// min(min_support, lowered_support) deduplicated reads.
 [[nodiscard]] std::vector<HaplotypeEvent> junction_events(const std::string& path, std::int32_t min_support,
-                                                         std::int32_t top);
+                                                         std::int32_t top, const RegionSet* regions = nullptr,
+                                                         std::int32_t lowered_support = 0);
 [[nodiscard]] std::vector<HaplotypeEvent> vcf_events(const std::string& path);
 
 [[nodiscard]] HaplotypeResult assign_haplotypes(const HaplotypeOptions& options);

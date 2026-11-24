@@ -13,6 +13,15 @@ usage: hicMoleculeWalks (--hic MATE1 MATE2 | --bam BAM | --poreCTable TABLE [TAB
                         [--clusterDistance CLUSTERDISTANCE]
                         [--minSupport MINSUPPORT] [--resolution RESOLUTION]
                         [--maxMolecules MAXMOLECULES] [--batchSize BATCHSIZE]
+                        [--regionMinSupport REGIONMINSUPPORT]
+                        [--library LIBRARY [LIBRARY ...]] [--libraryKmer LIBRARYKMER]
+                        [--libraryMinHits LIBRARYMINHITS]
+                        [--libraryMinLength LIBRARYMINLENGTH]
+                        [--regionsFile REGIONSFILE [REGIONSFILE ...]]
+                        [--resources RESOURCES [RESOURCES ...]]
+                        [--problemFile PROBLEMFILE [PROBLEMFILE ...]]
+                        [--resourceDir RESOURCEDIR] [--regionsMode {restrict,relax}]
+                        [--species SPECIES] [--classify CLASSIFY [CLASSIFY ...]]
                         [--threads THREADS]
                         [--help] [--version]
 ```
@@ -31,6 +40,7 @@ A ligation molecule can join more than two fragments. Its walk is the ordered li
 | `=` | Genomic. The segments are contiguous on the read (gap or overlap of at most `--maxGap` bases) and the edge is not a ligation. These edges are the candidate rearrangement junctions. |
 | `\|` | Mate gap, the unsequenced middle of a Hi-C pair. When the last segment of read 1 and the first segment of the flipped read 2 are one locus (same chromosome and strand, overlapping or less than `--minEvent` bases apart) they are joined into one segment and the mate gap disappears. |
 | `.` | Read gap. The segments are separated by unaligned read sequence of more than `--maxGap` bases. |
+| `*` | Library. An edge to or from a node of a sequence library (`--library`), see below. |
 | `^` | Fold-back. The next segment overlaps the previous one on the opposite strand, the inverted duplicate chimera of nanopore reads or a hairpin. It is not a junction. |
 
 The ligation motifs and restriction sites per enzyme are those of [hicFindJunctions](hicFindJunctions.md).
@@ -38,6 +48,14 @@ The ligation motifs and restriction sites per enzyme are those of [hicFindJuncti
 **Junctions.** A genomic edge whose two breakends are on one chromosome closer than `--minEvent` bases is trivial and ignored. The others give a junction between the leaving breakend of the first segment and the entering breakend of the second (side convention of `hicFindJunctions`). Junctions with the same chromosomes and sides are clustered by single linkage: nanopore breakends scatter by more than a fixed tolerance around the true junction, so a junction joins a cluster when its first position is at most `--clusterDistance` bases beyond the last member added and its second position lies within `--clusterDistance` bases of the range of the members. The reported positions are the most frequent ones. The support of a call is the number of distinct molecules, counted by the outer ends of the whole walk, so that PCR duplicates count once. Calls with fewer than `--minSupport` molecules are dropped.
 
 **Contacts and pairs.** For every called junction the other segments of its molecules are binned at `--resolution` and counted. Segments before the junction in the walk count for side A, the segments after it for side B; these are the contacts of the rearranged allele. Two called junctions on one molecule form a pair, reported with the number of molecules and the median number of segments and the median span in bases between them.
+
+## Search modes and resources
+
+The default run is unchanged by the options of this section (the specification is `docs/sv_resources_spec.md`).
+
+**Intervals.** The input is always read completely, because the mates of a molecule are far apart and the file is not sorted. With `--regionsMode restrict` (the default with intervals) only the walks with a segment that overlaps an interval are kept: they are written to the walks file and give the junctions, contacts and pairs; the other molecules are counted as `molecules_outside_regions`. With `relax` all walks are kept, the walks file and the junction table get the column `in_region` (1 when a segment of the walk, or a breakend of the junction, lies in an interval), and `--regionMinSupport N` lowers `--minSupport` to the smaller of the two for a junction with a breakend in an interval. Problem regions (`--problemFile`, resources of the role `problem`) only add the column `in_problem_region`. `--minEvent` is not changed by the intervals. For a Pore-C table the names and lengths of the chromosomes come from the index of `--reference`.
+
+**Sequence library.** For BAM input (`--hic`, `--bam`), `--library FASTA` (header fields `class=`, `use=`, `species=`, `source=` as in [hicFindInsertions](hicFindInsertions.md)), the sequence resources of `--resources` and the records of `--classify` form a library. A piece of a read that is not aligned (before the first segment, between two segments, after the last one; at least `--libraryMinLength` and more than `--maxGap` bases) and shares at least `--libraryMinHits` k-mers (`--libraryKmer`, default 25) with a record becomes a node of the walk, written `record:start-end:strand` with the coordinates on the record, and joined to its neighbours by `*`. An unmapped mate that matches a record is a node as well. The walks file gets the column `library_class`: the classes of the nodes of the walk (`other` for a record without class), `.` without a node. The loci, junctions, contacts and pairs are computed from the walk without the library nodes, so they are those of a run without a library; the counters get `edge*` and `library_nodes`. A walk of library nodes only is not reported.
 
 ## Input
 
@@ -53,7 +71,7 @@ Exactly one of
 
 With `--outFilePrefix PREFIX` the tool writes four files.
 
-`PREFIX.walks.tsv.gz` has one line per molecule with a segment: `molecule`, `n_loci` (number of distinct loci, segments within 1000 bases on one chromosome are one locus), and `walk`, the segments as `chrom:start-end:strand` joined by the edge symbols.
+`PREFIX.walks.tsv.gz` has one line per molecule with a segment: `molecule`, `n_loci` (number of distinct loci, segments within 1000 bases on one chromosome are one locus), and `walk`, the segments as `chrom:start-end:strand` joined by the edge symbols. With a library the column `library_class` follows, with intervals `in_region`, with problem regions `in_problem_region`.
 
 `PREFIX.junctions.tsv` starts with a line that lists the counts of molecules and edges and the number of molecules per number of loci (`loci_per_molecule`, 10 stands for ten or more). Then one line per called junction, by decreasing support, with the columns of [hicFindJunctions](hicFindJunctions.md) (`gap` is always 0) and `id` (J1, J2, ...) and `multiway`, the number of molecules with three or more loci that support the junction.
 
@@ -77,6 +95,18 @@ The summary of the counts is printed on standard output. The content of the four
 | `--enzyme` | `arima`, `mboi`, `dpnii`, `nlaiii`, `hindiii` or `none`. (Default: arima). |
 | `--assay {hic,microc}` | `microc`: a split is a genomic edge only when it matches a genomic junction of `--junctions`, otherwise a ligation. Needs `--junctions`; BAM input only. (Default: hic). |
 | `--junctions TSV` | (`microc`) Table of `hicFindJunctions --assay microc`. |
+| `--regionsFile BED [BED ...]` | Intervals (0-based, half open, chromosome names of the header; names and lengths are checked, a wrong naming or genome build is an error). |
+| `--resources SPEC [SPEC ...]` | Resources of the manifest (`[BUILD:]NAME[,NAME ...]`); region resources act as `--regionsFile`. |
+| `--problemFile BED [BED ...]` | Problem regions (low mappability, duplications, blacklists), flagged, not a search space. Region resources of the role `problem` act the same way. |
+| `--resourceDir DIR` | Folder with `manifest.tsv` (default: `HICX_SV_RESOURCES`, else the installed data). |
+| `--regionsMode {restrict,relax}` | `restrict` (default): only walks with a segment in an interval are kept. `relax`: all walks are kept and flagged. |
+| `--regionMinSupport N` | With intervals a junction with a breakend in an interval needs the smaller of `--minSupport` and N molecules (default 0: no change). |
+| `--species SPECIES` | Species of the sample (default: from the genome build). |
+| `--library FASTA [FASTA ...]` | Sequence library for walk nodes (BAM input). |
+| `--libraryKmer N` | Odd k-mer size of the library search. (Default: 25). |
+| `--libraryMinHits N` | k-mers a piece must share with a record. (Default: 3). |
+| `--libraryMinLength N` | Shortest unaligned piece that is searched. (Default: 30). |
+| `--classify SET [SET ...]` | Sequence resources or FASTA files whose records are searched and label the nodes. |
 | `--readMotif` | Also call ligations from the motif in the read (long reads; always on for `--hic`). |
 | `--minMapq MINMAPQ` | Minimum mapping quality of a segment. (Default: 20). |
 | `--minLength MINLENGTH` | Minimum aligned length on the read of a segment. (Default: 20). |

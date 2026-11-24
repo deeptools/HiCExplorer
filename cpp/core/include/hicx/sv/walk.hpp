@@ -13,6 +13,7 @@
 //        rearrangement junction
 //   '|'  mate gap: the unsequenced middle of a Hi-C pair
 //   '.'  read gap: pieces separated by unaligned read sequence
+//   '*'  library: an edge to or from a node of a sequence library (a vector, a virus, a transposon)
 //   '^'  fold-back: the next piece overlaps the previous one on the opposite
 //        strand (inverted duplicate chimera of nanopore reads, or a hairpin)
 //
@@ -39,6 +40,7 @@ inline constexpr char kEdgeGenomic = '=';
 inline constexpr char kEdgeMateGap = '|';
 inline constexpr char kEdgeReadGap = '.';
 inline constexpr char kEdgeFoldBack = '^';
+inline constexpr char kEdgeLibrary = '*';  // to or from a library node (hicMoleculeWalks --library)
 
 struct Walk {
     std::vector<Segment> segments;

@@ -295,6 +295,18 @@ Done for hicMatrixSV and hicPlotSV (as implemented):
   drawn events (`outside_regions` in events.tsv, column `in_region`); problem regions hide events as
   a file of their own.
 
+Status of the first integrations (branch sv-res-walks): hicMoleculeWalks, hicSVHaplotype and
+hicChainSV take `--regionsFile`, `--resources`, `--problemFile`, `--resourceDir`, `--regionsMode` and
+`--species` (hicMoleculeWalks also `--classify`) and `--regionMinSupport`, which lowers `--minSupport`
+(and `--minContacts` of hicChainSV) for a junction with a breakend in an interval; `--minEvent` of
+hicMoleculeWalks is not lowered. Decisions: the input of hicMoleculeWalks is always read completely (the
+mates of a molecule lie far apart and the file is unsorted), so restrict keeps the walks with a segment in
+an interval; the junction tables and the pair tools have one `in_region` column, 1 when either breakend (or,
+for a chain, any junction) lies in an interval; problem regions are flagged only. hicMoleculeWalks
+library nodes use the edge symbol `*` and the chromosome name of the record; the loci, junctions and
+contacts are computed from the walk without them, so a library never changes them, and the walks file gets
+the column `library_class`.
+
 Shared work that is still open and needed before the tools above: a per-tool
 `--dropProblemRegions` where wanted, the decision on one or two `in_region`
 columns for pair events, and the real content of `data/sv_resources` (the staged

@@ -22,6 +22,8 @@
 #include <string>
 #include <vector>
 
+#include "hicx/sv/resources.hpp"
+
 namespace hicx::sv {
 
 enum class WalkInput {
@@ -55,6 +57,21 @@ struct MoleculeWalkOptions {
     // bp at both breakends, and a ligation ('~') otherwise.
     std::string assay = "hic";
     std::string junctions;
+    // Search modes and resources (docs/sv_resources_spec.md section 6); all empty: the default run.
+    // restrict: only walks with a locus in an interval are kept; relax: all walks, the intervals are
+    // flagged (columns in_region) and lower the junction threshold (region_min_support).
+    SelectionRequest selection;             // --regionsFile, --problemFile, --resources, --species, --classify
+    std::string regions_mode = "restrict";
+    std::int32_t region_min_support = 0;    // > 0: min_support of a junction with a breakend in an interval is min(min_support, this)
+    // Sequence library for walk nodes (BAM input): an unaligned piece of a read (longer than
+    // library_min_length and max_gap) that shares library_min_hits k-mers with a record becomes a
+    // node of the walk (chromosome = the record name, edges '*' on both sides). `libraries` are FASTA
+    // files with the header fields of docs/sv_resources_spec.md; sequence resources and the records
+    // of --classify are added. Without any record the walks are those of a run without a library.
+    std::vector<std::string> libraries;
+    std::int32_t library_kmer = 25;         // odd
+    std::int32_t library_min_hits = 3;
+    std::int32_t library_min_length = 30;
 };
 
 struct MoleculeWalkResult {
@@ -65,6 +82,7 @@ struct MoleculeWalkResult {
     std::string pairs_text;      // PREFIX.junction_pairs.tsv
     std::size_t called = 0;
     std::size_t pair_count = 0;
+    std::vector<std::string> messages;  // log lines of the resource selection
 };
 
 // Runs the analysis; writes PREFIX.walks.tsv.gz and returns the other tables as
