@@ -262,6 +262,17 @@ unmapped tail always read) and the `lowered(threshold, chrom, pos)` rule.
 | hicAllocateMultimappers | allocate only inside the intervals (speed); the tool is not in c7fa19d7, it lives on the branches sv-multimap and sv-multimap-ship | allocation thresholds, to be read from that branch | a library of transposon consensus sequences as the class of reads that are placed by the allocation | problem regions = the multimapper rich regions of the manifest |
 | hicPlotSV (hicPlotStructuralVariants) | draw only events that lie in the intervals | `--minSupport`, `--smallMinSupport`, `--genomeMinSupport` | `--classify` columns of the call tables are drawn as labels | `--excludeRegions` takes problem regions and `--resources` of the role problem |
 
+Done for hicMatrixSV (as implemented):
+
+* hicMatrixSV: intervals restrict (`--regionsMode restrict`) the scored read junctions and the
+  matrix-only candidates to those with a breakend in an interval, or only flag them (`relax`); a
+  breakend is in an interval when its bin of the finest resolution overlaps it; the scans are not
+  restricted (the detection null is calibrated over all corners), so the candidates are a subset of
+  the unrestricted ones. `--regionMinSupport` lowers `--minSupport` for junctions in an interval.
+  Problem regions mark events like `--excludeJunctions` (`artefact_blacklist`, never supported);
+  `--problemMode add|replace` combines them with `--excludeJunctions`; `--dropProblemRegions`.
+  Columns `in_region` and `in_problem_region` (1 or 0) after `cn_step2` only with their option.
+
 Shared work that is still open and needed before the tools above: a per-tool
 `--dropProblemRegions` where wanted, the decision on one or two `in_region`
 columns for pair events, and the real content of `data/sv_resources` (the staged

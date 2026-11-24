@@ -9,13 +9,14 @@
 #include "hicx/argparse.hpp"
 #include "hicx/matrix_sv.hpp"
 #include "hicx/resource_usage.hpp"
+#include "hicx/sv/resource_options.hpp"
 #include "hicx/version.hpp"
 
 namespace {
 
 namespace cli = hicx::cli;
 
-const char* const kUsage =
+const char* const kUsageHead =
     "usage: hicMatrixSV --matrix MATRIX [MATRIX ...] --outFileName OUTFILENAME\n"
     "                   [--resolutions RESOLUTIONS [RESOLUTIONS ...]]\n"
     "                   [--junctions FILE] [--junctionFormat {hicexplorer,bedpe}]\n"
@@ -29,9 +30,13 @@ const char* const kUsage =
     "                   [--discoveryResolutions N [N ...]] [--discoveryProposalZ Z]\n"
     "                   [--cnv] [--cnvResolution BP] [--cnvPenalty X] [--cnvMinStep X] [--cnvMinBins N]\n"
     "                   [--cnvMinZ Z] [--cnvGainLog2 X] [--cnvRescueCoverage X] [--cnvAnchored]\n"
-    "                   [--outCopyRatio FILE] [--threads INT] [--help] [--version]\n";
+    "                   [--outCopyRatio FILE]\n"
+    "                   [--regionMinSupport N] [--problemMode {add,replace}] [--dropProblemRegions]\n";
 
-const char* const kHelp =
+const char* const kUsageTail =
+    "                   [--threads INT] [--help] [--version]\n";
+
+const char* const kHelpHead =
     "\n"
     "Contact matrix evidence for structural variants. Junctions from read-level\n"
     "calling are scored against the balanced matrix, and matrix-only candidates are\n"
@@ -152,11 +157,33 @@ const char* const kHelp =
     "                        anywhere on the chromosome (cis).\n"
     "  --outCopyRatio FILE   Write the copy-number segments as BEDGRAPH (copy ratio relative to\n"
     "                        the genome median).\n"
+    "  --regionMinSupport N  With intervals (--regionsFile or region resources): a read junction\n"
+    "                        with a breakend in an interval needs the smaller of --minSupport and\n"
+    "                        N. Default: 0 (the same threshold inside and outside).\n"
+    "  --problemMode {add,replace}\n"
+    "                        With problem regions: add (default) marks the events with a\n"
+    "                        breakend in them as artefacts like the entries of --excludeJunctions,\n"
+    "                        both inputs act; replace uses the problem regions instead of\n"
+    "                        --excludeJunctions.\n"
+    "  --dropProblemRegions  Remove the events in problem regions instead of marking them.\n";
+
+const char* const kHelpTail =
     "  --threads INT, -p INT\n"
     "                        Number of threads. The output does not depend on it.\n"
     "                        (Default: 4).\n"
     "  --help, -h            Show this help message and exit.\n"
-    "  --version             Show program's version number and exit.\n";
+    "  --version             Show program's version number and exit.\n"
+    "\n"
+    "Search modes (resources of the manifest are described in docs/sv_resources_spec.md; the\n"
+    "chromosome names and lengths are those of the first matrix). With intervals the scored\n"
+    "read junctions and the matrix-only candidates are those with a breakend in an interval\n"
+    "(--regionsMode restrict, default; the scans calibrate their null over the whole genome, so\n"
+    "the candidates are the subset of the unrestricted ones, and the Benjamini-Hochberg q is\n"
+    "taken over fewer rows) or all of them are kept and flagged (--regionsMode relax). A\n"
+    "breakend lies in an interval when its bin of the finest resolution overlaps it. The column\n"
+    "in_region (1 or 0) is appended after cn_step2 only with intervals, the column\n"
+    "in_problem_region only with problem regions. Without these options the output is the\n"
+    "same as before.\n";
 
 void write_file(const std::string& path, const std::string& text) {
     std::ofstream out(path, std::ios::binary | std::ios::trunc);
@@ -172,7 +199,9 @@ int main(int argc, char** argv) {
     cli::Parser parser("hicMatrixSV",
                        "Contact matrix evidence for structural variants: scores junctions and detects "
                        "matrix-only candidates.");
-    parser.set_usage(kUsage).set_help(kHelp).set_version_string(hicx::kVersion);
+    const std::string usage = std::string(kUsageHead) + hicx::sv::resource_usage_text(false) + kUsageTail;
+    const std::string help_text = std::string(kHelpHead) + hicx::sv::resource_help_text(false) + kHelpTail;
+    parser.set_usage(usage).set_help(help_text).set_version_string(hicx::kVersion);
     cli::ArgumentGroup& required = parser.group("Required arguments");
     required.add({"--matrix", "-m"}).nargs("+").required().input({"cool", "mcool"}).help("Balanced cool or mcool matrices.");
     required.add({"--outFileName", "-o"}).required().output({"tabular"}).help("Output table.");
@@ -212,6 +241,10 @@ int main(int argc, char** argv) {
     optional.add({"--cnvMinZ"}).type("float").default_value(8.0).help("Smallest Poisson z of the raw counts of the predicted quadrant of a pair of copy-number boundaries.");
     optional.add({"--cnvRescueCoverage"}).type("float").default_value(0.15).help("Masked bins with this fraction of the median coverage are used with coverage weights by the copy-number layer.");
     optional.add({"--outCopyRatio"}).output({"bedgraph"}).help("Write the copy-number segments as BEDGRAPH.");
+    optional.add({"--regionMinSupport"}).type("int").default_value(std::int64_t{0}).help("Inside an interval the read junction support threshold is the smaller of --minSupport and this number.");
+    optional.add({"--problemMode"}).choices({"add", "replace"}).default_value("add").help("add: problem regions and --excludeJunctions act together; replace: problem regions instead of --excludeJunctions.");
+    optional.add({"--dropProblemRegions"}).action(cli::Action::StoreTrue).help("Remove the events in problem regions instead of marking them.");
+    hicx::sv::add_resource_options(optional, false);
     optional.add({"--threads", "-p"}).type("int").metavar("INT").default_value(std::int64_t{4}).help("Number of threads.");
     optional.add({"--help", "-h"}).action(cli::Action::Help).help("Show this help message and exit.");
     optional.add({"--version"}).version(std::string("%(prog)s ") + hicx::kVersion);
@@ -251,15 +284,28 @@ int main(int argc, char** argv) {
     o.cnv_gain_log2 = ns.real("cnvGainLog2");
     o.cnv_min_z = ns.real("cnvMinZ");
     o.cnv_rescue_coverage = ns.real("cnvRescueCoverage");
+    {
+        hicx::sv::ResourceOptions resource = hicx::sv::read_resource_options(ns, false);
+        o.selection = std::move(resource.request);
+        o.regions_mode = resource.regions_mode;
+        o.region_min_support = ns.integer("regionMinSupport");
+        o.problem_mode = ns.str("problemMode");
+        o.drop_problem_regions = ns.flag("dropProblemRegions");
+        if (o.region_min_support < 0) {
+            std::fprintf(stderr, "hicMatrixSV: --regionMinSupport must not be negative\n");
+            return 2;
+        }
+    }
     const std::int64_t threads = ns.integer("threads");
     if (threads < 1) {
-        std::fputs(kUsage, stderr);
+        std::fputs(usage.c_str(), stderr);
         std::fputs("hicMatrixSV: error: argument --threads: must be at least 1\n", stderr);
         return 2;
     }
     o.threads = static_cast<unsigned>(std::min<std::int64_t>(threads, 256));
     try {
         const hicx::matrixsv::Result result = hicx::matrixsv::run(o);
+        for (const std::string& message : result.messages) std::fprintf(stderr, "hicMatrixSV: %s\n", message.c_str());
         write_file(ns.str("outFileName"), result.tsv);
         if (ns.given("outBedpe")) write_file(ns.str("outBedpe"), result.bedpe);
         if (ns.given("outRanked")) write_file(ns.str("outRanked"), result.ranked);
@@ -267,6 +313,10 @@ int main(int argc, char** argv) {
         std::fprintf(stderr, "hicMatrixSV: %zu read junctions (%zu below --minSupport); both %zu, read_only %zu, matrix_only %zu, matrix_cnv %zu, matrix_secondary %zu, matrix_subtelomeric %zu\n",
                      result.read_junctions, result.skipped_junctions, result.both, result.read_only, result.matrix_only, result.matrix_cnv,
                      result.matrix_secondary, result.matrix_subtelomeric);
+        if (result.has_regions) {
+            std::fprintf(stderr, "hicMatrixSV: %zu read junctions or candidates outside the intervals were left out\n", result.outside_regions);
+        }
+        if (result.has_problem) std::fprintf(stderr, "hicMatrixSV: %zu events in problem regions\n", result.in_problem);
     } catch (const std::exception& error) {
         std::fprintf(stderr, "hicMatrixSV: %s\n", error.what());
         return 1;

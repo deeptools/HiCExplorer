@@ -14,6 +14,8 @@
 #include <string>
 #include <vector>
 
+#include "hicx/sv/resources.hpp"
+
 namespace hicx::matrixsv {
 
 struct Options {
@@ -56,6 +58,15 @@ struct Options {
     double cnv_min_z = 8.0;        // Poisson z of the raw counts of the predicted quadrant of a boundary pair
     double cnv_gain_log2 = 0.3;    // a breakend that keeps a segment this far (log2) above the genome and above its chromosome is a local gain; two of them need no decay
     double cnv_rescue_coverage = 0.15;  // masked bins with this fraction of the median coverage are used with coverage weights
+    // Search modes and resources (docs/sv_resources_spec.md). Nothing here changes the output unless it is given.
+    // Interval sources (--regionsFile, region resources) restrict the scored read junctions and the matrix-only
+    // candidates to those with a breakend in an interval ("restrict") or only flag them ("relax"). Problem regions
+    // (--problemFile, resources of the role problem) mark the events with a breakend in them as artefacts.
+    sv::SelectionRequest selection;
+    std::string regions_mode = "restrict";  // restrict or relax
+    std::int64_t region_min_support = 0;    // > 0: inside an interval min_support is lowered to this when smaller
+    std::string problem_mode = "add";       // add: problem regions and exclude_junctions; replace: problem regions instead
+    bool drop_problem_regions = false;      // remove the events in problem regions instead of marking them
     unsigned threads = 4;
 };
 
@@ -72,6 +83,11 @@ struct Result {
     std::size_t matrix_only = 0;
     std::size_t matrix_secondary = 0;     // weaker corners inside the derivative block of a stronger event
     std::size_t matrix_subtelomeric = 0;  // candidates with both breakends near chromosome ends
+    std::vector<std::string> messages;    // one line per resource file that was loaded
+    bool has_regions = false;             // column in_region present
+    bool has_problem = false;             // column in_problem_region present
+    std::size_t outside_regions = 0;      // read junctions and candidates that restrict mode left out
+    std::size_t in_problem = 0;           // events (rows) with a breakend in a problem region, dropped or marked
 };
 
 // Throws std::runtime_error with a message for the user.

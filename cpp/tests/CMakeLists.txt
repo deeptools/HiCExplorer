@@ -217,6 +217,9 @@ add_test(NAME hicMatrixQC_cli
 add_test(NAME hicMatrixSV_cli
          COMMAND ${HICX_BASH} "${CMAKE_CURRENT_SOURCE_DIR}/cli/hicMatrixSV_cli.sh"
                  $<TARGET_FILE:hicMatrixSV> $<TARGET_FILE:sv_fixture_gen>)
+add_test(NAME hicMatrixSV_resources_cli
+         COMMAND ${HICX_BASH} "${CMAKE_CURRENT_SOURCE_DIR}/cli/hicMatrixSV_resources_cli.sh"
+                 $<TARGET_FILE:hicMatrixSV> $<TARGET_FILE:sv_fixture_gen>)
 
 # hicDetectStripes against Stripenn's own output on a small synthetic cooler.
 add_test(NAME hicDetectStripes_oracle
