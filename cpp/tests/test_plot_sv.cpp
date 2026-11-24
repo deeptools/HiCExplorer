@@ -21,6 +21,7 @@
 #include "hicx/cool_adapter.hpp"
 #include "hicx/matrix_data.hpp"
 #include "hicx/sparse_matrix.hpp"
+#include "hicx/sv/resources.hpp"
 
 namespace fs = std::filesystem;
 
@@ -329,4 +330,80 @@ TEST_CASE("hicPlotSV draws the events of a synthetic matrix in the order of the 
     CHECK(slurp(out1 + "/events.tsv") == slurp(out4 + "/events.tsv"));
     CHECK(slurp(out1 + "/report.pdf") == slurp(out4 + "/report.pdf"));
     CHECK(slurp(out1 + "/events/del3M.pdf") == slurp(out4 + "/events/del3M.pdf"));
+}
+
+// Search modes and resources: names in --excludeRegions, intervals to draw, problem regions.
+TEST_CASE("hicPlotSV takes resource names, intervals and problem regions") {
+    const std::string dir = work_dir();
+    const std::string path = dir + "/syn.mcool";
+    if (!fs::exists(path)) write_mcool(path);
+    write_tables(dir);
+    const std::string res = dir + "/resdir";
+    fs::remove_all(res);
+    fs::create_directories(res + "/hg19");
+    fs::copy_file(dir + "/exclude.bed", res + "/hg19/excl_res.bed");
+    fs::copy_file(dir + "/exclude2.bed", res + "/hg19/prob_res.bed");
+    std::ofstream(res + "/hg19/hot.bed") << "chr1\t2900000\t3100000\n";
+    {
+        std::ofstream manifest(res + "/manifest.tsv");
+        manifest << "name\tbuild\ttype\tclass\tspecies\tfile\tsource\taccession\tlicence\tchecksum\n";
+        for (const auto& [name, role] : std::vector<std::pair<std::string, std::string>>{
+                 {"excl_res", "-"}, {"prob_res", "problem"}, {"hot", "-"}}) {
+            manifest << name << "\thg19\tregions\t" << role << "\t-\thg19/" << name << ".bed\ttest\t-\tCC0\tsha256:"
+                     << hicx::sv::sha256_file_hex(res + "/hg19/" + name + ".bed") << "\n";
+        }
+    }
+    const auto run = [&](const std::string& out, const std::string& options) {
+        const std::string python = std::getenv("HICX_PLOT_PYTHON") ? std::getenv("HICX_PLOT_PYTHON") : "python3";
+        fs::remove_all(out);
+        const std::string command = "HICX_PLOT_PYTHON='" + python + "' '" HICX_PLOT_SV_EXE "' --matrix " + dir + "/syn.mcool --svs " +
+                                    dir + "/svs.tsv --smallVariants " + dir + "/small.tsv --outFolder " + out +
+                                    " --sampleName synthetic --threads 2 --dpi 80 " + options + " > " + out + ".log 2>&1";
+        return std::system(command.c_str());
+    };
+    const auto statuses = [&](const std::string& out) {
+        std::map<std::string, std::vector<std::string>> by_id;
+        for (const auto& row : read_tsv(out + "/events.tsv")) by_id[row[0] == "page" ? "header" : row[1]] = row;
+        return by_id;
+    };
+    // names instead of files: the same events.tsv and the same pages
+    const std::string files = dir + "/rs_files", names = dir + "/rs_names";
+    REQUIRE(run(files, "--excludeRegions " + dir + "/exclude.bed " + dir + "/exclude2.bed") == 0);
+    REQUIRE(run(names, "--resourceDir " + res + " --excludeRegions hg19:excl_res hg19:prob_res") == 0);
+    CHECK(slurp(files + "/events.tsv") == slurp(names + "/events.tsv"));
+    // a name that is no resource and no file fails
+    CHECK(run(dir + "/rs_bad", "--resourceDir " + res + " --excludeRegions hg19:nothing") != 0);
+    CHECK(slurp(dir + "/rs_bad.log").find("available") != std::string::npos);
+    // problem regions of --problemFile hide like excluded regions
+    const std::string problem = dir + "/rs_problem";
+    REQUIRE(run(problem, "--problemFile " + dir + "/exclude.bed") == 0);
+    CHECK(statuses(problem).at("excl")[14] == "excluded_region");
+    CHECK(statuses(problem).at("excl")[16] == "excluded_region");
+    // a resource of the role problem in --resources does the same
+    const std::string role = dir + "/rs_role";
+    REQUIRE(run(role, "--resourceDir " + res + " --resources hg19:prob_res") == 0);
+    CHECK(statuses(role).at("manypartners")[14] == "excluded_region");
+    // intervals: restrict draws only the events with a breakend in them
+    const std::string restrict_dir = dir + "/rs_restrict";
+    REQUIRE(run(restrict_dir, "--resourceDir " + res + " --resources hg19:hot") == 0);
+    const auto restricted = statuses(restrict_dir);
+    CHECK(restricted.at("header").back() == "in_region");
+    CHECK(restricted.at("t_long_name_ins_11_9")[14] == "page");
+    CHECK(restricted.at("t_long_name_ins_11_9").back() == "1");
+    CHECK(restricted.at("del3M")[14] == "outside_regions");
+    CHECK(restricted.at("del3M")[0] == "NA");
+    CHECK(restricted.at("del3M").back() == "0");
+    CHECK(!fs::exists(restrict_dir + "/events/del3M.pdf"));
+    CHECK(fs::exists(restrict_dir + "/events/t_long_name_ins_11_9.pdf"));
+    // relax: every event as without intervals, only the column differs
+    const std::string relax = dir + "/rs_relax";
+    REQUIRE(run(relax, "--resourceDir " + res + " --resources hg19:hot --regionsMode relax") == 0);
+    const auto plain = statuses(files);
+    const auto relaxed = statuses(relax);
+    CHECK(relaxed.at("del3M")[14] == "page");
+    CHECK(relaxed.at("del3M").back() == "0");
+    CHECK(relaxed.at("t_long_name_ins_11_9").back() == "1");
+    // without intervals the table has the columns of before
+    CHECK(plain.at("header").back() == "flag");
+    CHECK(plain.at("header").size() == 17);
 }

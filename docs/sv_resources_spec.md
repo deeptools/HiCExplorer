@@ -281,6 +281,20 @@ shared part is `hicx/sv/region_search.hpp`):
   and the pairs without a mapped record; relax writes all; problem regions set the base quality of
   the aligned bases inside them to 2 (the "mask").
 
+Done for hicMatrixSV and hicPlotSV (as implemented):
+
+* hicMatrixSV: intervals restrict (`--regionsMode restrict`) the scored read junctions and the
+  matrix-only candidates to those with a breakend in an interval, or only flag them (`relax`); a
+  breakend is in an interval when its bin of the finest resolution overlaps it; the scans are not
+  restricted (the detection null is calibrated over all corners), so the candidates are a subset of
+  the unrestricted ones. `--regionMinSupport` lowers `--minSupport` for junctions in an interval.
+  Problem regions mark events like `--excludeJunctions` (`artefact_blacklist`, never supported);
+  `--problemMode add|replace` combines them with `--excludeJunctions`; `--dropProblemRegions`.
+  Columns `in_region` and `in_problem_region` (1 or 0) after `cn_step2` only with their option.
+* hicPlotSV: `--excludeRegions` entries that are no file are resource names; intervals select the
+  drawn events (`outside_regions` in events.tsv, column `in_region`); problem regions hide events as
+  a file of their own.
+
 Shared work that is still open and needed before the tools above: a per-tool
 `--dropProblemRegions` where wanted, the decision on one or two `in_region`
 columns for pair events, and the real content of `data/sv_resources` (the staged
