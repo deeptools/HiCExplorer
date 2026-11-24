@@ -262,6 +262,18 @@ unmapped tail always read) and the `lowered(threshold, chrom, pos)` rule.
 | hicAllocateMultimappers | allocate only inside the intervals (speed); the tool is not in c7fa19d7, it lives on the branches sv-multimap and sv-multimap-ship | allocation thresholds, to be read from that branch | a library of transposon consensus sequences as the class of reads that are placed by the allocation | problem regions = the multimapper rich regions of the manifest |
 | hicPlotSV (hicPlotStructuralVariants) | draw only events that lie in the intervals | `--minSupport`, `--smallMinSupport`, `--genomeMinSupport` | `--classify` columns of the call tables are drawn as labels | `--excludeRegions` takes problem regions and `--resources` of the role problem |
 
+Status of the first integrations (branch sv-res-walks): hicMoleculeWalks, hicSVHaplotype and
+hicChainSV take `--regionsFile`, `--resources`, `--problemFile`, `--resourceDir`, `--regionsMode` and
+`--species` (hicMoleculeWalks also `--classify`) and `--regionMinSupport`, which lowers `--minSupport`
+(and `--minContacts` of hicChainSV) for a junction with a breakend in an interval; `--minEvent` of
+hicMoleculeWalks is not lowered. Decisions: the input of hicMoleculeWalks is always read completely (the
+mates of a molecule lie far apart and the file is unsorted), so restrict keeps the walks with a segment in
+an interval; the junction tables and the pair tools have one `in_region` column, 1 when either breakend (or,
+for a chain, any junction) lies in an interval; problem regions are flagged only. hicMoleculeWalks
+library nodes use the edge symbol `*` and the chromosome name of the record; the loci, junctions and
+contacts are computed from the walk without them, so a library never changes them, and the walks file gets
+the column `library_class`.
+
 Shared work that is still open and needed before the tools above: a per-tool
 `--dropProblemRegions` where wanted, the decision on one or two `in_region`
 columns for pair events, and the real content of `data/sv_resources` (the staged

@@ -5,6 +5,7 @@
 Search modes and resources of the structural variant tools:
 
 - `hicFindInsertions` has regions mode (`--regionsFile`, `--regionsMode`, `--regionMinSupport`), sequence mode (`class`, `use=START-END`, `species` and `source` fields in the `--library` FASTA header) and an optional classification of the reported sequences (`--classify`, `--species`), and reads named resources of a manifest (`--resources`, `--resourceDir`, the folder `data/sv_resources`). Without these options the output is unchanged.
+- `hicMoleculeWalks`, `hicSVHaplotype` and `hicChainSV` take intervals (`--regionsFile`, region resources, `--regionsMode restrict|relax`, `--regionMinSupport`) and problem regions (`--problemFile`): walks, events or chains outside the intervals are left out or flagged (`in_region`, `in_problem_region`). `hicMoleculeWalks` also takes a sequence library (`--library`, sequence resources, `--classify`): unaligned pieces of reads that match a record become nodes of the walk (edge `*`, column `library_class`). Without these options the output is unchanged.
 
 New tools:
 
