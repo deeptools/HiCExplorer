@@ -21,6 +21,7 @@
 #include "hicx/gz_text.hpp"
 #include "hicx/mhic.hpp"
 #include "hicx/sv/alignment.hpp"
+#include "hicx/sv/region_search.hpp"
 #include "hicx/version.hpp"
 
 namespace hicx::sv {
@@ -381,28 +382,18 @@ AllocateResult allocate_multimappers(const AllocateOptions& opt) {
     }
 
     // ---- search modes and resources -----------------------------------------------------------------
-    SelectedResources selected;
-    {
-        const SelectionRequest& wanted = opt.selection;
-        if (!wanted.region_files.empty() || !wanted.problem_files.empty() || !wanted.resources.empty() ||
-            !wanted.species.empty()) {
-            selected = select_resources(wanted, names, reader1.reader().lengths());
-            result.messages = selected.messages;
-        }
-    }
+    RegionSearch search;  // hicx/sv/region_search.hpp: the resolution and the checks every tool shares
+    search.select(opt.selection, opt.regions_mode, static_cast<std::int32_t>(opt.region_min_support), opt.drop_problem_regions,
+                  false, names, reader1.reader().lengths());
+    const SelectedResources& selected = search.selected;
+    result.messages = selected.messages;
     if (!selected.sequences.empty() || !selected.classification.empty()) {
         throw std::runtime_error("sequence resources are not used by this tool: the allocation works on the alignments "
                                  "of the aligner (give region resources or BED files)");
     }
-    const bool has_regions = selected.has_regions;
-    const bool has_problem = selected.has_problem;
-    const bool restrict_to_regions = has_regions && opt.regions_mode != "relax";
-    if (opt.region_min_support > 0 && !has_regions) {
-        throw std::runtime_error("--regionMinSupport needs intervals (--regionsFile or a region resource)");
-    }
-    if (opt.drop_problem_regions && !has_problem) {
-        throw std::runtime_error("--dropProblemRegions needs problem regions (--problemFile or a resource of the role problem)");
-    }
+    const bool has_regions = search.regions;
+    const bool has_problem = search.problem;
+    const bool restrict_to_regions = search.restrict;
     const RegionsByTid region_index(selected.regions, names);
     const RegionsByTid problem_index(selected.problem, names);
     if (has_regions) {
