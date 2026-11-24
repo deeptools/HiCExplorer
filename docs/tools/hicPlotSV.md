@@ -8,7 +8,11 @@ usage: hicPlotSV --matrix MATRIX --svs SVS --outFolder OUTFOLDER
                  [--sampleName SAMPLENAME] [--maxEvents MAXEVENTS]
                  [--minSupport MINSUPPORT] [--genomeMinSupport N]
                  [--genomeMaxPartners N] [--genomeMaxEvents N]
-                 [--excludeRegions BED]
+                 [--excludeRegions BED_OR_NAME [BED_OR_NAME ...]]
+                 [--regionsFile REGIONSFILE [REGIONSFILE ...]]
+                 [--resources RESOURCES [RESOURCES ...]]
+                 [--problemFile PROBLEMFILE [PROBLEMFILE ...]]
+                 [--resourceDir RESOURCEDIR] [--regionsMode {restrict,relax}]
                  [--dpi DPI] [--threads THREADS]
                  [--help] [--version]
 
@@ -55,9 +59,11 @@ Optional arguments:
                         priority: layer both (by q and score, then support),
                         matrix_only (by score, else o/e), read_only (by support).
                         Small variants are always drawn (default: 100).
-  --excludeRegions BED  Regions to hide; events with a breakend inside are hidden from
+  --excludeRegions BED_OR_NAME [BED_OR_NAME ...]
+                        Regions to hide; events with a breakend inside are hidden from
                         the genome wide pages, get no event page and are flagged in
-                        events.tsv.
+                        events.tsv. An entry is a BED file or, when no such file exists,
+                        a resource name of the manifest ([BUILD:]NAME).
   --dpi DPI             Resolution of the raster parts of the figures (default: 200).
   --threads THREADS, -t THREADS
                         Accepted for compatibility; the output does not depend on it
@@ -99,6 +105,10 @@ Size classes: interchromosomal, below 1 kb, 1 kb to 100 kb, 100 kb to 1 Mb, 1 Mb
 The genome wide pages show the layers `both` and `matrix_only` and the `read_only` events with support of at least `--genomeMinSupport` (default 10) and at most `--genomeMaxPartners` partners at either breakend (default 3), without events that have a breakend inside a region of `--excludeRegions`. Event pages follow the same filter unless `--minSupport` is given; at most `--maxEvents` (default 200) pages are written, `matrix_only` and `both` first, then by read support. The caption of every genome page gives the numbers shown and hidden; `events.tsv` has the columns `genome_page` and `flag` (`excluded_region`, `low_confidence`). The pass-through columns `nearby_junctions`, `chain_id`, `haplotype1` and `haplotype2` are shown in the derivative panel when present.
 
 Priority, for the event pages and the genome pages: layer `both` first (by the best `q_<res>` of hicMatrixSV, then `score`, then support), then `matrix_only` (by `score`, else the o/e at the finest resolution), then `read_only` by support; missing columns fall back to the next key. The genome pages draw at most `--genomeMaxEvents` (default 100) events, larger markers for higher priority, and always the small variants. Marker colours: vermillion for `both`, black for `read_only`, purple for `matrix_only`. `cpp/scripts/make_exclude_bed_hg19.sh` builds a merged exclusion BED of segmental duplications, satellites and simple repeats from the hg19 repeat annotation.
+
+## Search modes and resources
+
+`--excludeRegions` takes BED files and names of the resource manifest (`hg38:problem_regions`; an entry that is no file is looked up as a resource, regions of either role); every entry is counted by name in the caption. `--regionsFile` and the region resources of `--resources` select the events to draw: with `--regionsMode restrict` (default) only events with a breakend in an interval are drawn, the others get the status `outside_regions` in `events.tsv` and no page; with `--regionsMode relax` all are drawn. The column `in_region` (1 or 0) is added to `events.tsv` only when intervals are given. `--problemFile` and the resources of the role `problem` hide events like `--excludeRegions`, as one file of their own (`problem regions` in the caption). The chromosome names and lengths for the checks are those of `--matrix`; the other options of the resource collection are described in `docs/sv_resources_spec.md`. Without these options the output is unchanged.
 
 ## Event page
 
