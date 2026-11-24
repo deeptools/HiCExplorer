@@ -19,6 +19,9 @@
 
 namespace hicx::sv {
 
+// Group alias of the resource manifest: all regions entries of the role problem.
+inline constexpr const char* kProblemRegionsAlias = "problem_regions";
+
 // ---------------------------------------------------------------------------------------------
 // Builds, species, checksums.
 
@@ -58,6 +61,9 @@ class ResourceManifest {
 
     [[nodiscard]] const std::string& directory() const noexcept { return directory_; }
     [[nodiscard]] const std::vector<ResourceEntry>& entries() const noexcept { return entries_; }
+    // The name `problem_regions` is a group alias: when no entry has this name it expands to every
+    // regions entry of the role problem (problem_blacklist_v2, problem_gaps, problem_satellites,
+    // problem_segdups) of the build.
     // Entries with this name whose build is `build` or all, in manifest order; build empty: only the
     // entries of the build all.
     [[nodiscard]] std::vector<const ResourceEntry*> find(const std::string& name, const std::string& build) const;

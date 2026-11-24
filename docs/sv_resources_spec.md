@@ -186,7 +186,9 @@ the places looked at; it occurs only when a resource is requested.
 hg38 and the build independent `viruses`. A name resolves to the entries with
 that name and the requested build or the build `all`; several species give
 several entries. A name that is not in the manifest is an error that lists
-the names. The default build for items without prefix is the build of the BAM
+the names. The name `problem_regions` is a group alias: unless an entry has that name, it expands to every
+regions entry of the role problem of the build (`problem_blacklist_v2`, `problem_gaps`, `problem_satellites`,
+`problem_segdups`; the builds without one of them give the others). The default build for items without prefix is the build of the BAM
 header (3.5); if that is unknown a region resource needs the prefix.
 Region resources go to the regions mode; sequence resources are appended to the
 library of the sequence mode. Sample species (when not given by `--species`):

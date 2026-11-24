@@ -425,6 +425,35 @@ TEST_CASE("sv resources: the classes order ties vector, transgene, tag, virus") 
     CHECK(class_priority("") == class_priority("other"));
 }
 
+TEST_CASE("sv resources: problem_regions is a group alias of the entries with the role problem") {
+    TempDir dir("alias");
+    const std::string bed = "chr21\t10\t20\n";
+    for (const char* f : {"hg38/hot.bed", "hg38/problem_a.bed", "hg38/problem_b.bed", "hg19/problem_a.bed"}) {
+        dir.file(f, bed);
+    }
+    dir.file("manifest.tsv",
+             manifest_text(row("hot", "hg38", "regions", "-", "-", "hg38/hot.bed", bed) +
+                           row("problem_a", "hg38", "regions", "problem", "-", "hg38/problem_a.bed", bed) +
+                           row("problem_b", "hg38", "regions", "problem", "-", "hg38/problem_b.bed", bed) +
+                           row("problem_a", "hg19", "regions", "problem", "-", "hg19/problem_a.bed", bed)));
+    const ResourceManifest m = ResourceManifest::load(dir.str());
+    const auto got = m.find("problem_regions", "hg38");
+    REQUIRE(got.size() == 2);
+    CHECK(got[0]->name == "problem_a");
+    CHECK(got[1]->name == "problem_b");
+    CHECK(m.find("problem_regions", "hg19").size() == 1);
+    CHECK(m.find("problem_regions", "mm10").empty());
+    CHECK(m.find("problem_regions", "").empty());
+
+    SelectionRequest request;
+    request.resource_dir = dir.str();
+    request.resources = {"problem_regions"};  // the header is hg19: one entry
+    const SelectedResources sel = select_resources(request, kNames, kLengths);
+    CHECK(sel.has_problem);
+    CHECK_FALSE(sel.has_regions);
+    CHECK(sel.problem.size() == 1);  // the same interval in both files, merged
+}
+
 TEST_CASE("sv resources: select_resources resolves names, builds and files") {
     TempDir dir("select");
     const std::string hot19 = "chr21\t100\t200\nchr1\t5\t50\n";

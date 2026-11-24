@@ -314,7 +314,16 @@ ResourceManifest ResourceManifest::load(const std::string& directory) {
 
 std::vector<const ResourceEntry*> ResourceManifest::find(const std::string& name, const std::string& build) const {
     std::vector<const ResourceEntry*> out;
+    // the group alias: every region entry of the role problem of the build, when no entry has the name
+    const bool alias = name == kProblemRegionsAlias &&
+                       std::none_of(entries_.begin(), entries_.end(), [&](const ResourceEntry& e) { return e.name == name; });
     for (const ResourceEntry& e : entries_) {
+        if (alias) {
+            if (e.type == "regions" && e.cls == "problem" && (e.build == "all" || (!build.empty() && e.build == build))) {
+                out.push_back(&e);
+            }
+            continue;
+        }
         if (e.name == name && (e.build == "all" || (!build.empty() && e.build == build))) {
             out.push_back(&e);
         }
