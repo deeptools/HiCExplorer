@@ -100,3 +100,40 @@ TEST_CASE("sv modes: hicMoleculeWalks refuses a region threshold without interva
     o.region_min_support = 1;
     CHECK_THROWS_AS(static_cast<void>(run_molecule_walks(o)), std::runtime_error);
 }
+
+TEST_CASE("sv modes: hicMoleculeWalks library nodes leave the called junctions as they are") {
+    TempDir dir("sv_modes_walks_library");
+    MoleculeWalkOptions o;
+    o.input = WalkInput::HicMates;
+    o.files = {kWalksFixture + "/lib_m1.bam", kWalksFixture + "/lib_m2.bam"};
+    o.enzyme = "none";
+    o.out_prefix = dir.file("plain");
+    o.threads = 2;
+    const MoleculeWalkResult plain = run_molecule_walks(o);
+    o.out_prefix = dir.file("lib");
+    o.libraries = {kWalksFixture + "/lib_vector.fa"};
+    const MoleculeWalkResult withlib = run_molecule_walks(o);
+    CHECK(withlib.counters.at("library_nodes") == 9);
+    CHECK(withlib.counters.at("edge*") == 9);
+    CHECK(plain.counters.count("library_nodes") == 0);
+    CHECK(withlib.called == plain.called);
+    CHECK(withlib.contacts_text == plain.contacts_text);
+    CHECK(withlib.pairs_text == plain.pairs_text);
+    CHECK(withlib.loci_histogram == plain.loci_histogram);
+    CHECK(withlib.junctions_text.substr(withlib.junctions_text.find('\n')) ==
+          plain.junctions_text.substr(plain.junctions_text.find('\n')));
+}
+
+TEST_CASE("sv modes: hicMoleculeWalks refuses a library without sequence and with Pore-C tables") {
+    TempDir dir("sv_modes_walks_library_refuse");
+    write_text(dir.file("empty.fa"), "");
+    MoleculeWalkOptions o = walk_options(dir);
+    o.libraries = {dir.file("empty.fa")};
+    CHECK_THROWS_AS(static_cast<void>(run_molecule_walks(o)), std::runtime_error);
+    MoleculeWalkOptions table;
+    table.input = WalkInput::PoreCTable;
+    table.files = {kWalksFixture + "/porec_full.csv.gz"};
+    table.out_prefix = dir.file("t");
+    table.libraries = {kWalksFixture + "/lib_vector.fa"};
+    CHECK_THROWS_AS(static_cast<void>(run_molecule_walks(table)), std::runtime_error);
+}

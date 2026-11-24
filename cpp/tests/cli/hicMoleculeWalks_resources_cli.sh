@@ -9,8 +9,12 @@
 #  2. relax: all walks, the columns in_region and in_problem_region; the other columns are those of
 #     the run without options.
 #  3. --regionMinSupport lowers the threshold of a junction with a breakend in an interval.
-#  4. the run without these options is byte identical to the run of the options with an empty effect.
-#  5. a BED file of another naming, --regionMinSupport without intervals and an unknown resource fail.
+#  4. --library: nodes of unaligned read pieces and of an unmapped mate (fixtures lib_m1.bam,
+#     lib_m2.bam, lib_vector.fa from make_library_fixture.py), class column, counters; the loci,
+#     junctions, contacts and pairs are those of the run without the library; the tables do not
+#     depend on the threads and the batch size; with intervals the library nodes follow restrict.
+#  5. a BED file of another naming, --regionMinSupport without intervals, an unknown resource,
+#     a library with Pore-C input and an even k-mer size fail.
 #
 # Usage: hicMoleculeWalks_resources_cli.sh <hicMoleculeWalks binary> <fixture directory>
 
@@ -82,6 +86,43 @@ expect "relax: the junction table has the same rows" bash -c "cmp -s <(cut -f1-1
 expect "minSupport 4 without intervals: no junction" bash -c "[ \$(grep -c '^chr[0-9A-Z]' '$work/s4.junctions.tsv') -eq 0 ]"
 "$tool" "${base[@]}" --minSupport 4 --regionMinSupport 3 --regionsFile "$work/b.bed" --regionsMode relax -o "$work/s3" > /dev/null 2>&1
 expect "regionMinSupport 3: the junction with a breakend in the interval is called" bash -c "[ \$(grep -c '^chr[0-9A-Z]' '$work/s3.junctions.tsv') -eq 1 ] && grep -q '^chr2.5259.L.chr3.9000.R' '$work/s3.junctions.tsv'"
+
+# 4. library
+lib=(--hic "$fx/lib_m1.bam" "$fx/lib_m2.bam" --enzyme none --minSupport 2)
+"$tool" "${lib[@]}" -o "$work/nolib" > /dev/null 2>&1
+for variant in "1 2000" "4 2000" "4 1"; do
+    t=${variant% *}
+    b=${variant#* }
+    "$tool" "${lib[@]}" --library "$fx/lib_vector.fa" --threads "$t" --batchSize "$b" -o "$work/lib_${t}_$b" > "$work/lib_${t}_$b.out" 2> /dev/null
+done
+expect "library: a node after an aligned piece (v0)" bash -c "gzip -dc '$work/lib_1_2000.walks.tsv.gz' | grep -q '^v0.2.chrA:1000-1060:+\*vecX:100-150:+|chrB:5000-5100:-.vector\$'"
+expect "library: an unmapped mate is one node (m0)" bash -c "gzip -dc '$work/lib_1_2000.walks.tsv.gz' | grep -q '^m0.1.chrA:2000-2100:+|vecX:200-300:+.vector\$'"
+expect "library: a node between two pieces (g0)" bash -c "gzip -dc '$work/lib_1_2000.walks.tsv.gz' | grep -q '^g0.3.chrA:3000-3040:+\*vecX:300-340:+\*chrB:7000-7040:+|chrA:9000-9100:-.vector\$'"
+expect "library: reads without a node keep their walk and get the class ." bash -c "gzip -dc '$work/lib_1_2000.walks.tsv.gz' | grep -q '^c0.2.chrA:15000-15100:+|chrB:16000-16100:-..\$'"
+expect "library: the header has library_class" bash -c "gzip -dc '$work/lib_1_2000.walks.tsv.gz' | head -1 | grep -q '^molecule.n_loci.walk.library_class\$'"
+expect "library: the counters library_nodes and edge*" grep -q "'edge\*': 9.*'library_nodes': 9" "$work/lib_1_2000.out"
+expect "library: the columns molecule, n_loci and the walk without nodes are those of the run without a library" \
+    bash -c "cmp -s <(gzip -dc '$work/nolib.walks.tsv.gz' | cut -f1,2) <(gzip -dc '$work/lib_1_2000.walks.tsv.gz' | cut -f1,2)"
+for table in junctions junction_contacts junction_pairs; do
+    if [ "$table" = junctions ]; then
+        expect "library: the junction rows equal the run without a library" \
+            bash -c "cmp -s <(tail -n +2 '$work/nolib.junctions.tsv') <(tail -n +2 '$work/lib_1_2000.junctions.tsv')"
+    else
+        expect "library: $table equals the run without a library" cmp -s "$work/nolib.$table.tsv" "$work/lib_1_2000.$table.tsv"
+    fi
+    expect "library: $table does not depend on the threads and the batch size" \
+        bash -c "cmp -s '$work/lib_1_2000.$table.tsv' '$work/lib_4_2000.$table.tsv' && cmp -s '$work/lib_1_2000.$table.tsv' '$work/lib_4_1.$table.tsv'"
+done
+expect "library: the walks do not depend on the threads and the batch size" \
+    bash -c "cmp -s <(gzip -dc '$work/lib_1_2000.walks.tsv.gz') <(gzip -dc '$work/lib_4_2000.walks.tsv.gz') && cmp -s <(gzip -dc '$work/lib_1_2000.walks.tsv.gz') <(gzip -dc '$work/lib_4_1.walks.tsv.gz')"
+printf 'chrA\t2000\t2100\n' > "$work/lib.bed"
+"$tool" "${lib[@]}" --library "$fx/lib_vector.fa" --regionsFile "$work/lib.bed" -o "$work/libr" > /dev/null 2>&1
+expect "library with intervals (restrict): only the walks of the interval, with their nodes" \
+    bash -c "[ \$(gzip -dc '$work/libr.walks.tsv.gz' | tail -n +2 | wc -l) -eq 3 ] && gzip -dc '$work/libr.walks.tsv.gz' | tail -n +2 | grep -q '^m1.1.chrA:2005-2105:+|vecX:203-303:+.vector.1\$'"
+expect "a library file with a k-mer size that is even fails" \
+    bash -c "! '$tool' --hic '$fx/lib_m1.bam' '$fx/lib_m2.bam' --enzyme none --library '$fx/lib_vector.fa' --libraryKmer 24 -o '$work/x' 2> /dev/null"
+expect "a library with Pore-C input fails" \
+    bash -c "! '$tool' --poreCTable '$fx/porec_full.csv.gz' --library '$fx/lib_vector.fa' -o '$work/x' 2> '$work/err.txt' && grep -q 'BAM input' '$work/err.txt'"
 
 # 5. refusals
 expect "a BED file with other chromosome names fails" \

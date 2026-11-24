@@ -32,7 +32,10 @@ const char* const kUsageHead =
     "                        [--clusterDistance CLUSTERDISTANCE]\n"
     "                        [--minSupport MINSUPPORT] [--resolution RESOLUTION]\n"
     "                        [--maxMolecules MAXMOLECULES] [--batchSize BATCHSIZE]\n"
-    "                        [--regionMinSupport REGIONMINSUPPORT]\n";
+    "                        [--regionMinSupport REGIONMINSUPPORT]\n"
+    "                        [--library LIBRARY [LIBRARY ...]] [--libraryKmer LIBRARYKMER]\n"
+    "                        [--libraryMinHits LIBRARYMINHITS]\n"
+    "                        [--libraryMinLength LIBRARYMINLENGTH]\n";
 
 const char* const kUsageTail =
     "                        [--threads THREADS]\n"
@@ -53,6 +56,7 @@ const char* const kHelpHead =
     "  |  mate gap: the unsequenced middle of a Hi-C pair\n"
     "  .  read gap: segments separated by unaligned read sequence\n"
     "  ^  fold-back: the next segment overlaps the previous one on the opposite strand\n"
+    "  *  library: to or from a node of a sequence library (--library)\n"
     "Segments contiguous in the reference (same chromosome and strand, less than\n"
     "--minEvent bp apart) are merged first.\n"
     "\n"
@@ -124,7 +128,26 @@ const char* const kHelpHead =
     "                        With intervals (--regionsFile or region resources): a junction\n"
     "                        with a breakend in an interval needs only the smaller of\n"
     "                        --minSupport and this number of molecules. Default: 0 (the\n"
-    "                        threshold is the same inside and outside).\n";
+    "                        threshold is the same inside and outside).\n"
+    "  --library LIBRARY [LIBRARY ...]\n"
+    "                        FASTA file(s) of a sequence library (vectors, viruses,\n"
+    "                        transposon consensus sequences; header fields class=, use=,\n"
+    "                        species=, source= as in hicFindInsertions). BAM input: an\n"
+    "                        unaligned piece of a read, or an unmapped mate, that matches a\n"
+    "                        record becomes a node of the walk, written as\n"
+    "                        record:start-end:strand and joined to its neighbours by '*'.\n"
+    "                        Sequence resources of --resources and the records of\n"
+    "                        --classify are searched as well. The walks file gets the column\n"
+    "                        library_class (the classes of the nodes of the walk, or '.').\n"
+    "                        Loci, junctions and contacts are those of a run without a\n"
+    "                        library; the counters get library_nodes and edge*.\n"
+    "  --libraryKmer LIBRARYKMER\n"
+    "                        Odd k-mer size of the library search. (Default: 25).\n"
+    "  --libraryMinHits LIBRARYMINHITS\n"
+    "                        K-mers a piece must share with a record. (Default: 3).\n"
+    "  --libraryMinLength LIBRARYMINLENGTH\n"
+    "                        Shortest unaligned piece that is searched; it must also be\n"
+    "                        longer than --maxGap. (Default: 30).\n";
 
 const char* const kHelpTail =
     "  --threads THREADS, -t THREADS\n"
@@ -134,7 +157,8 @@ const char* const kHelpTail =
     "\n"
     "Output files:\n"
     "  PREFIX.walks.tsv.gz        molecule, n_loci, walk (chrom:start-end:strand joined by\n"
-    "                             the edge symbols); with intervals the column in_region, with\n"
+    "                             the edge symbols); with a library the column library_class;\n"
+    "                             with intervals the column in_region, with\n"
     "                             problem regions in_problem_region (1: a piece of the walk\n"
     "                             overlaps one)\n"
     "  PREFIX.junctions.tsv       genomic edges clustered as hicFindJunctions does (same\n"
@@ -153,8 +177,8 @@ int main(int argc, char** argv) {
     namespace cli = hicx::cli;
     cli::Parser parser("hicMoleculeWalks",
                        "Reconstructs multi-fragment molecule walks from Hi-C pairs, long reads or Pore-C tables.");
-    const std::string usage = std::string(kUsageHead) + hicx::sv::resource_usage_text(false) + kUsageTail;
-    const std::string help_text = std::string(kHelpHead) + hicx::sv::resource_help_text(false) + kHelpTail;
+    const std::string usage = std::string(kUsageHead) + hicx::sv::resource_usage_text(true) + kUsageTail;
+    const std::string help_text = std::string(kHelpHead) + hicx::sv::resource_help_text(true) + kHelpTail;
     parser.set_usage(usage).set_help(help_text).set_version_string(hicx::kVersion);
 
     cli::ArgumentGroup& required = parser.group("Required arguments");
@@ -198,7 +222,11 @@ int main(int argc, char** argv) {
         .type("int")
         .default_value(0)
         .help("Inside an interval a junction needs the smaller of --minSupport and this number of molecules.");
-    hicx::sv::add_resource_options(optional, false);
+    optional.add({"--library"}).nargs("+").input({"fasta"}).help("FASTA file(s) of a sequence library for the nodes of the walks.");
+    optional.add({"--libraryKmer"}).type("int").default_value(25).help("Odd k-mer size of the library search.");
+    optional.add({"--libraryMinHits"}).type("int").default_value(3).help("K-mers a piece must share with a record.");
+    optional.add({"--libraryMinLength"}).type("int").default_value(30).help("Shortest unaligned piece that is searched.");
+    hicx::sv::add_resource_options(optional, true);
     optional.add({"--threads", "-t"}).type("int").default_value(4).help("Number of threads to use.");
     optional.add({"--help", "-h"}).action(cli::Action::Help).help("show this help message and exit");
     optional.add({"--version"}).version(std::string("%(prog)s ") + hicx::kVersion);
@@ -244,10 +272,20 @@ int main(int argc, char** argv) {
         return 2;
     }
     {
-        hicx::sv::ResourceOptions resource = hicx::sv::read_resource_options(ns, false);
+        hicx::sv::ResourceOptions resource = hicx::sv::read_resource_options(ns, true);
         options.selection = std::move(resource.request);
         options.regions_mode = resource.regions_mode;
         options.region_min_support = static_cast<std::int32_t>(ns.integer("regionMinSupport"));
+        if (ns.given("library")) {
+            options.libraries = ns.strs("library");
+        }
+        options.library_kmer = static_cast<std::int32_t>(ns.integer("libraryKmer"));
+        options.library_min_hits = static_cast<std::int32_t>(ns.integer("libraryMinHits"));
+        options.library_min_length = static_cast<std::int32_t>(ns.integer("libraryMinLength"));
+        if (options.library_kmer < 5 || options.library_kmer > 31 || options.library_kmer % 2 == 0) {
+            std::fprintf(stderr, "hicMoleculeWalks: --libraryKmer must be odd and between 5 and 31\n");
+            return 2;
+        }
         if (options.region_min_support < 0) {
             std::fprintf(stderr, "hicMoleculeWalks: --regionMinSupport must not be negative\n");
             return 2;
