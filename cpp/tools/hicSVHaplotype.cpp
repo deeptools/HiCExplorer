@@ -14,19 +14,23 @@
 #include "hicx/argparse.hpp"
 #include "hicx/resource_usage.hpp"
 #include "hicx/sv/event_haplotype.hpp"
+#include "hicx/sv/resource_options.hpp"
 #include "hicx/version.hpp"
 
 namespace {
 
-const char* const kUsage =
+const char* const kUsageHead =
     "usage: hicSVHaplotype --bam BAM --phasedVcf PHASEDVCF --outFileName OUTFILENAME\n"
     "                      [--junctions JUNCTIONS] [--eventsVcf EVENTSVCF]\n"
     "                      [--minSupport MINSUPPORT] [--top TOP]\n"
     "                      [--minBaseQuality MINBASEQUALITY] [--minVotes MINVOTES]\n"
-    "                      [--farOnly] [--holdout] [--threads THREADS]\n"
+    "                      [--farOnly] [--holdout] [--regionMinSupport REGIONMINSUPPORT]\n";
+
+const char* const kUsageTail =
+    "                      [--threads THREADS]\n"
     "                      [--help] [--version]\n";
 
-const char* const kHelp =
+const char* const kHelpHead =
     "\n"
     "Assigns structural variants and small variants to a haplotype with Hi-C read\n"
     "pairs. The reads that carry an event (alt reads) and the reads that span it\n"
@@ -68,6 +72,12 @@ const char* const kHelp =
     "                        (linkage beyond WGS pairs).\n"
     "  --holdout             Remove the event positions from the phased sites (accuracy\n"
     "                        test on phased SNVs).\n"
+    "  --regionMinSupport REGIONMINSUPPORT\n"
+    "                        With intervals: a junction with a breakend in an interval\n"
+    "                        needs only the smaller of --minSupport and this number of\n"
+    "                        deduplicated reads. Default: 0 (no change).\n";
+
+const char* const kHelpTail =
     "  --threads THREADS, -t THREADS\n"
     "                        Number of threads to use. (Default: 4).\n"
     "  --help, -h            show this help message and exit\n"
@@ -77,7 +87,8 @@ const char* const kHelp =
     "ref_reads, block (phase set), alt_h1, alt_h2 (pair votes of alt reads), alt_far\n"
     "(alt votes only from sites >= 10 kb away), p (two sided binomial test of the votes\n"
     "at 0.5), hap (1, 2 or NA), ref_h1, ref_h2, ref_consistent, contact_pairs, ct_h1,\n"
-    "ct_h2. After an empty line, '#pair' lines give the relation (cis or trans) of\n"
+    "ct_h2, then in_region (intervals given) and in_problem_region (problem regions\n"
+    "given). After an empty line, '#pair' lines give the relation (cis or trans) of\n"
     "event pairs in one block.\n";
 
 }  // namespace
@@ -86,7 +97,9 @@ int main(int argc, char** argv) {
     namespace cli = hicx::cli;
     cli::Parser parser("hicSVHaplotype",
                        "Assigns structural variants and small variants to a haplotype with Hi-C read pairs.");
-    parser.set_usage(kUsage).set_help(kHelp).set_version_string(hicx::kVersion);
+    const std::string usage = std::string(kUsageHead) + hicx::sv::resource_usage_text(false) + kUsageTail;
+    const std::string help_text = std::string(kHelpHead) + hicx::sv::resource_help_text(false) + kHelpTail;
+    parser.set_usage(usage).set_help(help_text).set_version_string(hicx::kVersion);
 
     cli::ArgumentGroup& required = parser.group("Required arguments");
     required.add({"--bam", "-b"}).required().input({"bam"}).help("Indexed BAM of paired Hi-C reads with mate fields.");
@@ -102,6 +115,11 @@ int main(int argc, char** argv) {
     optional.add({"--minVotes"}).type("int").default_value(3).help("Votes needed for a cis/trans call.");
     optional.add({"--farOnly"}).action(cli::Action::StoreTrue).help("Vote only with sites at least 10 kb from the event.");
     optional.add({"--holdout"}).action(cli::Action::StoreTrue).help("Remove the event positions from the phased sites.");
+    optional.add({"--regionMinSupport"})
+        .type("int")
+        .default_value(0)
+        .help("Inside an interval a junction needs the smaller of --minSupport and this number of reads.");
+    hicx::sv::add_resource_options(optional, false);
     optional.add({"--threads", "-t"}).type("int").default_value(4).help("Number of threads to use.");
     optional.add({"--help", "-h"}).action(cli::Action::Help).help("show this help message and exit");
     optional.add({"--version"}).version(std::string("%(prog)s ") + hicx::kVersion);
@@ -126,6 +144,16 @@ int main(int argc, char** argv) {
     options.min_votes = static_cast<std::int32_t>(ns.integer("minVotes"));
     options.far_only = ns.flag("farOnly");
     options.holdout = ns.flag("holdout");
+    {
+        hicx::sv::ResourceOptions resource = hicx::sv::read_resource_options(ns, false);
+        options.selection = std::move(resource.request);
+        options.regions_mode = resource.regions_mode;
+        options.region_min_support = static_cast<std::int32_t>(ns.integer("regionMinSupport"));
+        if (options.region_min_support < 0) {
+            std::fprintf(stderr, "hicSVHaplotype: --regionMinSupport must not be negative\n");
+            return 2;
+        }
+    }
     options.threads = static_cast<unsigned int>(std::max<std::int64_t>(1, ns.integer("threads")));
     const std::string out_file = ns.str("outFileName");
 
@@ -141,6 +169,12 @@ int main(int argc, char** argv) {
         std::size_t assigned = 0;
         for (const auto& row : result.rows) {
             assigned += row.hap != "NA" ? 1 : 0;
+        }
+        for (const std::string& message : result.messages) {
+            std::fprintf(stderr, "hicSVHaplotype: %s\n", message.c_str());
+        }
+        if (result.skipped_outside != 0) {
+            std::fprintf(stderr, "hicSVHaplotype: %zu events outside the intervals were skipped\n", result.skipped_outside);
         }
         std::printf("events %zu, assigned %zu\n", result.rows.size(), assigned);
         if (result.skipped_genotypes != 0) {

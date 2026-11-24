@@ -204,6 +204,12 @@ add_test(NAME hicSVHaplotype_cli
          COMMAND ${HICX_BASH} "${CMAKE_CURRENT_SOURCE_DIR}/cli/hicSVHaplotype_cli.sh"
                  $<TARGET_FILE:hicSVHaplotype> "${CMAKE_CURRENT_SOURCE_DIR}/fixtures/sv_haplo")
 
+# hicSVHaplotype search modes and resources (docs/sv_resources_spec.md section 6): intervals in
+# restrict and relax mode, problem regions and --regionMinSupport on fixtures/sv_haplo.
+add_test(NAME hicSVHaplotype_resources_cli
+         COMMAND ${HICX_BASH} "${CMAKE_CURRENT_SOURCE_DIR}/cli/hicSVHaplotype_resources_cli.sh"
+                 $<TARGET_FILE:hicSVHaplotype> "${CMAKE_CURRENT_SOURCE_DIR}/fixtures/sv_haplo")
+
 # hicHaplotypeContacts (no Python counterpart): its tables equal the ones the prototype wrote for the
 # same synthetic library (fixtures/sv_haplo).
 add_test(NAME hicHaplotypeContacts_cli

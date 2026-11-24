@@ -5,11 +5,13 @@
 
 #include <unistd.h>
 
+#include <algorithm>
 #include <filesystem>
 #include <fstream>
 #include <string>
 #include <vector>
 
+#include "hicx/sv/event_haplotype.hpp"
 #include "hicx/sv/molecule_walks.hpp"
 
 using namespace hicx::sv;
@@ -34,6 +36,7 @@ void write_text(const std::string& path, const std::string& text) {
 }
 
 const std::string kWalksFixture = HICX_SV_WALKS_FIXTURE_DIR;
+const std::string kHaploFixture = HICX_SV_HAPLO_FIXTURE_DIR;
 
 MoleculeWalkOptions walk_options(const TempDir& dir) {
     MoleculeWalkOptions o;
@@ -136,4 +139,75 @@ TEST_CASE("sv modes: hicMoleculeWalks refuses a library without sequence and wit
     table.out_prefix = dir.file("t");
     table.libraries = {kWalksFixture + "/lib_vector.fa"};
     CHECK_THROWS_AS(static_cast<void>(run_molecule_walks(table)), std::runtime_error);
+}
+
+namespace {
+
+HaplotypeOptions haplotype_options() {
+    HaplotypeOptions o;
+    o.bam = kHaploFixture + "/s1.bam";
+    o.phased_vcf = kHaploFixture + "/s1.phased.vcf";
+    o.junctions = kHaploFixture + "/s1.junctions.tsv";
+    o.events_vcf = kHaploFixture + "/s1.events.vcf";
+    o.threads = 2;
+    return o;
+}
+
+}  // namespace
+
+TEST_CASE("sv modes: hicSVHaplotype restrict skips the events outside the intervals, relax flags them") {
+    TempDir dir("sv_modes_haplo");
+    write_text(dir.file("a.bed"), "chr3\t50000\t50200\nchr2\t60700\t60900\n");
+    write_text(dir.file("p.bed"), "chr2\t60100\t60300\n");
+    const HaplotypeResult plain = assign_haplotypes(haplotype_options());
+    CHECK(plain.rows.size() == 18);
+    CHECK_FALSE(plain.region_column);
+    CHECK(plain.skipped_outside == 0);
+
+    HaplotypeOptions o = haplotype_options();
+    o.selection.region_files = {dir.file("a.bed")};
+    const HaplotypeResult restricted = assign_haplotypes(o);
+    REQUIRE(restricted.rows.size() == 3);
+    CHECK(restricted.skipped_outside == 15);
+    CHECK(restricted.region_column);
+    for (const HaplotypeRow& row : restricted.rows) {
+        CHECK(row.in_region);
+        // the rows are those of the run without intervals
+        const auto same = std::find_if(plain.rows.begin(), plain.rows.end(),
+                                       [&](const HaplotypeRow& r) { return r.id == row.id; });
+        REQUIRE(same != plain.rows.end());
+        CHECK(same->alt_reads == row.alt_reads);
+        CHECK(same->hap == row.hap);
+    }
+
+    o.regions_mode = "relax";
+    o.selection.problem_files = {dir.file("p.bed")};
+    const HaplotypeResult relaxed = assign_haplotypes(o);
+    REQUIRE(relaxed.rows.size() == 18);
+    CHECK(relaxed.problem_column);
+    std::size_t in_region = 0;
+    std::size_t in_problem = 0;
+    for (const HaplotypeRow& row : relaxed.rows) {
+        in_region += row.in_region ? 1 : 0;
+        in_problem += row.in_problem ? 1 : 0;
+    }
+    CHECK(in_region == 3);
+    CHECK(in_problem == 4);  // J1 and J5, both breakends (the partner lies in the region)
+    const std::string table = format_haplotype_table(relaxed);
+    CHECK(table.find("ct_h2\tin_region\tin_problem_region\n") != std::string::npos);
+}
+
+TEST_CASE("sv modes: hicSVHaplotype lowers the junction threshold inside an interval") {
+    TempDir dir("sv_modes_haplo_lowered");
+    write_text(dir.file("a.bed"), "chr3\t50000\t50200\n");
+    HaplotypeOptions o = haplotype_options();
+    o.events_vcf.clear();
+    o.min_support = 8;
+    CHECK(assign_haplotypes(o).rows.size() == 4);  // J1 (12) and J2 (9): both breakends each
+    o.selection.region_files = {dir.file("a.bed")};
+    o.regions_mode = "relax";
+    o.region_min_support = 3;
+    CHECK(assign_haplotypes(o).rows.size() == 8);  // plus the two junctions with support 6 and 3
+    o.selection.region_files.clear();
+    CHECK_THROWS_AS(static_cast<void>(assign_haplotypes(o)), std::runtime_error);
 }
