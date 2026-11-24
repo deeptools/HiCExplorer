@@ -13,8 +13,8 @@
 #  2. The unique bin pair counts and the multi read bin pairs (step 4) equal the original byte for byte.
 #  3. With the prior of the original (--priorFile) the posteriors (steps 6) equal the original byte for
 #     byte, at --threads 1 and 4.
-#  4. The prior fitted here (step 5) covers the same distances as the original and stays within a factor
-#     of 4 of it (the knots of the spline can differ from FITPACK, see the tool page).
+#  4. The prior fitted here (step 5) and the posteriors computed from it equal the original byte for byte, at
+#     --threads 1 and 4 (the spline is the FITPACK fit of SciPy's UnivariateSpline).
 #  5. With --junctions the allocation table equals the stored one at --threads 1 and 4, and the BAM
 #     files are identical for both thread counts.
 #  6. A missing mate file and a file that is not a BAM fail.
@@ -69,13 +69,14 @@ for threads in 1 4; do
         cmp -s "$work/p$threads.posteriors.tsv" "$fixtures/expected_oracle.posteriors.tsv"
 done
 
-# Step 5. The knots of the smoothing spline can differ from those of the original in some cases (see
-# docs/tools/hicAllocateMultimappers.md); the fit has to cover the same distances and stay within a factor of 4.
-expect "step 5: the fitted prior covers the distances of the prior of mHi-C within a factor of 4" bash -c "
-paste '$work/a.prior.tsv' '$fixtures/oracle_prior.tsv' | awk -F'\t' '
-    \$1 != \$3 { bad = 1 }
-    { r = \$2 / \$4; if (r < 0.25 || r > 4) bad = 1 }
-    END { exit (bad || NR < 10) }'"
+# Step 5. The prior fitted here is the prior of the original byte for byte (the smoothing spline is the FITPACK
+# fit that SciPy's UnivariateSpline runs), and so are the posteriors computed from it, at --threads 1 and 4.
+expect "step 5: the fitted prior equals the prior of mHi-C" cmp -s "$work/a.prior.tsv" "$fixtures/oracle_prior.tsv"
+for threads in 1 4; do
+    "$tool" -s "$m1" "$m2" -o "$work/f$threads" "${common[@]}" --noBam --threads $threads > /dev/null 2> "$work/err.txt"
+    expect "steps 5 and 6: prior and posteriors fitted here equal mHi-C (threads=$threads)" \
+        bash -c "cmp -s '$work/f$threads.prior.tsv' '$fixtures/oracle_prior.tsv' && cmp -s '$work/f$threads.posteriors.tsv' '$fixtures/expected_oracle.posteriors.tsv'"
+done
 
 for threads in 1 4; do
     "$tool" -s "$m1" "$m2" -o "$work/d$threads" "${common[@]}" --priorFile "$fixtures/oracle_prior.tsv" \

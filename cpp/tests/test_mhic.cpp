@@ -4,7 +4,9 @@
 #include <doctest/doctest.h>
 
 #include <cmath>
+#include <fstream>
 #include <random>
+#include <sstream>
 #include <string>
 #include <vector>
 
@@ -71,6 +73,70 @@ TEST_CASE("smoothing spline: residual budget and polynomial case") {
     // The value at the first and last abscissa is finite and evaluation clamps outside the data range.
     CHECK(std::isfinite(math::evaluate(fit, x.front())));
     CHECK(math::evaluate(fit, x.front() - 100) == doctest::Approx(math::evaluate(fit, x.front())));
+}
+
+namespace {
+std::vector<double> numbers(const std::string& line) {
+    std::vector<double> out;
+    std::istringstream in(line);
+    std::string field;
+    std::getline(in, field, '\t');  // the record name
+    while (std::getline(in, field, '\t')) {
+        out.push_back(std::strtod(field.c_str(), nullptr));
+    }
+    return out;
+}
+}  // namespace
+
+// The fit is the one of FITPACK as SciPy's UnivariateSpline calls it: a first call with at most max(m / 2, 8)
+// knots and, when that is too few, a second call that goes on from those knots with m + 4 at most. The
+// fixture was written by SciPy 1.11.4 (cpp/scripts/gen_smoothing_spline_fixture.py).
+TEST_CASE("smoothing spline: knots and values equal SciPy's UnivariateSpline bit for bit") {
+    std::ifstream in(std::string(HICX_MULTIMAP_FIXTURE_DIR) + "/spline_oracle.tsv");
+    REQUIRE(in.good());
+    std::string line;
+    int cases = 0;
+    int restarted = 0;
+    while (std::getline(in, line)) {
+        if (line.rfind("case\t", 0) != 0) {
+            continue;
+        }
+        std::istringstream header(line);
+        std::string tag, name, s_text, m_text, ier_text;
+        std::getline(header, tag, '\t');
+        std::getline(header, name, '\t');
+        std::getline(header, s_text, '\t');
+        std::getline(header, m_text, '\t');
+        std::getline(header, ier_text, '\t');
+        std::string xl, yl, kl, fl;
+        std::getline(in, xl);
+        std::getline(in, yl);
+        std::getline(in, kl);
+        std::getline(in, fl);
+        const std::vector<double> x = numbers(xl), y = numbers(yl), knots = numbers(kl), fit = numbers(fl);
+        const double s = std::strtod(s_text.c_str(), nullptr);
+        INFO("case " << name);
+        REQUIRE(x.size() == static_cast<std::size_t>(std::atoi(m_text.c_str())));
+        const math::SmoothingSpline spline = math::fit_smoothing_spline(x, y, s);
+        CHECK(spline.status == std::atoi(ier_text.c_str()));
+        REQUIRE(spline.knots.size() == knots.size());
+        bool same_knots = true;
+        for (std::size_t i = 0; i < knots.size(); ++i) {
+            same_knots = same_knots && spline.knots[i] == knots[i];
+        }
+        CHECK(same_knots);
+        bool same_values = true;
+        for (std::size_t i = 0; i < x.size(); ++i) {
+            same_values = same_values && math::evaluate(spline, x[i]) == fit[i];
+        }
+        CHECK(same_values);
+        if (knots.size() > static_cast<std::size_t>(std::max<int>(static_cast<int>(x.size()) / 2, 8)) + 0) {
+            ++restarted;
+        }
+        ++cases;
+    }
+    CHECK(cases == 13);
+    CHECK(restarted >= 3);  // cases that need the second call of FITPACK
 }
 
 TEST_CASE("mhic: derivative distance of a junction") {

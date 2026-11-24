@@ -192,8 +192,14 @@ SmoothingSpline fit_smoothing_spline(const std::vector<double>& xs, const std::v
         }
     }
     const int nmin = 2 * kK1;
-    const int nest = std::max(m + kK + 1, 2 * kK + 3);
     const int nmax = m + kK1;
+    // SciPy's UnivariateSpline first fits with nest = max(m / 2, 2 * (k + 1)) knots at most (the interpolating
+    // spline, s = 0, with nmax) and, when that is too small (ier = 1), continues the same fit with nest = m + k + 1
+    // from the knots it has (FITPACK iopt = 1). The knot schedule of the second call restarts with one added knot,
+    // so the two calls are needed for the knots of SciPy.
+    const int nest_first = (s > 0.0) ? std::max(m / 2, 2 * kK1) : nmax;
+    const int nest_max = std::max(m + kK + 1, 2 * kK + 3);
+    int nest = std::min(nest_first, nest_max);
     const double acc = kTol * s;
 
     std::vector<double> x(m + 1), y(m + 1);
@@ -204,10 +210,10 @@ SmoothingSpline fit_smoothing_spline(const std::vector<double>& xs, const std::v
     const double xb = x[1];
     const double xe = x[m];
 
-    std::vector<double> t(nest + 2, 0.0), c(nest + 2, 0.0), fpint(nest + 2, 0.0), z(nest + 2, 0.0);
-    std::vector<int> nrdata(nest + 2, 0);
-    std::vector<std::array<double, kK1 + 1>> a(nest + 2), q(m + 1);
-    std::vector<std::array<double, kK2 + 1>> g(nest + 2), b(nest + 2);
+    std::vector<double> t(nest_max + 2, 0.0), c(nest_max + 2, 0.0), fpint(nest_max + 2, 0.0), z(nest_max + 2, 0.0);
+    std::vector<int> nrdata(nest_max + 2, 0);
+    std::vector<std::array<double, kK1 + 1>> a(nest_max + 2), q(m + 1);
+    std::vector<std::array<double, kK2 + 1>> g(nest_max + 2), b(nest_max + 2);
 
     int n = nmin;
     int ier = -2;
@@ -228,6 +234,37 @@ SmoothingSpline fit_smoothing_spline(const std::vector<double>& xs, const std::v
 
     t[kK1] = xb;
     t[nmin - kK] = xe;
+    if (!(s > 0.0)) {
+        // s = 0: spline interpolation, the knots are located as for interpolation.
+        n = nmax;
+        set_interpolation_knots();
+    }
+    for (int call = 0; call < 2; ++call) {
+    if (call == 1) {
+        // Second call of FITPACK (iopt = 1) with nest = m + k + 1: fpint and nrdata are resized by cycling their
+        // contents (numpy.resize), then the fit goes on from the knots of the first call.
+        const int old_nest = nest;
+        nest = nest_max;
+        for (int p = old_nest + 1; p <= nest; ++p) {
+            fpint[p] = fpint[(p - 1) % old_nest + 1];
+            nrdata[p] = nrdata[(p - 1) % old_nest + 1];
+        }
+        accepted = false;
+        bool restart_from_polynomial = (n == nmin);
+        if (!restart_from_polynomial) {
+            fp0 = fpint[n];
+            fpold = fpint[n - 1];
+            nplus = nrdata[n];
+            restart_from_polynomial = !(fp0 > s);
+        }
+        if (restart_from_polynomial) {
+            n = nmin;
+            fpold = 0.0;
+            nplus = 0;
+            nrdata[1] = m - 2;
+        }
+        // ier is 1 on entry, as SciPy passes the code of the first call.
+    }
     for (int iter = 1; iter <= m + 1; ++iter) {
         if (n == nmin) {
             ier = -2;
@@ -236,7 +273,7 @@ SmoothingSpline fit_smoothing_spline(const std::vector<double>& xs, const std::v
         const int nk1 = n - kK1;
         {
             int i = n;
-            for (int j = 1; j <= kK; ++j) {
+            for (int j = 1; j <= kK1; ++j) {
                 t[j] = xb;
                 t[i] = xe;
                 --i;
@@ -302,7 +339,6 @@ SmoothingSpline fit_smoothing_spline(const std::vector<double>& xs, const std::v
         }
         if (n == nmax) {
             ier = -1;
-            fp = 0.0;
             accepted = true;
             break;
         }
@@ -368,6 +404,10 @@ SmoothingSpline fit_smoothing_spline(const std::vector<double>& xs, const std::v
             }
         }
         (void)reached_nmax;
+    }
+    if (!(call == 0 && ier == 1 && accepted && nest < nest_max)) {
+        break;
+    }
     }
 
     if (!accepted) {

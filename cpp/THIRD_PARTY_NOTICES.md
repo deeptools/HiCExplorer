@@ -320,3 +320,42 @@ LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING
 FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 ```
+
+## FITPACK (Dierckx), as distributed in SciPy
+
+- Location: `core/src/math/smoothing_spline.cpp` and `core/include/hicx/math/smoothing_spline.hpp`, used by `hicAllocateMultimappers`.
+- Origin: the cubic smoothing spline of `scipy.interpolate.UnivariateSpline` (SciPy 1.11.4), which is the FITPACK routine `curfit`/`fpcurf` of P. Dierckx (Curve and surface fitting with splines, Oxford University Press, 1993; netlib dierckx, in SciPy as `scipy/interpolate/fitpack/`). Translated to C++: `fpcurf`, `fpknot`, `fpback`, `fpbspl`, `fpdisc`, `fpgivs`, `fprota`, `fprati`, and the two calls (`fpcurf0`, `fpcurf1`) that `UnivariateSpline` makes. The test `tests/test_mhic.cpp` and the fixture `tests/fixtures/sv_multimap/spline_oracle.tsv` (written by `scripts/gen_smoothing_spline_fixture.py`) check knots and values against SciPy bit for bit.
+- Licence: BSD 3-Clause (the licence of SciPy, which distributes FITPACK), Copyright (c) 2001-2002 Enthought, Inc. 2003-2023, SciPy Developers.
+
+```
+Copyright (c) 2001-2002 Enthought, Inc. 2003-2023, SciPy Developers.
+All rights reserved.
+
+Redistribution and use in source and binary forms, with or without
+modification, are permitted provided that the following conditions
+are met:
+
+1. Redistributions of source code must retain the above copyright
+   notice, this list of conditions and the following disclaimer.
+
+2. Redistributions in binary form must reproduce the above
+   copyright notice, this list of conditions and the following
+   disclaimer in the documentation and/or other materials provided
+   with the distribution.
+
+3. Neither the name of the copyright holder nor the names of its
+   contributors may be used to endorse or promote products derived
+   from this software without specific prior written permission.
+
+THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS
+"AS IS" AND ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT
+LIMITED TO, THE IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR
+A PARTICULAR PURPOSE ARE DISCLAIMED. IN NO EVENT SHALL THE COPYRIGHT
+OWNER OR CONTRIBUTORS BE LIABLE FOR ANY DIRECT, INDIRECT, INCIDENTAL,
+SPECIAL, EXEMPLARY, OR CONSEQUENTIAL DAMAGES (INCLUDING, BUT NOT
+LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS OR SERVICES; LOSS OF USE,
+DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER CAUSED AND ON ANY
+THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT
+(INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE
+OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
+```

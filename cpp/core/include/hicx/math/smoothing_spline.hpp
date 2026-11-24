@@ -2,18 +2,24 @@
 //
 // The mHi-C prior (hicAllocateMultimappers) is the Fit-Hi-C null model: a cubic
 // smoothing spline through the binned contact probabilities by genomic distance,
-// followed by a non-increasing isotonic regression. The spline is the one of
-// Dierckx, "Curve and surface fitting with splines" (1993), section 5.2: knots
-// are added one data point at a time until the least-squares spline has a
-// residual sum of squares below s, then the smoothing parameter p of the
+// followed by a non-increasing isotonic regression. mHi-C fits it with
+// scipy.interpolate.UnivariateSpline(x, y, k=3, s=min(y)**2), which runs the
+// routine curfit/fpcurf of FITPACK (Dierckx, "Curve and surface fitting with
+// splines", 1993, section 5.2): knots are added until the least-squares spline
+// has a residual sum of squares below s, then the smoothing parameter p of the
 // penalised spline is found by rational interpolation so that the residual
-// equals s. The implementation here is written from that algorithm in C++; it
-// uses no code of SciPy or FITPACK.
+// equals s.
 //
-// Differences to a general spline library are on purpose: unit weights, degree 3,
-// the data range as the spline range, and the tolerance 0.001 and 20 iterations
-// of the reference implementation, so that the knots and the coefficients are the
-// ones the published method obtains.
+// This is a translation of fpcurf, fpknot, fpback, fpbspl, fpdisc, fpgivs, fprota
+// and fprati of FITPACK as distributed in SciPy 1.11.4 (BSD 3-Clause, see
+// THIRD_PARTY_NOTICES.md), in the order of its floating point operations, and of
+// the way UnivariateSpline calls it: a first call with at most
+// max(m / 2, 2 * (k + 1)) knots and, when that is too few, a second call with
+// m + k + 1 that goes on from the knots of the first (iopt = 1; the schedule of
+// the added knots restarts there, which is part of the result). Knots,
+// coefficients and values equal those of SciPy bit for bit (compiled without
+// floating point contraction). Unit weights, degree 3, the data range as the
+// spline range, tolerance 0.001 and 20 iterations.
 
 #ifndef HICX_MATH_SMOOTHING_SPLINE_HPP
 #define HICX_MATH_SMOOTHING_SPLINE_HPP
