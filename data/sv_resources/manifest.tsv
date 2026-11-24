@@ -1,5 +1,0 @@
-# Manifest of the SV resources (docs/sv_resources_spec.md, section 3.2).
-name	build	type	class	species	file	source	accession	licence	checksum
-placeholder_regions	hg19	regions	-	-	hg19/placeholder_regions.bed	synthetic placeholder for tests	-	CC0-1.0	sha256:f13b9585a9e6a115e621e21f0fa3507263d9761139e167168cb4fead78bb96ac
-placeholder_regions	hg38	regions	-	-	hg38/placeholder_regions.bed	synthetic placeholder for tests	-	CC0-1.0	sha256:f9cec5f8521ec62d5fadf451738a43c58462de41c8bf51bd5bbbc2f148b90e83
-placeholder_sequences	all	sequences	other	-	sequences/placeholder_sequences.fa	synthetic placeholder for tests	-	CC0-1.0	sha256:99eefd634a072b952b9d301866abe2e44b0437f083c908882ed2db55dff6a729
