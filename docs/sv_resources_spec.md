@@ -262,6 +262,22 @@ unmapped tail always read) and the `lowered(threshold, chrom, pos)` rule.
 | hicAllocateMultimappers | allocate only inside the intervals (speed); the tool is not in c7fa19d7, it lives on the branches sv-multimap and sv-multimap-ship | allocation thresholds, to be read from that branch | a library of transposon consensus sequences as the class of reads that are placed by the allocation | problem regions = the multimapper rich regions of the manifest |
 | hicPlotSV (hicPlotStructuralVariants) | draw only events that lie in the intervals | `--minSupport`, `--smallMinSupport`, `--genomeMinSupport` | `--classify` columns of the call tables are drawn as labels | `--excludeRegions` takes problem regions and `--resources` of the role problem |
 
+Decisions of the first integration (hicFindJunctions, hicFindSmallVariants, hicPrepareVariantBam; the
+shared part is `hicx/sv/region_search.hpp`):
+
+* hicFindJunctions: one `in_region` column for the pair (1 when one of the two breakends lies in an
+  interval), one `in_problem_region`. The columns come after all other columns (annotation, microc).
+  `--regionMinSupport` lowers `--minSupport` and `--rescueSupport`, and with `--assay microc` also
+  `--minExactMolecules`, of a call with a breakend in an interval. In restrict mode the molecules of
+  a call are those whose own alignment lies in the intervals (a read whose primary record lies
+  elsewhere and whose supplementary record lies in the interval is not read). The sequence mode
+  (`--library`, `partner_class`) and `--classify` are not integrated yet.
+* hicFindSmallVariants: an event belongs to an interval when its start does; `--minLength` is not
+  a support threshold and stays. `--dropProblemRegions` and `in_problem_region` as for the junctions.
+* hicPrepareVariantBam: restrict writes the read pairs of which a mapped record overlaps an interval
+  and the pairs without a mapped record; relax writes all; problem regions set the base quality of
+  the aligned bases inside them to 2 (the "mask").
+
 Shared work that is still open and needed before the tools above: a per-tool
 `--dropProblemRegions` where wanted, the decision on one or two `in_region`
 columns for pair events, and the real content of `data/sv_resources` (the staged
