@@ -40,7 +40,7 @@ const char* const kUsageHead =
     "                         [--requireLibrary] [--noLowConfidence]\n"
     "                         [--libraryTables PREFIX] [--detailTables]\n"
     "                         [--libraryClipMin LIBRARYCLIPMIN]\n"
-    "                         [--regionMinSupport REGIONMINSUPPORT]\n";
+    "                         [--regionMinSupport REGIONMINSUPPORT] [--dropProblemRegions]\n";
 
 const char* const kUsageTail =
     "                         [--chunkSize CHUNKSIZE] [--threads THREADS]\n"
@@ -162,7 +162,9 @@ const char* const kHelpHead =
     "                        and --minJunctionSupport are replaced by the smaller of their\n"
     "                        value and this number, so that the full evidence in known hot\n"
     "                        spots is reported. Default: 0 (the thresholds are the same\n"
-    "                        inside and outside).\n";
+    "                        inside and outside).\n"
+    "  --dropProblemRegions  Remove the events in problem regions (--problemFile, resources of\n"
+    "                        the role problem) instead of marking them.\n";
 
 const char* const kHelpTail =
     "  --chunkSize CHUNKSIZE\n"
@@ -182,7 +184,7 @@ const char* const kHelpTail =
     "consensus_reads, linked, left_seq, right_seq, consensus. Only with the option that\n"
     "fills it, further columns follow: element_class (--library with class= fields, or\n"
     "--classify), inserted_class, inserted_element, inserted_species, inserted_kmers\n"
-    "(--classify) and in_region (intervals given).\n"
+    "(--classify), in_region (intervals given) and in_problem_region (problem regions given).\n"
     "\n"
     "FASTA header fields of a --library record (after the name, key=value separated by\n"
     "space): class={vector,virus,transgene,tag,transposon,other}, use=START-END (1-based,\n"
@@ -295,6 +297,9 @@ int main(int argc, char** argv) {
         .type("int")
         .default_value(0)
         .help("Inside an interval every support threshold is replaced by the smaller of it and this number.");
+    optional.add({"--dropProblemRegions"})
+        .action(cli::Action::StoreTrue)
+        .help("Remove the events in problem regions instead of marking them.");
     hicx::sv::add_resource_options(optional, true);
     optional.add({"--chunkSize"})
         .type("int")
@@ -337,6 +342,7 @@ int main(int argc, char** argv) {
         hicx::sv::ResourceOptions resource = hicx::sv::read_resource_options(ns, true);
         options.selection = std::move(resource.request);
         options.regions_mode = resource.regions_mode;
+        options.drop_problem_regions = ns.flag("dropProblemRegions");
         options.region_min_support = integer("regionMinSupport");
         if (options.region_min_support < 0) {
             std::fprintf(stderr, "hicFindInsertions: --regionMinSupport must not be negative\n");

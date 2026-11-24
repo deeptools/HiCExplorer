@@ -4,6 +4,7 @@ namespace hicx::sv {
 
 void add_resource_options(cli::ArgumentGroup& group, bool classify) {
     group.add({"--regionsFile"}).nargs("+").input({"bed"}).help("BED file(s) of intervals to search.");
+    group.add({"--problemFile"}).nargs("+").input({"bed"}).help("BED file(s) of problem regions (flagged, not searched).");
     group.add({"--resources"}).nargs("+").help("Resources of the manifest: [BUILD:]NAME[,NAME ...].");
     group.add({"--resourceDir"}).help("Folder with manifest.tsv (default: HICX_SV_RESOURCES, else the installed data).");
     group.add({"--regionsMode"})
@@ -20,6 +21,9 @@ ResourceOptions read_resource_options(const cli::Namespace& ns, bool classify) {
     ResourceOptions o;
     if (ns.given("regionsFile")) {
         o.request.region_files = ns.strs("regionsFile");
+    }
+    if (ns.given("problemFile")) {
+        o.request.problem_files = ns.strs("problemFile");
     }
     if (ns.given("resources")) {
         o.request.resources = ns.strs("resources");
@@ -40,10 +44,12 @@ ResourceOptions read_resource_options(const cli::Namespace& ns, bool classify) {
 const char* resource_usage_text(bool classify) {
     return classify ? "                         [--regionsFile REGIONSFILE [REGIONSFILE ...]]\n"
                       "                         [--resources RESOURCES [RESOURCES ...]]\n"
+                      "                         [--problemFile PROBLEMFILE [PROBLEMFILE ...]]\n"
                       "                         [--resourceDir RESOURCEDIR] [--regionsMode {restrict,relax}]\n"
                       "                         [--species SPECIES] [--classify CLASSIFY [CLASSIFY ...]]\n"
                     : "                         [--regionsFile REGIONSFILE [REGIONSFILE ...]]\n"
                       "                         [--resources RESOURCES [RESOURCES ...]]\n"
+                      "                         [--problemFile PROBLEMFILE [PROBLEMFILE ...]]\n"
                       "                         [--resourceDir RESOURCEDIR] [--regionsMode {restrict,relax}]\n"
                       "                         [--species SPECIES]\n";
 }
@@ -56,6 +62,11 @@ const char* resource_help_text(bool classify) {
         "                        only these intervals are searched. The chromosome names and\n"
         "                        the lengths are checked against the header (wrong naming or\n"
         "                        genome build is an error). Adds the column in_region.\n"
+        "  --problemFile PROBLEMFILE [PROBLEMFILE ...]\n"
+        "                        BED file(s) of problem regions (low mappability, segmental\n"
+        "                        duplications, blacklists), not a search space: events in them\n"
+        "                        get 1 in the column in_problem_region. Resources of the role\n"
+        "                        problem act the same way.\n"
         "  --resources RESOURCES [RESOURCES ...]\n"
         "                        Resources of the manifest of the resource folder, comma\n"
         "                        separated, BUILD:NAME sets the build of it and of the names\n"
@@ -84,6 +95,11 @@ const char* resource_help_text(bool classify) {
         "                        only these intervals are searched. The chromosome names and\n"
         "                        the lengths are checked against the header (wrong naming or\n"
         "                        genome build is an error).\n"
+        "  --problemFile PROBLEMFILE [PROBLEMFILE ...]\n"
+        "                        BED file(s) of problem regions (low mappability, segmental\n"
+        "                        duplications, blacklists), not a search space: events in them\n"
+        "                        get 1 in the column in_problem_region. Resources of the role\n"
+        "                        problem act the same way.\n"
         "  --resources RESOURCES [RESOURCES ...]\n"
         "                        Resources of the manifest of the resource folder, comma\n"
         "                        separated, BUILD:NAME sets the build of it and of the names\n"

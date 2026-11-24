@@ -49,9 +49,17 @@ or transgene (see 2.4).
   search is limited by `--regions` and the intervals only lower thresholds.
 * With intervals the output tables get the column `in_region` (1 or 0).
 
-BED input: three or more tab separated columns, a header line starting with
-`#`, `track` or `browser` is skipped, 0-based half open intervals, an optional
-fourth column (name) is kept. Build check (section 3.5).
+BED input: three or more tab separated columns (further columns are ignored), a
+line starting with `#`, `track` or `browser` is skipped, 0-based half open
+intervals. Build check (section 3.5). The support counts in `restrict` mode are
+the molecules that lie in the intervals (the unplaced mate or the clip of an event
+at the interval edge is seen, its contacts far away are not).
+
+**Problem regions.** `--problemFile BED [BED ...]` and the resources of the role
+`problem` (low mappability, segmental duplications, blacklists) are not a search
+space and never enter the union above. They are flagged: the output gets the column
+`in_problem_region` (1 or 0). A tool may offer `--dropProblemRegions`, which removes
+those events instead.
 
 ### 1.3 Sequence mode
 
@@ -150,7 +158,7 @@ and empty lines are skipped, `-` is an empty value.
 | `name` | resource name used on the command line |
 | `build` | `hg19`, `hg38`, `chm13`, `mm10`, `mm39`, or `all` (build independent) |
 | `type` | `regions` (BED) or `sequences` (FASTA) |
-| `class` | default class of the records of a `sequences` file without `class=` |
+| `class` | `sequences`: default class of the records of the file without `class=`; `regions`: the role, `interest` (default, `-`) or `problem` |
 | `species` | species of the file (`human`, `mouse`, ...) or `-` |
 | `file` | path relative to the manifest folder |
 | `source` | origin (database, paper, URL) |
@@ -229,6 +237,38 @@ tool's parser (`--regionsFile`, `--resources`, `--resourceDir`, `--regionsMode`,
   the flank test, events); column `element_class`.
 * classification: `--classify`, `--species`; columns of 2.2.
 
+Also: `--problemFile`, the role `problem` of region resources and
+`--dropProblemRegions` (column `in_problem_region`). The tool logs one line for
+every file it loaded to the standard error stream.
+
 ## 6. What the other tools need
 
-See section 7 of this file (added with the integration of each tool).
+Each tool calls `select_resources` once with the names and lengths of its own
+header (BAM or cool) and adds the options of `resource_options.hpp`; the output
+columns exist only with the option that fills them, as in section 5. The BAM based
+tools reuse the region tasks of `insertions.cpp` (intervals sorted by (tid, begin),
+`Region::prev_end` so that a read that overlaps two intervals is processed once,
+unmapped tail always read) and the `lowered(threshold, chrom, pos)` rule.
+
+| tool (name in the tree) | regions mode | thresholds lowered by `--regionMinSupport` | sequence mode / classification | other |
+|---|---|---|---|---|
+| hicFindJunctions | fetch only the intervals; a junction is kept when one breakend lies in an interval (`in_region1`, `in_region2` or one `in_region` for the pair, to be decided with the first integration) | `--minSupport`, `--rescueSupport`, `--minExactMolecules` (microc) | optional `--library`: clips of one sided junctions that match a library record get `partner_class` (virus or vector at a breakend); `--classify` for the clip sequence | `--repeatBed` and `--panelOfNormals` stay; problem regions are flagged like repeats |
+| hicFindSmallVariants | fetch only the intervals (hot spots of FLT3, NPM1 and others come from `small_variant_hotspots`) | `--minSupport` and the minimum length when it is a support-like threshold | none (the inserted bases are the read's own) | `in_region` column |
+| hicMatrixSV | matrix tool: the header is the cool header; intervals restrict the candidate bin pairs to those with one bin in an interval; known `fusion_breakpoints` as the intervals of candidate partners | `--minSupport`; the FDR options are not changed | none | problem regions as `--excludeJunctions` equivalent (bins in them are not scored); existing `--excludeJunctions BEDPE` stays |
+| hicMoleculeWalks | fetch only the intervals; a walk is kept when one of its loci lies in an interval | `--minSupport`, `--minEvent` | optional `--library`: pieces that do not map but match a record become walk nodes of that class (walks through a vector or virus); `--classify` labels them | `--junctions` stays |
+| hicPrepareVariantBam | writes only reads of the intervals and the unmapped tail (the subset of a hot spot); problem regions are the `--mask` input | none | none | output BAM is a subset: document that the mates outside are kept by name |
+| hicSVHaplotype (hicStructuralVariantHaplotype) | events (`--junctions`, `--eventsVcf`) outside the intervals are skipped | `--minSupport` | none | `in_region` column |
+| hicChainSV (hicChainStructuralVariants) | a chain is kept when one of its calls lies in an interval | `--minSupport`, `--minContacts` | none | `in_region` column |
+| hicAllocateMultimappers | allocate only inside the intervals (speed); the tool is not in c7fa19d7, it lives on the branches sv-multimap and sv-multimap-ship | allocation thresholds, to be read from that branch | a library of transposon consensus sequences as the class of reads that are placed by the allocation | problem regions = the multimapper rich regions of the manifest |
+| hicPlotSV (hicPlotStructuralVariants) | draw only events that lie in the intervals | `--minSupport`, `--smallMinSupport`, `--genomeMinSupport` | `--classify` columns of the call tables are drawn as labels | `--excludeRegions` takes problem regions and `--resources` of the role problem |
+
+Shared work that is still open and needed before the tools above: a per-tool
+`--dropProblemRegions` where wanted, the decision on one or two `in_region`
+columns for pair events, and the real content of `data/sv_resources` (the staged
+data of /mnt/processed/wolffjoa/flt3itd_hic/sv_resources_staging).
+
+## 7. Tests
+
+`cpp/tests/test_sv_resources.cpp` (unit), `cpp/tests/cli/hicFindInsertions_resources_cli.sh`
+(synthetic library of `fixtures/sv_insert`). Output identity with the release:
+`hicFindInsertions_cli.sh` (expected tables) and the md5 of the U-937 chr21 tables.

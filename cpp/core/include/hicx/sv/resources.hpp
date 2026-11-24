@@ -41,7 +41,7 @@ struct ResourceEntry {
     std::string name;
     std::string build;    // hg19, hg38, chm13, mm10, mm39 or all
     std::string type;     // regions or sequences
-    std::string cls;      // default class of the records of a sequences file
+    std::string cls;      // sequences: default class of the records; regions: interest (default) or problem
     std::string species;  // empty: none
     std::string file;     // relative to the manifest folder
     std::string source;
@@ -213,6 +213,7 @@ class SequenceClassifier {
 
 struct SelectionRequest {
     std::vector<std::string> region_files;  // --regionsFile
+    std::vector<std::string> problem_files; // --problemFile: regions that are flagged (or dropped), not searched
     std::vector<std::string> resources;     // --resources tokens
     std::string resource_dir;               // --resourceDir
     std::string species;                    // --species
@@ -222,6 +223,8 @@ struct SelectionRequest {
 struct SelectedResources {
     RegionSet regions;                          // finished
     bool has_regions = false;                   // some interval source was given
+    RegionSet problem;                          // finished: problem regions (resources of the role problem, --problemFile)
+    bool has_problem = false;
     std::vector<LibraryRecord> sequences;       // sequence resources of --resources
     std::vector<LibraryRecord> classification;  // records of --classify
     std::string build;                          // recognised build of the header, may be empty

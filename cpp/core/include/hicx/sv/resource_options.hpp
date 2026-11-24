@@ -17,8 +17,8 @@ struct ResourceOptions {
     bool wants_regions() const { return !request.region_files.empty(); }
 };
 
-// Adds --regionsFile, --resources, --resourceDir, --regionsMode and --species, and --classify
-// when `classify` is set.
+// Adds --regionsFile, --problemFile, --resources, --resourceDir, --regionsMode and --species, and
+// --classify when `classify` is set.
 void add_resource_options(cli::ArgumentGroup& group, bool classify);
 [[nodiscard]] ResourceOptions read_resource_options(const cli::Namespace& ns, bool classify);
 

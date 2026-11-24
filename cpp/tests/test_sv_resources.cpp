@@ -124,6 +124,8 @@ TEST_CASE("sv resources: a malformed manifest names the line") {
                          doctest::Contains("needs a build"), std::runtime_error);
     CHECK_THROWS_WITH_AS(ResourceManifest::parse(manifest_text(row("a", "hg19", "regions", "-", "-", "../a", "x")), "d"),
                          doctest::Contains("relative path"), std::runtime_error);
+    CHECK_THROWS_WITH_AS(ResourceManifest::parse(manifest_text(row("a", "hg19", "regions", "vector", "-", "a", "x")), "d"),
+                         doctest::Contains("interest or problem"), std::runtime_error);
     CHECK_THROWS_WITH_AS(ResourceManifest::parse(manifest_text(row("a", "all", "sequences", "plasmid", "-", "a", "x")), "d"),
                          doctest::Contains("unknown class"), std::runtime_error);
     CHECK_THROWS_WITH_AS(ResourceManifest::parse(manifest_text("a\thg19\tregions\n"), "d"),
@@ -430,10 +432,13 @@ TEST_CASE("sv resources: select_resources resolves names, builds and files") {
     const std::string seq = ">vec class=vector\n" + random_dna(51, 200) + "\n>te\n" + random_dna(52, 200) + "\n";
     dir.file("res/hg19/hot.bed", hot19);
     dir.file("res/hg38/hot.bed", hot38);
+    const std::string bad19 = "chr21\t150\t250\n";
+    dir.file("res/hg19/bad.bed", bad19);
     dir.file("res/sequences/s.fa", seq);
     dir.file("res/manifest.tsv",
              manifest_text(row("hot", "hg19", "regions", "-", "-", "hg19/hot.bed", hot19) +
                            row("hot", "hg38", "regions", "-", "-", "hg38/hot.bed", hot38) +
+                           row("bad", "hg19", "regions", "problem", "-", "hg19/bad.bed", bad19) +
                            row("seqs", "all", "sequences", "other", "human", "sequences/s.fa", seq)));
     dir.file("user.bed", "chr2\t1000\t2000\n");
     const std::string resdir = dir.str() + "/res";
@@ -452,6 +457,20 @@ TEST_CASE("sv resources: select_resources resolves names, builds and files") {
     CHECK(got.sequences[1].cls == "other");   // the default class of the manifest
     CHECK(got.sequences[1].species == "human");
     CHECK(got.classification.empty());
+    CHECK_FALSE(got.has_problem);
+
+    // a resource of the role problem is not a search interval
+    request.resources = {"hot", "bad"};
+    got = select_resources(request, kNames, kLengths);
+    CHECK(got.has_problem);
+    CHECK(got.problem.size() == 1);
+    CHECK(got.regions.size() == 2);
+    CHECK(got.problem.contains("chr21", 200));
+    CHECK_FALSE(got.regions.contains("chr21", 220));
+    request.resources = {"bad"};  // only problem regions: no search space
+    got = select_resources(request, kNames, kLengths);
+    CHECK_FALSE(got.has_regions);
+    request.resources = {"hot", "seqs"};
 
     // a user BED joins the resource intervals
     request.region_files = {dir.str() + "/user.bed"};

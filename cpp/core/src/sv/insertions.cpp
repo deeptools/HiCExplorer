@@ -522,12 +522,13 @@ InsertionResult find_insertions(const InsertionOptions& options) {
     // Search modes and resources: intervals, sequence resources, classification set.
     SelectedResources selected;
     const SelectionRequest& wanted = options.selection;
-    const bool selection_active = !wanted.region_files.empty() || !wanted.resources.empty() ||
+    const bool selection_active = !wanted.region_files.empty() || !wanted.problem_files.empty() || !wanted.resources.empty() ||
                                   !wanted.classify.empty() || !wanted.species.empty();
     if (selection_active) {
         selected = select_resources(wanted, header.references(), header.lengths());
     }
     const bool has_regions = selected.has_regions;
+    const bool has_problem = selected.has_problem;
     const bool restrict_to_regions = has_regions && options.regions_mode != "relax";
     if (restrict_to_regions && !options.regions.empty()) {
         throw std::runtime_error("--regions cannot be combined with intervals in --regionsMode restrict "
@@ -1027,6 +1028,12 @@ InsertionResult find_insertions(const InsertionOptions& options) {
             continue;
         }
         ev.in_region = event_in_region;
+        if (has_problem) {
+            ev.in_problem_region = selected.problem.contains(ev.chrom, ev.pos) || selected.problem.contains(ev.chrom, ev.right_pos);
+            if (ev.in_problem_region && options.drop_problem_regions) {
+                continue;
+            }
+        }
         const std::int64_t threshold_pos = ev.pos >= 0 ? ev.pos : ev.right_pos;
         if (support < lowered(options.min_support, ev.chrom, threshold_pos) ||
             (!ev.precise && support < lowered(options.min_anchor_support, ev.chrom, threshold_pos)) ||
@@ -1200,14 +1207,18 @@ InsertionResult find_insertions(const InsertionOptions& options) {
     result.class_columns = library_has_classes || classifier != nullptr;
     result.label_columns = classifier != nullptr;
     result.region_column = has_regions;
+    result.problem_column = has_problem;
     result.library_columns = library_has_metadata;
     result.messages = selected.messages;
     std::int64_t events_in_region = 0;
+    std::int64_t events_in_problem = 0;
     for (const InsertionEvent& e : result.events) {
         events_in_region += e.in_region ? 1 : 0;
+        events_in_problem += e.in_problem_region ? 1 : 0;
     }
     for (const InsertionEvent& e : result.low_confidence) {
         events_in_region += e.in_region ? 1 : 0;
+        events_in_problem += e.in_problem_region ? 1 : 0;
     }
 
     // Counters.
@@ -1240,6 +1251,7 @@ InsertionResult find_insertions(const InsertionOptions& options) {
         {"low_confidence_junction", class_count[1][1]},
         {"low_confidence_anchors", class_count[1][2]},
         {"events_in_region", events_in_region},
+        {"events_in_problem_region", events_in_problem},
     };
     for (const auto& [name, value] : named) {
         if (value != 0) {
@@ -1318,6 +1330,9 @@ std::string format_events(const InsertionResult& result, const std::vector<Inser
     if (result.region_column) {
         out += "\tin_region";
     }
+    if (result.problem_column) {
+        out += "\tin_problem_region";
+    }
     out += '\n';
     const auto text = [](const std::string& s) { return s.empty() ? std::string(".") : s; };
     const auto number = [](std::int64_t v) { return v < 0 ? std::string("NA") : std::to_string(v); };
@@ -1341,6 +1356,9 @@ std::string format_events(const InsertionResult& result, const std::vector<Inser
         }
         if (result.region_column) {
             out += e.in_region ? "\t1" : "\t0";
+        }
+        if (result.problem_column) {
+            out += e.in_problem_region ? "\t1" : "\t0";
         }
         out += '\n';
     }

@@ -75,6 +75,7 @@ struct InsertionOptions {
     // Search modes and resources (docs/sv_resources_spec.md); all empty: the default search.
     SelectionRequest selection;           // --regionsFile, --resources, --resourceDir, --species, --classify
     std::string regions_mode = "restrict";  // restrict: only the intervals; relax: genome wide, thresholds lowered
+    bool drop_problem_regions = false;    // events in problem regions are removed instead of marked
     std::int32_t region_min_support = 0;  // > 0: every support threshold is min(threshold, this) inside an interval
 };
 
@@ -103,6 +104,7 @@ struct InsertionEvent {
     std::string inserted_species;
     std::int32_t inserted_kmers = 0;
     bool in_region = false;           // the event lies in an interval of the regions
+    bool in_problem_region = false;   // the event lies in a problem region
 };
 
 struct LibraryRow {
@@ -131,6 +133,7 @@ struct InsertionResult {
     bool class_columns = false;   // element_class: the library has classes, or --classify
     bool label_columns = false;   // inserted_*: --classify
     bool region_column = false;   // in_region: intervals given
+    bool problem_column = false;  // in_problem_region: problem regions given
     bool library_columns = false; // class and use of the library table: a record has metadata
     std::vector<std::string> messages;  // log lines of the resource selection
 };

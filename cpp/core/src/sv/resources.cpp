@@ -279,8 +279,9 @@ ResourceManifest ResourceManifest::parse(const std::string& text, const std::str
         if (e.type == "regions" && e.build == "all") {
             fail("a regions resource needs a build");
         }
-        if (!e.cls.empty() && !known_class(e.cls)) {
-            fail("unknown class '" + e.cls + "'");
+        if (e.type == "regions" ? (!e.cls.empty() && e.cls != "interest" && e.cls != "problem")
+                                : (!e.cls.empty() && !known_class(e.cls))) {
+            fail("unknown class '" + e.cls + "'" + (e.type == "regions" ? " (interest or problem for regions)" : ""));
         }
         if (e.file.empty() || e.file == "-" || e.file[0] == '/' || e.file.find("..") != std::string::npos) {
             fail("the file must be a relative path inside the resource folder");
@@ -764,9 +765,14 @@ SelectedResources select_resources(const SelectionRequest& request, const std::v
         }
         out.messages.push_back(m);
     };
+    RegionSet problem;
     for (const std::string& file : request.region_files) {
         out.has_regions = true;
         note_bed(file, load_bed(file, names, lengths, regions, file));
+    }
+    for (const std::string& file : request.problem_files) {
+        out.has_problem = true;
+        note_bed(file + " (problem)", load_bed(file, names, lengths, problem, file));
     }
 
     std::optional<ResourceManifest> manifest;
@@ -817,8 +823,10 @@ SelectedResources select_resources(const SelectionRequest& request, const std::v
             }
             m.verify(*e);
             if (e->type == "regions") {
-                out.has_regions = true;
-                note_bed(e->name + " (" + e->build + ")", load_bed(m.path_of(*e), names, lengths, regions, e->name));
+                const bool is_problem = e->cls == "problem";
+                (is_problem ? out.has_problem : out.has_regions) = true;
+                note_bed(e->name + " (" + e->build + (is_problem ? ", problem" : "") + ")",
+                         load_bed(m.path_of(*e), names, lengths, is_problem ? problem : regions, e->name));
             } else {
                 std::vector<LibraryRecord> records = read_library_fasta(m.path_of(*e), e->cls, e->species);
                 out.messages.push_back("sequences " + e->name + ": " + std::to_string(records.size()) + " records");
@@ -867,7 +875,9 @@ SelectedResources select_resources(const SelectionRequest& request, const std::v
     }
 
     regions.finish();
+    problem.finish();
     out.regions = std::move(regions);
+    out.problem = std::move(problem);
     if (out.has_regions && out.regions.empty()) {
         throw std::runtime_error("the regions are empty");
     }

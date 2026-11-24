@@ -170,6 +170,16 @@ expect "the lowered threshold gives the evidence below it inside the interval (e
 expect "restrict with --regionMinSupport has the events of the interval only" \
     bash -c "[ \$(tail -n +3 '$work/high_restrict.tsv' | awk -F'\t' '\$21==0' | wc -l) = 0 ] && tail -n +3 '$work/high_restrict.tsv' | cut -f2 | grep -qx 8001"
 
+# problem regions: flagged, not searched
+printf 'chrS\t15000\t17000\n' > "$work/problem.bed"
+run prob --library "$lib" --problemFile "$work/problem.bed"
+run prob_drop --library "$lib" --problemFile "$work/problem.bed" --dropProblemRegions
+expect "problem regions leave the 20 columns, add in_problem_region and mark the L1HS event" \
+    bash -c "cmp -s <(tail -n +2 '$work/prob.tsv' | cut -f1-20) <(tail -n +2 '$fixtures/expected_events.tsv') &&
+             [ \"\$(awk -F'\t' 'NR>2 && \$21==1{print \$2}' '$work/prob.tsv' | tr '\n' ' ')\" = '16000 ' ]"
+expect "--dropProblemRegions removes it" \
+    bash -c "! tail -n +3 '$work/prob_drop.tsv' | cut -f2 | grep -qx 16000 && [ \$(tail -n +3 '$work/prob_drop.tsv' | wc -l) = 11 ]"
+
 # ---- 5. resources
 res=$work/res
 mkdir -p "$res/hg19" "$res/sequences"
