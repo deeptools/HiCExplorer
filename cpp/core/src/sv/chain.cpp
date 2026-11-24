@@ -102,7 +102,8 @@ bool all_digits(const std::string& s) {
     return !s.empty() && std::all_of(s.begin(), s.end(), [](unsigned char c) { return std::isdigit(c) != 0; });
 }
 
-std::vector<Junction> load_calls(const std::vector<std::string>& paths, std::int32_t min_support) {
+std::vector<Junction> load_calls(const std::vector<std::string>& paths, std::int32_t min_support,
+                                 const RegionSet* regions = nullptr, std::int32_t lowered_support = 0) {
     std::vector<Junction> js;
     for (const std::string& path : paths) {
         text::LineReader lines(path);
@@ -115,7 +116,12 @@ std::vector<Junction> load_calls(const std::vector<std::string>& paths, std::int
             if (f.size() < 8) {
                 throw std::runtime_error("junction table '" + path + "': a line has fewer than 8 columns");
             }
-            if (to_int(f[7], path) < min_support) {
+            std::int32_t threshold = min_support;
+            if (regions != nullptr && lowered_support > 0 &&
+                (regions->contains(f[0], to_int(f[1], path)) || regions->contains(f[3], to_int(f[4], path)))) {
+                threshold = std::min(threshold, lowered_support);
+            }
+            if (to_int(f[7], path) < threshold) {
                 continue;
             }
             if (f.size() > 11 && all_digits(f[10]) && (to_int(f[10], path) > 3 || to_int(f[11], path) > 3)) {
@@ -164,7 +170,38 @@ bool informative(const Candidate& c) {
 }  // namespace
 
 ChainResult chain_junctions(const ChainOptions& options) {
-    const std::vector<Junction> js = load_calls(options.calls, options.min_support);
+    // The header of the contact BAM: the references and lengths for the intervals.
+    std::string bam_path = options.contact_bam;
+    std::vector<std::string> references;
+    SelectedResources selected;
+    {
+        BamReader header(bam_path);
+        header.load_index();
+        references = header.references();
+        const SelectionRequest& wanted = options.selection;
+        if (!wanted.region_files.empty() || !wanted.problem_files.empty() || !wanted.resources.empty() ||
+            !wanted.species.empty()) {
+            selected = select_resources(wanted, header.references(), header.lengths());
+        }
+    }
+    if (options.region_min_support > 0 && !selected.has_regions) {
+        throw std::runtime_error("--regionMinSupport needs intervals (--regionsFile or a region resource)");
+    }
+    if (!selected.sequences.empty() || !selected.classification.empty()) {
+        throw std::runtime_error("hicChainSV takes region resources only; a sequence resource was given");
+    }
+    const RegionSet* region_set = selected.has_regions ? &selected.regions : nullptr;
+    const RegionSet* problem_set = selected.has_problem ? &selected.problem : nullptr;
+    const std::vector<Junction> js = load_calls(options.calls, options.min_support, region_set, options.region_min_support);
+    const auto touches = [](const RegionSet* set, const Junction& j) {
+        return set != nullptr && (set->contains(j.a.chrom, j.a.pos) || set->contains(j.b.chrom, j.b.pos));
+    };
+    std::vector<char> junction_in_region(js.size(), 0);
+    std::vector<char> junction_in_problem(js.size(), 0);
+    for (std::size_t i = 0; i < js.size(); ++i) {
+        junction_in_region[i] = touches(region_set, js[i]) ? 1 : 0;
+        junction_in_problem[i] = touches(problem_set, js[i]) ? 1 : 0;
+    }
 
     // Breakends per chromosome (in order of first appearance), sorted.
     std::vector<std::string> chrom_order;
@@ -222,13 +259,6 @@ ChainResult chain_junctions(const ChainOptions& options) {
         }
     }
     std::vector<std::vector<Scored>> scored_groups(groups.size());
-    std::string bam_path = options.contact_bam;
-    std::vector<std::string> references;
-    {
-        BamReader header(bam_path);
-        header.load_index();
-        references = header.references();
-    }
     std::unordered_map<std::string, std::int32_t> tid_of;
     for (std::size_t i = 0; i < references.size(); ++i) {
         tid_of.emplace(references[i], static_cast<std::int32_t>(i));
@@ -310,8 +340,12 @@ ChainResult chain_junctions(const ChainOptions& options) {
         if (used.count(c.je1) != 0 || used.count(c.je2) != 0) {
             continue;
         }
+        std::int64_t min_contacts = options.min_contacts;
+        if (options.region_min_support > 0 && (junction_in_region[c.je1.first] != 0 || junction_in_region[c.je2.first] != 0)) {
+            min_contacts = std::min<std::int64_t>(min_contacts, options.region_min_support);
+        }
         if (informative(c)) {
-            if (s.enrich < options.min_enrich || s.rr < options.min_contacts ||
+            if (s.enrich < options.min_enrich || s.rr < min_contacts ||
                 static_cast<double>(s.rr) < options.min_expected * static_cast<double>(s.expected)) {
                 continue;
             }
@@ -326,9 +360,16 @@ ChainResult chain_junctions(const ChainOptions& options) {
     ChainResult result;
     result.junctions = js.size();
     result.candidates = cands.size();
-    result.links = links.size();
     std::string& lt = result.links_table;
-    lt = "outer_A\tsegment\tsegment_len\touter_B\tclass\tsupport_A\tsupport_B\trr\tctrl\tenrich\texpected\n";
+    lt = "outer_A\tsegment\tsegment_len\touter_B\tclass\tsupport_A\tsupport_B\trr\tctrl\tenrich\texpected";
+    if (selected.has_regions) {
+        lt += "\tin_region";
+    }
+    if (selected.has_problem) {
+        lt += "\tin_problem_region";
+    }
+    lt += "\n";
+    std::vector<std::string> link_rows;  // one per link, in order; the flags and the choice of the chains come later
     for (const Scored* sp : links) {
         const Scored& s = *sp;
         const Candidate& c = s.c;
@@ -348,11 +389,12 @@ ChainResult chain_junctions(const ChainOptions& options) {
         ctrl = num;
         std::snprintf(num, sizeof num, "%.2f", s.enrich);
         const std::string enrich = num;
-        lt += c.A.chrom + ":" + std::to_string(c.A.pos) + c.A.side + "\t" + c.chrom + ":" + std::to_string(c.pr) + "-" +
+        std::string row = c.A.chrom + ":" + std::to_string(c.A.pos) + c.A.side + "\t" + c.chrom + ":" + std::to_string(c.pr) + "-" +
               std::to_string(c.pl) + "\t" + std::to_string(c.pl - c.pr) + "\t" + c.B.chrom + ":" +
               std::to_string(c.B.pos) + c.B.side + "\t" + cls + "\t" + std::to_string(js[c.je1.first].support) + "\t" +
               std::to_string(js[c.je2.first].support) + "\t" + std::to_string(s.rr) + "\t" + ctrl + "\t" + enrich +
-              "\t" + std::to_string(s.expected) + "\n";
+              "\t" + std::to_string(s.expected);
+        link_rows.push_back(std::move(row));
     }
 
     // Chains: junctions are nodes, links are edges.
@@ -415,10 +457,54 @@ ChainResult chain_junctions(const ChainOptions& options) {
     }
     std::stable_sort(chains.begin(), chains.end(),
                      [](const auto& x, const auto& y) { return x.first.size() > y.first.size(); });
-    result.chains = chains.size();
-    std::string& ct = result.chains_table;
-    ct = "chain\tn_junctions\tjunctions\tsegments\n";
+    // Chains and links of the intervals: in restrict mode a chain is kept, with its links, when one of
+    // its junctions has a breakend in an interval.
+    const bool restrict_chains = selected.has_regions && options.regions_mode != "relax";
+    std::vector<char> keep_chain(chains.size(), 1);
+    std::vector<std::size_t> chain_of(js.size(), 0);
     for (std::size_t k = 0; k < chains.size(); ++k) {
+        bool any = false;
+        for (const std::size_t j : chains[k].first) {
+            chain_of[j] = k;
+            any = any || junction_in_region[j] != 0;
+        }
+        if (restrict_chains && !any) {
+            keep_chain[k] = 0;
+            ++result.chains_outside;
+        }
+    }
+    for (std::size_t i = 0; i < links.size(); ++i) {
+        const Candidate& c = links[i]->c;
+        if (keep_chain[chain_of[c.je1.first]] == 0) {
+            continue;
+        }
+        lt += link_rows[i];
+        if (selected.has_regions) {
+            lt += (junction_in_region[c.je1.first] != 0 || junction_in_region[c.je2.first] != 0) ? "\t1" : "\t0";
+        }
+        if (selected.has_problem) {
+            lt += (junction_in_problem[c.je1.first] != 0 || junction_in_problem[c.je2.first] != 0) ? "\t1" : "\t0";
+        }
+        lt += "\n";
+        ++result.links;
+    }
+    result.region_column = selected.has_regions;
+    result.problem_column = selected.has_problem;
+    result.messages = selected.messages;
+    result.chains = chains.size() - result.chains_outside;
+    std::string& ct = result.chains_table;
+    ct = "chain\tn_junctions\tjunctions\tsegments";
+    if (selected.has_regions) {
+        ct += "\tin_region";
+    }
+    if (selected.has_problem) {
+        ct += "\tin_problem_region";
+    }
+    ct += "\n";
+    for (std::size_t k = 0; k < chains.size(); ++k) {
+        if (keep_chain[k] == 0) {
+            continue;
+        }
         std::string jt;
         for (std::size_t n = 0; n < chains[k].first.size(); ++n) {
             const Junction& j = js[chains[k].first[n]];
@@ -435,7 +521,18 @@ ChainResult chain_junctions(const ChainOptions& options) {
             }
             segs += chains[k].second[n];
         }
-        ct += "C" + std::to_string(k + 1) + "\t" + std::to_string(chains[k].first.size()) + "\t" + jt + "\t" + segs + "\n";
+        ct += "C" + std::to_string(k + 1) + "\t" + std::to_string(chains[k].first.size()) + "\t" + jt + "\t" + segs;
+        const auto any_of = [&](const std::vector<char>& flags) {
+            return std::any_of(chains[k].first.begin(), chains[k].first.end(),
+                               [&](std::size_t j) { return flags[j] != 0; });
+        };
+        if (selected.has_regions) {
+            ct += any_of(junction_in_region) ? "\t1" : "\t0";
+        }
+        if (selected.has_problem) {
+            ct += any_of(junction_in_problem) ? "\t1" : "\t0";
+        }
+        ct += "\n";
     }
     return result;
 }

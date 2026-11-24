@@ -222,6 +222,12 @@ add_test(NAME hicChainSV_cli
          COMMAND ${HICX_BASH} "${CMAKE_CURRENT_SOURCE_DIR}/cli/hicChainSV_cli.sh"
                  $<TARGET_FILE:hicChainSV> "${CMAKE_CURRENT_SOURCE_DIR}/fixtures/sv_haplo")
 
+# hicChainSV search modes and resources (docs/sv_resources_spec.md section 6): intervals in
+# restrict and relax mode, problem regions and --regionMinSupport on fixtures/sv_haplo.
+add_test(NAME hicChainSV_resources_cli
+         COMMAND ${HICX_BASH} "${CMAKE_CURRENT_SOURCE_DIR}/cli/hicChainSV_resources_cli.sh"
+                 $<TARGET_FILE:hicChainSV> "${CMAKE_CURRENT_SOURCE_DIR}/fixtures/sv_haplo")
+
 # hicMatrixQC (no Python counterpart): the report and the table on the shared
 # test matrices, and the round trip with hicBuildMatrix' QC statistics, checked
 # here rather than through cpp/scripts/equiv.py.

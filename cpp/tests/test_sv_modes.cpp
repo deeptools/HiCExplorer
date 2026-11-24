@@ -11,6 +11,7 @@
 #include <string>
 #include <vector>
 
+#include "hicx/sv/chain.hpp"
 #include "hicx/sv/event_haplotype.hpp"
 #include "hicx/sv/molecule_walks.hpp"
 
@@ -210,4 +211,59 @@ TEST_CASE("sv modes: hicSVHaplotype lowers the junction threshold inside an inte
     CHECK(assign_haplotypes(o).rows.size() == 8);  // plus the two junctions with support 6 and 3
     o.selection.region_files.clear();
     CHECK_THROWS_AS(static_cast<void>(assign_haplotypes(o)), std::runtime_error);
+}
+
+namespace {
+
+ChainOptions chain_options() {
+    ChainOptions o;
+    o.contact_bam = kHaploFixture + "/chain1.bam";
+    o.calls = {kHaploFixture + "/chain1.calls.tsv"};
+    o.threads = 2;
+    return o;
+}
+
+}  // namespace
+
+TEST_CASE("sv modes: hicChainSV restrict keeps the chains with a call in an interval, relax flags them") {
+    TempDir dir("sv_modes_chain");
+    write_text(dir.file("a.bed"), "chr2\t100000\t100100\nchr4\t150000\t150500\n");
+    write_text(dir.file("p.bed"), "chr5\t200000\t200100\n");
+    const ChainResult plain = chain_junctions(chain_options());
+    CHECK(plain.chains == 4);
+    CHECK(plain.links == 6);
+    CHECK(plain.links_table.find("in_region") == std::string::npos);
+    CHECK(plain.messages.empty());
+
+    ChainOptions o = chain_options();
+    o.selection.region_files = {dir.file("a.bed")};
+    o.selection.problem_files = {dir.file("p.bed")};
+    const ChainResult restricted = chain_junctions(o);
+    CHECK(restricted.chains == 2);
+    CHECK(restricted.chains_outside == 2);
+    CHECK(restricted.links == 2);
+    CHECK(restricted.chains_table.find("\nC2\t") != std::string::npos);
+    CHECK(restricted.chains_table.find("\nC3\t") != std::string::npos);
+    CHECK(restricted.chains_table.find("\nC1\t") == std::string::npos);
+
+    o.regions_mode = "relax";
+    const ChainResult relaxed = chain_junctions(o);
+    CHECK(relaxed.chains == 4);
+    CHECK(relaxed.links == 6);
+    CHECK(relaxed.chains_outside == 0);
+    CHECK(relaxed.chains_table.find("segments\tin_region\tin_problem_region\n") != std::string::npos);
+}
+
+TEST_CASE("sv modes: hicChainSV lowers the junction threshold inside an interval and refuses it without intervals") {
+    TempDir dir("sv_modes_chain_lowered");
+    write_text(dir.file("low.bed"), "chr2\t102900\t103100\n");
+    ChainOptions o = chain_options();
+    o.min_support = 10;
+    CHECK(chain_junctions(o).chains == 1);
+    o.selection.region_files = {dir.file("low.bed")};
+    o.regions_mode = "relax";
+    o.region_min_support = 8;
+    CHECK(chain_junctions(o).chains == 2);
+    o.selection.region_files.clear();
+    CHECK_THROWS_AS(static_cast<void>(chain_junctions(o)), std::runtime_error);
 }
