@@ -176,6 +176,9 @@ add_library(hicx4core
     src/vcf_file.cpp
     src/sv/variant_bam.cpp
     src/sv/walk.cpp
+    src/mhic.cpp
+    src/sv/allocate.cpp
+    src/math/smoothing_spline.cpp
     src/sv/molecule_walks.cpp
     ${HICX_COOLERCPP_SOURCES}
     ${HICX_HICFILECPP_SOURCES}

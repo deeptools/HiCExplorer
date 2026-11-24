@@ -49,6 +49,7 @@ nav:
       - Pre-processing:
           - Overview: tools/preprocessing.md
           - hicFindRestSite: tools/hicFindRestSite.md
+          - hicAllocateMultimappers: tools/hicAllocateMultimappers.md
           - hicBuildMatrix: tools/hicBuildMatrix.md
           - hicBuildMatrixMicroC: tools/hicBuildMatrixMicroC.md
           - hicSumMatrices: tools/hicSumMatrices.md
