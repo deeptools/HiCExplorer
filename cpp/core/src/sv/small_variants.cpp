@@ -439,24 +439,12 @@ void kmer_counts(Worker& w, const Context& ctx, std::int32_t tid, std::int64_t p
     const std::string mutant_rc = reverse_complement_acgtn(mutant);
     const std::string wild_rc = reverse_complement_acgtn(wild);
     std::unordered_set<MoleculeName, MoleculeNameHash> in_mutant, in_wild;
-    // The reads within kCountFlank of the event start are searched first, as always.
-    // far_pos is the junction of a tandem duplication, where the reference k-mer
-    // lies ([far_pos - kFlank, far_pos + kFlank)); it is >= 0 only when the junction
-    // is beyond the start window. That window then covers the k-mer position when
-    // one of its reads reaches the end of the k-mer; reach is the largest end
-    // (reference end, or start plus read length, the larger) among the reads
-    // searched. If no read reaches it, the reference molecules were never searched
-    // and the window around the junction is searched as well. Otherwise nothing changes.
-    std::int64_t reach = 0;
     auto scan = [&](std::int64_t beg, std::int64_t end) {
         w.bam->fetch(tid, std::max<std::int64_t>(0, beg), end);
         while (w.bam->read(w.record)) {
             if ((w.record.flag() & 0x900) != 0 || w.record.sequence_length() == 0) {
                 continue;
             }
-            reach = std::max<std::int64_t>(reach, static_cast<std::int64_t>(w.record.end_pos()));
-            reach = std::max<std::int64_t>(
-                reach, static_cast<std::int64_t>(w.record.pos()) + static_cast<std::int64_t>(w.record.sequence_length()));
             w.record.sequence_into(w.seq);
             std::string name = w.record.qname();
             name.resize(std::min(name.size(), name.find('/')));
@@ -469,9 +457,19 @@ void kmer_counts(Worker& w, const Context& ctx, std::int32_t tid, std::int64_t p
             }
         }
     };
-    scan(pos - kCountFlank, pos + kCountFlank);
-    if (far_pos >= 0 && reach < far_pos + kFlank) {
-        scan(far_pos - kCountFlank, far_pos + kCountFlank);
+    // The reads within kCountFlank of the event start. far_pos is the junction of a tandem
+    // duplication longer than the window (>= 0 only then). Every read that carries the
+    // reference k-mer overlaps [far_pos - kFlank, far_pos + kFlank) and every read that carries
+    // the junction k-mer lies at the start or at the junction, so the reads over the whole span
+    // [pos - kCountFlank, far_pos + kCountFlank) are searched: one fetch while the two windows
+    // touch, otherwise the two windows (the reads between them carry neither k-mer).
+    if (far_pos >= 0 && far_pos - kCountFlank <= pos + kCountFlank) {
+        scan(pos - kCountFlank, far_pos + kCountFlank);
+    } else {
+        scan(pos - kCountFlank, pos + kCountFlank);
+        if (far_pos >= 0) {
+            scan(far_pos - kCountFlank, far_pos + kCountFlank);
+        }
     }
     n_mut = static_cast<std::int64_t>(in_mutant.size());
     n_wild = static_cast<std::int64_t>(in_wild.size());
@@ -790,7 +788,7 @@ SmallVariantResult call_small_variants(const SmallVariantOptions& options) {
         junction_kmers(*w.reference, chrom, e, mutant, wild);
         SmallVariantCall& c = calls[i];
         const std::int64_t far_pos =
-            (e.key.kind == Kind::Dup && e.key.length > kCountFlank) ? e.key.start + e.key.length : -1;
+            (e.key.kind == Kind::Dup && e.key.length > kCountFlank - kFlank) ? e.key.start + e.key.length : -1;
         kmer_counts(w, ctx, e.key.tid, e.key.start, mutant, wild, c.mut_reads, c.ref_reads,
                     e.key.kind == Kind::Dup, far_pos);
         if (e.key.kind == Kind::Dup) {
