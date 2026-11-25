@@ -55,7 +55,7 @@ expect "without new options the table equals the release's" cmp -s "$work/plain.
 
 # ---- 2. restrict
 run restrict --regionsFile "$work/s.bed"
-expect "restrict appends in_region" bash -c "[ \"\$(head -1 '$work/restrict.tsv' | cut -f12-)\" = in_region ]"
+expect "restrict appends in_region" bash -c "[ \"\$(head -1 '$work/restrict.tsv' | cut -f12)\" = in_region ]"
 expect "restrict reports the events that start in the intervals, with the counts of the default search" \
     bash -c "diff <(tail -n +2 '$work/restrict.tsv' | cut -f1-11) <(awk -F'\t' 'NR>1 && ((\$1==\"chrB\" && \$2>=2000 && \$2<6000) || (\$1==\"chrA\" && \$2>=8000 && \$2<15000))' '$work/plain.tsv' | cut -f1-11) > /dev/null"
 expect "restrict reports at least ten events, all marked in_region" \
@@ -91,14 +91,14 @@ expect "--regionMinSupport does not change --minLength" \
 run problem --problemFile "$work/problem.bed"
 run dropped --problemFile "$work/problem.bed" --dropProblemRegions
 expect "problem regions add in_problem_region and change no event" \
-    bash -c "[ \"\$(head -1 '$work/problem.tsv' | cut -f12-)\" = in_problem_region ] && cmp -s <(cut -f1-11 '$work/problem.tsv') '$work/plain.tsv'"
+    bash -c "[ \"\$(head -1 '$work/problem.tsv' | cut -f12)\" = in_problem_region ] && cmp -s <(cut -f1-11,13-14 '$work/problem.tsv') '$work/plain.tsv'"
 expect "events that start in a problem region are flagged" \
     bash -c "[ \"\$(tail -n +2 '$work/problem.tsv' | awk -F'\t' '\$12==1' | wc -l)\" = \"\$(tail -n +2 '$work/plain.tsv' | awk -F'\t' '\$1==\"chrB\" && \$2<10000' | wc -l)\" ]"
 expect "--dropProblemRegions removes exactly them" \
     bash -c "diff <(tail -n +2 '$work/problem.tsv' | awk -F'\t' '\$12==0' | cut -f1-12) <(tail -n +2 '$work/dropped.tsv' | cut -f1-12) > /dev/null"
 run both --regionsFile "$work/s.bed" --problemFile "$work/problem.bed"
 expect "intervals and problem regions give both columns, in this order" \
-    bash -c "[ \"\$(head -1 '$work/both.tsv' | cut -f12-)\" = 'in_region	in_problem_region' ]"
+    bash -c "[ \"\$(head -1 '$work/both.tsv' | cut -f12-13)\" = 'in_region	in_problem_region' ]"
 
 # ---- 5. failures
 expect "--regions together with intervals in restrict mode is refused" \
