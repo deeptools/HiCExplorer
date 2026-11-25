@@ -430,7 +430,8 @@ struct MoleculeNameHash {
 // Molecules (name before '/', start, strand) whose read contains the mutant or
 // the reference k-mer on either strand.
 void kmer_counts(Worker& w, const Context& ctx, std::int32_t tid, std::int64_t pos, const std::string& mutant,
-                 const std::string& wild, std::int64_t& n_mut, std::int64_t& n_wild, std::int64_t far_pos = -1) {
+                 const std::string& wild, std::int64_t& n_mut, std::int64_t& n_wild,
+                 bool duplication, std::int64_t far_pos = -1) {
     n_mut = n_wild = 0;
     if (mutant.empty()) {
         return;
@@ -469,18 +470,18 @@ void kmer_counts(Worker& w, const Context& ctx, std::int32_t tid, std::int64_t p
         }
     };
     scan(pos - kCountFlank, pos + kCountFlank);
-    bool junction_window = false;
     if (far_pos >= 0 && reach < far_pos + kFlank) {
         scan(far_pos - kCountFlank, far_pos + kCountFlank);
-        junction_window = true;
     }
     n_mut = static_cast<std::int64_t>(in_mutant.size());
     n_wild = static_cast<std::int64_t>(in_wild.size());
-    if (junction_window) {
+    if (duplication) {
         // The reference k-mer across the junction is carried by every molecule that covers
-        // it, also by the duplicated allele (the end of its second copy), once per molecule
-        // like k_alt. The molecules of the reference allele are the carriers of k_ref
-        // that are not matched by a carrier of k_alt.
+        // it, the reference allele once and the duplicated allele at the end of its second
+        // copy, like k_alt once per molecule. The molecules of the reference allele are the
+        // carriers of k_ref minus the carriers of k_alt. (Removing the molecules that
+        // carry both k-mers is not enough: the carriers of k_ref in the duplicated allele
+        // are other reads than the carriers of k_alt.)
         n_wild = n_wild > n_mut ? n_wild - n_mut : 0;
     }
     (void)ctx;
@@ -716,7 +717,8 @@ SmallVariantResult call_small_variants(const SmallVariantOptions& options) {
         SmallVariantCall& c = calls[i];
         const std::int64_t far_pos =
             (e.key.kind == Kind::Dup && e.key.length > kCountFlank) ? e.key.start + e.key.length : -1;
-        kmer_counts(w, ctx, e.key.tid, e.key.start, mutant, wild, c.mut_reads, c.ref_reads, far_pos);
+        kmer_counts(w, ctx, e.key.tid, e.key.start, mutant, wild, c.mut_reads, c.ref_reads,
+                    e.key.kind == Kind::Dup, far_pos);
         c.chrom = chrom;
         c.start = e.key.start;
         c.type = kind_name(e.key.kind);
