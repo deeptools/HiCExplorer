@@ -76,7 +76,7 @@ expect "microc-only options need --assay microc" bash -c "! '$fj' -b '$bam' -r '
 sv=$bin/hicFindSmallVariants
 "$sv" -b "$bam" -r "$ref" --assay microc --minSupport 2 -o "$work/s.tsv" --threads 2 2> "$work/err.txt"
 expect "small deletion chrA:50000 DEL 150 is genomic with 4 clip molecules" bash -c \
-    "awk -F'\t' '\$1==\"chrA\" && \$2==50000 && \$3==\"DEL\" && \$4==150 && \$6==4 && \$NF==\"genomic\"{f=1} END{exit !f}' '$work/s.tsv'"
+    "awk -F'\t' 'NR==1{for(i=1;i<=NF;i++)if(\$i==\"assay_class\")c=i} \$1==\"chrA\" && \$2==50000 && \$3==\"DEL\" && \$4==150 && \$6==4 && \$c==\"genomic\"{f=1} END{exit !f}' '$work/s.tsv'"
 expect "no other small event is reported" bash -c "[ \$(grep -vc '^chrom' '$work/s.tsv') -eq 1 ]"
 "$sv" -b "$bam" -r "$ref" --assay microc --minSupport 2 -o "$work/s4.tsv" --threads 4 --chunkSize 7000 2> "$work/err.txt"
 expect "small variant output is identical for 4 threads and another task size" cmp -s "$work/s.tsv" "$work/s4.tsv"
