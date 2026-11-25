@@ -39,10 +39,14 @@ for start, length, mlen, first in ((1000, 500, 60, 1430), (2100, 40, 25, 2050)):
     for i in range(10):
         pos = first + 3 * i
         reads.append((f"ref{start}_{i}/1", pos, "100M", ref[pos:pos + 100], 16 if i % 2 else 0))
+
+
 # Support columns of the 500 bp duplication (window [950, 1550], flanks [500, 1000) and [1500, 2000)).
 # Pairs are two alignments with the name before '/' in common; mate length 50.
 def mate(name, pos, reverse, mapq=60):
-    return (name, pos, f"50M", ref[pos:pos + 50], 16 if reverse else 0, mapq)
+    return (name, pos, "50M", ref[pos:pos + 50], 16 if reverse else 0, mapq)
+
+
 extra = []
 for i in range(3):  # outward pairs: left mate reverse, right mate forward, both inside the window
     extra += [mate(f"op{i}/1", 1010 + 7 * i, True), mate(f"op{i}/2", 1400 + 5 * i, False)]
@@ -88,6 +92,7 @@ def support(by_name):
             if lp < rp and lr and not rr:
                 pairs.add((nm if by_name else "", lp, re_))
     return len(pairs), round(len(ins) / ((len(lf) + len(rt)) / 2), 3)
+
 
 print("expected (outward_pairs, copy_ratio), --countMolecules pair:", support(True))
 print("expected (outward_pairs, copy_ratio), --countMolecules outerEnds:", support(False))
