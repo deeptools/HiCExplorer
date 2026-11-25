@@ -5,9 +5,10 @@ hicFindSmallVariants searched for the junction k-mers.
 
 6 alternative molecules (soft clip, then 60M at the event start; the clip is the end of the
 duplicated segment, which continues after the junction) lie at the event start, so no read near the
-start reaches the junction at 1500. 4 reference molecules cross the junction at 1500, which is 500 bp
-from the event start. Expected allele fraction: 6 / (6 + 4) = 0.6 (0.0 with
-the old window, where the reference molecules were not seen: 6 / 6 = 1.0).
+start reaches the junction at 1500. 10 molecules cross the junction at 1500, which is 500 bp from the event
+start: 4 of the reference allele and 6 of the duplicated allele (the end of its second
+copy has the reference sequence). Expected: ref_reads 10 - 6 = 4, allele fraction
+6 / (6 + 4) = 0.6 (the old window did not see them: 6 / 6 = 1.0).
 
     python3 make_fixture.py <output directory>   (needs pysam)
 """
@@ -32,8 +33,8 @@ for i in range(6):
     clip = 40 + 2 * i
     seq = ref[start + length - clip:start + length] + ref[start:start + 60]
     reads.append((f"alt{i}/1", start, f"{clip}S60M", seq, 16 if i % 2 else 0))
-for i in range(4):
-    pos = 1430 + 5 * i
+for i in range(10):
+    pos = 1430 + 3 * i
     reads.append((f"ref{i}/1", pos, "100M", ref[pos:pos + 100], 16 if i % 2 else 0))
 reads.sort(key=lambda r: r[1])
 with pysam.AlignmentFile(f"{out}/longdup.bam", "wb", header=header) as bam:

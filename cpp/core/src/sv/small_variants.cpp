@@ -469,11 +469,20 @@ void kmer_counts(Worker& w, const Context& ctx, std::int32_t tid, std::int64_t p
         }
     };
     scan(pos - kCountFlank, pos + kCountFlank);
+    bool junction_window = false;
     if (far_pos >= 0 && reach < far_pos + kFlank) {
         scan(far_pos - kCountFlank, far_pos + kCountFlank);
+        junction_window = true;
     }
     n_mut = static_cast<std::int64_t>(in_mutant.size());
     n_wild = static_cast<std::int64_t>(in_wild.size());
+    if (junction_window) {
+        // The reference k-mer across the junction is carried by every molecule that covers
+        // it, also by the duplicated allele (the end of its second copy), once per molecule
+        // like k_alt. The molecules of the reference allele are the carriers of k_ref
+        // that are not matched by a carrier of k_alt.
+        n_wild = n_wild > n_mut ? n_wild - n_mut : 0;
+    }
     (void)ctx;
 }
 

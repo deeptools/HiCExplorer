@@ -2,10 +2,13 @@
 # hicFindSmallVariants: the junction k-mers of a tandem duplication longer than
 # the 300 bp read window around the event start. The reference k-mer lies at
 # start + length, outside that window, so its molecules must be searched too.
-# fixtures/sv_longdup (make_fixture.py): 500 bp duplication at chrL:1000, 6
-# alternative molecules at the start, 4 reference molecules at the junction
-# (1500). The alternative reads are 100 bp clip reads that end 100 bp after the start, so no read of the
-# start window reaches the junction. Expected: ref_reads 4, af 0.6 (the window around the start alone gave 0, 1.0).
+# fixtures/sv_longdup (make_fixture.py): 500 bp duplication at chrL:1000, 6 alternative
+# molecules (100 bp clip reads at the start, so no read of the start window reaches the
+# junction) and 10 molecules across the junction at 1500, 4 of the reference allele and 6
+# of the duplicated allele (the end of its second copy has the reference k-mer, so ref_reads
+# is the carriers of the reference k-mer minus the carriers of the alternative k-mer).
+# Expected: ref_reads 4, af 0.6 (the window around the start alone gave 0, 1.0).
+#
 #
 # Usage: hicFindSmallVariants_longdup_cli.sh <hicFindSmallVariants binary> <fixture directory>
 
