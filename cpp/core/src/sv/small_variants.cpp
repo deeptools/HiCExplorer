@@ -487,6 +487,80 @@ void kmer_counts(Worker& w, const Context& ctx, std::int32_t tid, std::int64_t p
     (void)ctx;
 }
 
+
+// Two support values of a tandem duplication that do not depend on the k-mers.
+//  outward_pairs: read pairs (mates are separate alignments, paired by the read name up to
+//    '/') whose two mates lie inside [start - 50, end + 50] with the left mate on the reverse
+//    and the right mate on the forward strand; in the duplicated allele such a pair joins the
+//    end of one copy to the start of the next. Primary alignments with MAPQ >= 20. Counted as
+//    molecules like the support: by the read name and the outer positions of the pair
+//    (--countMolecules pair), or by the outer positions (outerEnds).
+//  copy_ratio: reads whose midpoint lies inside [start, end) over the mean of the reads of the
+//    flanks [start - length, start) and [end, end + length), same filters, reads collapsed
+//    like the support molecules. One fetch of the three intervals serves both values.
+void dup_support(Worker& w, const Context& ctx, std::int32_t tid, std::int64_t start, std::int64_t length,
+                 std::int64_t& outward_pairs, double& copy_ratio) {
+    constexpr std::int64_t kPairSlack = 50;
+    const std::int64_t end = start + length;
+    const std::int64_t reach = std::max(length, kPairSlack);
+    const bool by_name = ctx.options->pair_count;
+    struct Mate {
+        std::uint64_t name;
+        std::int64_t pos;
+        std::int64_t end;
+        bool reverse;
+    };
+    std::vector<Mate> mates;
+    std::vector<std::tuple<std::uint64_t, std::int64_t, std::int64_t, bool>> inside, left, right;
+    w.bam->fetch(tid, std::max<std::int64_t>(0, start - reach), end + reach);
+    while (w.bam->read(w.record)) {
+        if ((w.record.flag() & kExclude) != 0 || w.record.mapq() < kMinMapq || w.record.sequence_length() == 0) {
+            continue;
+        }
+        const std::int64_t pos = w.record.pos();
+        const std::int64_t read_end = static_cast<std::int64_t>(w.record.end_pos());
+        const bool reverse = (w.record.flag() & 0x10) != 0;
+        const std::uint64_t name = read_name_hash(w.record.qname_cstr());
+        const std::int64_t mid = (pos + read_end) / 2;
+        const auto key = std::make_tuple(by_name ? name : 0ULL, pos, read_end, reverse);
+        if (mid >= start && mid < end) {
+            inside.push_back(key);
+        } else if (mid >= start - length && mid < start) {
+            left.push_back(key);
+        } else if (mid >= end && mid < end + length) {
+            right.push_back(key);
+        }
+        if (pos >= start - kPairSlack && read_end <= end + kPairSlack) {
+            mates.push_back(Mate{name, pos, read_end, reverse});
+        }
+    }
+    auto distinct = [](auto& v) {
+        std::sort(v.begin(), v.end());
+        return static_cast<std::int64_t>(std::unique(v.begin(), v.end()) - v.begin());
+    };
+    const double flank = 0.5 * static_cast<double>(distinct(left) + distinct(right));
+    copy_ratio = flank > 0 ? static_cast<double>(distinct(inside)) / flank : -1;
+    std::sort(mates.begin(), mates.end(), [](const Mate& a, const Mate& b) { return a.name < b.name; });
+    std::vector<std::tuple<std::uint64_t, std::int64_t, std::int64_t>> pairs;
+    for (std::size_t i = 0; i < mates.size();) {
+        std::size_t j = i;
+        while (j < mates.size() && mates[j].name == mates[i].name) {
+            ++j;
+        }
+        for (std::size_t a = i; a < j; ++a) {
+            for (std::size_t b = a + 1; b < j; ++b) {
+                const Mate& l = mates[a].pos <= mates[b].pos ? mates[a] : mates[b];
+                const Mate& r = mates[a].pos <= mates[b].pos ? mates[b] : mates[a];
+                if (l.pos < r.pos && l.reverse && !r.reverse) {
+                    pairs.emplace_back(by_name ? l.name : 0ULL, l.pos, r.end);
+                }
+            }
+        }
+        i = j;
+    }
+    outward_pairs = distinct(pairs);
+}
+
 }  // namespace
 
 SmallVariantResult call_small_variants(const SmallVariantOptions& options) {
@@ -719,6 +793,10 @@ SmallVariantResult call_small_variants(const SmallVariantOptions& options) {
             (e.key.kind == Kind::Dup && e.key.length > kCountFlank) ? e.key.start + e.key.length : -1;
         kmer_counts(w, ctx, e.key.tid, e.key.start, mutant, wild, c.mut_reads, c.ref_reads,
                     e.key.kind == Kind::Dup, far_pos);
+        if (e.key.kind == Kind::Dup) {
+            c.has_dup_support = true;
+            dup_support(w, ctx, e.key.tid, e.key.start, e.key.length, c.outward_pairs, c.copy_ratio);
+        }
         c.chrom = chrom;
         c.start = e.key.start;
         c.type = kind_name(e.key.kind);
@@ -774,7 +852,7 @@ std::string format_small_variant_table(const SmallVariantResult& result) {
     if (result.problem_column) {
         out += "\tin_problem_region";
     }
-    out += '\n';
+    out += "\toutward_pairs\tcopy_ratio\n";
     for (const SmallVariantCall& c : result.calls) {
         // Python round(x, 3) printed with str(): three decimals, trailing zeros
         // removed, at least one decimal.
@@ -799,6 +877,18 @@ std::string format_small_variant_table(const SmallVariantResult& result) {
         }
         if (result.problem_column) {
             out += c.in_problem_region ? "\t1" : "\t0";
+        }
+        if (c.has_dup_support) {
+            out += '\t' + std::to_string(c.outward_pairs) + '\t';
+            if (c.copy_ratio < 0) {
+                out += "NA";
+            } else {
+                char rb[32];
+                std::snprintf(rb, sizeof rb, "%.3f", c.copy_ratio);
+                out += rb;
+            }
+        } else {
+            out += "\t\t";
         }
         out += '\n';
     }

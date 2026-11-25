@@ -31,6 +31,27 @@ for threads in 1 4; do
     done
 done
 
+# Support columns (outward_pairs, copy_ratio) of the 500 bp duplication; the expected values are
+# counted independently in make_fixture.py: 3 outward pairs, one more pair with the same outer
+# positions under another name (a molecule only with --countMolecules pair), pairs that face
+# inward, have MAPQ 10 or a mate outside [start - 50, end + 50] are not counted.
+for mode in pair:4:3.429 outerEnds:3:2.571; do
+    IFS=: read -r name pairs ratio <<< "$mode"
+    "$tool" -b "$fixtures/longdup.bam" -r "$fixtures/longdup.fa" -o "$work/out.tsv" --enzyme arima \
+        --countMolecules $name 2> "$work/err.txt"
+    row=$(awk -F'\t' '$3 == "DUP" && $4 == 500 {print $(NF-1) "\t" $NF}' "$work/out.tsv")
+    header=$(head -1 "$work/out.tsv" | awk -F'\t' '{print $(NF-1) "\t" $NF}')
+    if [ "$row" == "$(printf '%s\t%s' $pairs $ratio)" ] && [ "$header" == "$(printf 'outward_pairs\tcopy_ratio')" ]; then
+        echo "ok: --countMolecules $name outward_pairs $pairs, copy_ratio $ratio"
+    else
+        echo "FAILED: --countMolecules $name '$row' (expected $pairs, $ratio)"
+        failures=$((failures + 1))
+    fi
+done
+nondup=$("$tool" -b "$fixtures/longdup.bam" -r "$fixtures/longdup.fa" -o /dev/stdout --enzyme arima 2> /dev/null | awk -F'\t' 'NR > 1 && $3 == "DUP" && $4 == 40 {print $(NF-1) "\t" $NF}')
+expect_na=$(printf '0\tNA')
+if [ "$nondup" == "$expect_na" ]; then echo "ok: no flank reads, copy_ratio NA"; else echo "FAILED: 40 bp row '$nondup'"; failures=$((failures + 1)); fi
+
 if [ "$failures" -ne 0 ]; then
     echo "$failures check(s) failed"
     exit 1

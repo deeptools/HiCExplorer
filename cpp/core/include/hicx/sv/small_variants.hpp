@@ -79,6 +79,10 @@ struct SmallVariantCall {
     std::string assay_class;          // genomic, uncertain, ligation, or cigar (no clip evidence)
     bool in_region = false;           // the event starts in an interval
     bool in_problem_region = false;   // the event starts in a problem region
+    // DUP only (support columns, no filter): see dup_support in small_variants.cpp
+    bool has_dup_support = false;
+    std::int64_t outward_pairs = 0;   // molecules: pairs inside [start - 50, end + 50] facing outward
+    double copy_ratio = -1;           // reads inside [start, end) over the mean of the two flanks of the same length; < 0: none
 };
 
 struct SmallVariantResult {
