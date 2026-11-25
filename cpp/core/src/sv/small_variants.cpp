@@ -438,27 +438,24 @@ void kmer_counts(Worker& w, const Context& ctx, std::int32_t tid, std::int64_t p
     const std::string mutant_rc = reverse_complement_acgtn(mutant);
     const std::string wild_rc = reverse_complement_acgtn(wild);
     std::unordered_set<MoleculeName, MoleculeNameHash> in_mutant, in_wild;
-    // The window around the event start is always searched (unchanged). A tandem
-    // duplication longer than kCountFlank has its junction, where the reference
-    // k-mer lies, outside that window, so the window around far_pos (the
-    // junction) is searched as well. far_pos < 0 means the junction is inside.
-    std::int64_t windows[2][2] = {{std::max<std::int64_t>(0, pos - kCountFlank), pos + kCountFlank}, {0, 0}};
-    int n_windows = 1;
-    if (far_pos >= 0) {
-        if (far_pos - kCountFlank <= windows[0][1]) {
-            windows[0][1] = far_pos + kCountFlank;  // overlapping: one merged range
-        } else {
-            windows[1][0] = far_pos - kCountFlank;
-            windows[1][1] = far_pos + kCountFlank;
-            n_windows = 2;
-        }
-    }
-    for (int wi = 0; wi < n_windows; ++wi) {
-        w.bam->fetch(tid, windows[wi][0], windows[wi][1]);
+    // The reads within kCountFlank of the event start are searched first, as always.
+    // far_pos is the junction of a tandem duplication, where the reference k-mer
+    // lies ([far_pos - kFlank, far_pos + kFlank)); it is >= 0 only when the junction
+    // is beyond the start window. That window then covers the k-mer position when
+    // one of its reads reaches the end of the k-mer; reach is the largest end
+    // (reference end, or start plus read length, the larger) among the reads
+    // searched. If no read reaches it, the reference molecules were never searched
+    // and the window around the junction is searched as well. Otherwise nothing changes.
+    std::int64_t reach = 0;
+    auto scan = [&](std::int64_t beg, std::int64_t end) {
+        w.bam->fetch(tid, std::max<std::int64_t>(0, beg), end);
         while (w.bam->read(w.record)) {
             if ((w.record.flag() & 0x900) != 0 || w.record.sequence_length() == 0) {
                 continue;
             }
+            reach = std::max<std::int64_t>(reach, static_cast<std::int64_t>(w.record.end_pos()));
+            reach = std::max<std::int64_t>(
+                reach, static_cast<std::int64_t>(w.record.pos()) + static_cast<std::int64_t>(w.record.sequence_length()));
             w.record.sequence_into(w.seq);
             std::string name = w.record.qname();
             name.resize(std::min(name.size(), name.find('/')));
@@ -470,6 +467,10 @@ void kmer_counts(Worker& w, const Context& ctx, std::int32_t tid, std::int64_t p
                 in_wild.insert(std::move(mol));
             }
         }
+    };
+    scan(pos - kCountFlank, pos + kCountFlank);
+    if (far_pos >= 0 && reach < far_pos + kFlank) {
+        scan(far_pos - kCountFlank, far_pos + kCountFlank);
     }
     n_mut = static_cast<std::int64_t>(in_mutant.size());
     n_wild = static_cast<std::int64_t>(in_wild.size());

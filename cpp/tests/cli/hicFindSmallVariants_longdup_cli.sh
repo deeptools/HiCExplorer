@@ -4,7 +4,8 @@
 # start + length, outside that window, so its molecules must be searched too.
 # fixtures/sv_longdup (make_fixture.py): 500 bp duplication at chrL:1000, 6
 # alternative molecules at the start, 4 reference molecules at the junction
-# (1500). Expected: ref_reads 4, af 0.6 (the window around the start alone gave 0, 1.0).
+# (1500). The alternative reads are 100 bp clip reads that end 100 bp after the start, so no read of the
+# start window reaches the junction. Expected: ref_reads 4, af 0.6 (the window around the start alone gave 0, 1.0).
 #
 # Usage: hicFindSmallVariants_longdup_cli.sh <hicFindSmallVariants binary> <fixture directory>
 

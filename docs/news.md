@@ -11,7 +11,7 @@ Search modes and resources of the structural variant tools:
 
 Fixes:
 
-- `hicFindSmallVariants`: the allele fraction of a tandem duplication longer than 300 bp was too high (about 1). The molecules that carry the 20-mer across the junction of the duplication, and the reference 20-mer at the same point, were counted among the reads within 300 bases of the event start, but the junction lies at start + length. For a duplication longer than 300 bp the reference molecules at the junction were not searched. The reads within 300 bases of the junction are now searched as well (merged with the first window when the two overlap) for these duplications. Events with a length of 300 bp or less, deletions and insertions (whose k-mers lie at the event start) search the same reads as before and give byte-identical tables.
+- `hicFindSmallVariants`: the allele fraction of a long tandem duplication was too high (about 1). The molecules that carry the 20-mer across the junction of the duplication, and the reference 20-mer at the same point, were counted among the reads within 300 bases of the event start, but the junction lies at start + length. When no read of that window reaches the end of the reference 20-mer (the window cannot contain the k-mer, about 500 bp and longer for 150 bp reads), the reads within 300 bases of the junction are searched as well. The searched reads are unchanged whenever a read of the first window reaches the junction, so every table of the release stays byte-identical for such events (duplications up to about 400 bp, deletions and insertions, whose k-mers lie at the event start).
 
 New tools:
 
