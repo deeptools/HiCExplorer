@@ -430,7 +430,7 @@ struct MoleculeNameHash {
 // Molecules (name before '/', start, strand) whose read contains the mutant or
 // the reference k-mer on either strand.
 void kmer_counts(Worker& w, const Context& ctx, std::int32_t tid, std::int64_t pos, const std::string& mutant,
-                 const std::string& wild, std::int64_t& n_mut, std::int64_t& n_wild) {
+                 const std::string& wild, std::int64_t& n_mut, std::int64_t& n_wild, std::int64_t far_pos = -1) {
     n_mut = n_wild = 0;
     if (mutant.empty()) {
         return;
@@ -438,20 +438,37 @@ void kmer_counts(Worker& w, const Context& ctx, std::int32_t tid, std::int64_t p
     const std::string mutant_rc = reverse_complement_acgtn(mutant);
     const std::string wild_rc = reverse_complement_acgtn(wild);
     std::unordered_set<MoleculeName, MoleculeNameHash> in_mutant, in_wild;
-    w.bam->fetch(tid, std::max<std::int64_t>(0, pos - kCountFlank), pos + kCountFlank);
-    while (w.bam->read(w.record)) {
-        if ((w.record.flag() & 0x900) != 0 || w.record.sequence_length() == 0) {
-            continue;
+    // The window around the event start is always searched (unchanged). A tandem
+    // duplication longer than kCountFlank has its junction, where the reference
+    // k-mer lies, outside that window, so the window around far_pos (the
+    // junction) is searched as well. far_pos < 0 means the junction is inside.
+    std::int64_t windows[2][2] = {{std::max<std::int64_t>(0, pos - kCountFlank), pos + kCountFlank}, {0, 0}};
+    int n_windows = 1;
+    if (far_pos >= 0) {
+        if (far_pos - kCountFlank <= windows[0][1]) {
+            windows[0][1] = far_pos + kCountFlank;  // overlapping: one merged range
+        } else {
+            windows[1][0] = far_pos - kCountFlank;
+            windows[1][1] = far_pos + kCountFlank;
+            n_windows = 2;
         }
-        w.record.sequence_into(w.seq);
-        std::string name = w.record.qname();
-        name.resize(std::min(name.size(), name.find('/')));
-        MoleculeName mol{std::move(name), w.record.pos(), (w.record.flag() & 0x10) != 0};
-        if (w.seq.find(mutant) != std::string::npos || w.seq.find(mutant_rc) != std::string::npos) {
-            in_mutant.insert(mol);
-        }
-        if (w.seq.find(wild) != std::string::npos || w.seq.find(wild_rc) != std::string::npos) {
-            in_wild.insert(std::move(mol));
+    }
+    for (int wi = 0; wi < n_windows; ++wi) {
+        w.bam->fetch(tid, windows[wi][0], windows[wi][1]);
+        while (w.bam->read(w.record)) {
+            if ((w.record.flag() & 0x900) != 0 || w.record.sequence_length() == 0) {
+                continue;
+            }
+            w.record.sequence_into(w.seq);
+            std::string name = w.record.qname();
+            name.resize(std::min(name.size(), name.find('/')));
+            MoleculeName mol{std::move(name), w.record.pos(), (w.record.flag() & 0x10) != 0};
+            if (w.seq.find(mutant) != std::string::npos || w.seq.find(mutant_rc) != std::string::npos) {
+                in_mutant.insert(mol);
+            }
+            if (w.seq.find(wild) != std::string::npos || w.seq.find(wild_rc) != std::string::npos) {
+                in_wild.insert(std::move(mol));
+            }
         }
     }
     n_mut = static_cast<std::int64_t>(in_mutant.size());
@@ -687,7 +704,9 @@ SmallVariantResult call_small_variants(const SmallVariantOptions& options) {
         std::string mutant, wild;
         junction_kmers(*w.reference, chrom, e, mutant, wild);
         SmallVariantCall& c = calls[i];
-        kmer_counts(w, ctx, e.key.tid, e.key.start, mutant, wild, c.mut_reads, c.ref_reads);
+        const std::int64_t far_pos =
+            (e.key.kind == Kind::Dup && e.key.length > kCountFlank) ? e.key.start + e.key.length : -1;
+        kmer_counts(w, ctx, e.key.tid, e.key.start, mutant, wild, c.mut_reads, c.ref_reads, far_pos);
         c.chrom = chrom;
         c.start = e.key.start;
         c.type = kind_name(e.key.kind);

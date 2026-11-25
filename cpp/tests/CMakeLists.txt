@@ -180,6 +180,10 @@ add_test(NAME hicMoleculeWalks_cli
 add_test(NAME hicFindSmallVariants_cli
          COMMAND ${HICX_BASH} "${CMAKE_CURRENT_SOURCE_DIR}/cli/hicFindSmallVariants_cli.sh"
                  $<TARGET_FILE:hicFindSmallVariants> "${CMAKE_CURRENT_SOURCE_DIR}/fixtures/sv_small")
+# hicFindSmallVariants: junction k-mers of a duplication longer than the 300 bp read window.
+add_test(NAME hicFindSmallVariants_longdup_cli
+         COMMAND ${HICX_BASH} "${CMAKE_CURRENT_SOURCE_DIR}/cli/hicFindSmallVariants_longdup_cli.sh"
+                 $<TARGET_FILE:hicFindSmallVariants> "${CMAKE_CURRENT_SOURCE_DIR}/fixtures/sv_longdup")
 # hicFindSmallVariants search modes (docs/sv_resources_spec.md): intervals, lowered threshold, problem regions.
 add_test(NAME hicFindSmallVariants_resources_cli
          COMMAND ${HICX_BASH} "${CMAKE_CURRENT_SOURCE_DIR}/cli/hicFindSmallVariants_resources_cli.sh"

@@ -6,7 +6,8 @@
 # duplications, soft clips that continue after a gap, before the clip point or
 # nowhere, short clips, clips next to ligation motifs, 4 bp restriction site
 # fill-ins, hard clips, duplicates, filtered flags; see tests/equiv_cpp_small.py
-# there).
+# there; the DUP rows longer than 300 bp are the exception, they count the
+# reference k-mer at the junction too, see hicFindSmallVariants_longdup_cli.sh).
 #
 # Checks:
 #  1. --help-json succeeds and looks like a tool spec.
