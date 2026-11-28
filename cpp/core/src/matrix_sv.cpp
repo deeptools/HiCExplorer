@@ -1,4 +1,4 @@
-// hicMatrixSV: see matrix_sv.hpp and docs/tools/hicMatrixSV.md.
+// hicMatrixStructuralVariants: see matrix_sv.hpp and docs/tools/hicMatrixStructuralVariants.md.
 
 #include "hicx/matrix_sv.hpp"
 
@@ -237,7 +237,7 @@ void load_resolution(Resolution& rd, const Options& opt, unsigned threads, const
     rd.correction = cool_correction(*rd.cool, load);
     if (!rd.correction.has_value()) {
         fail(rd.uri + ": no balancing weights in the bin column '" + opt.weight_column +
-             "'; hicMatrixSV scores balanced matrices");
+             "'; hicMatrixStructuralVariants scores balanced matrices");
     }
     const int64_t bins = layout->bins();
     rd.mult.assign(static_cast<size_t>(bins), 0.0);
@@ -1759,7 +1759,7 @@ int chrom_index(const Config& cfg, const std::string& name) {
 Result run(const Options& options) {
     const auto t0 = std::chrono::steady_clock::now();
     const auto log = [&](const std::string& what) {
-        std::fprintf(stderr, "hicMatrixSV: %s (%.0f s)\n", what.c_str(),
+        std::fprintf(stderr, "hicMatrixStructuralVariants: %s (%.0f s)\n", what.c_str(),
                      std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count());
     };
     if (options.matrices.empty()) fail("no matrix given");
@@ -1784,7 +1784,7 @@ Result run(const Options& options) {
             std::vector<int64_t> lengths;
             for (size_t c = 0; c < cfg.chroms.size(); ++c) lengths.push_back(cfg.res.front().length(c));
             selected = sv::select_resources(wanted, cfg.chroms, lengths);
-            if (!selected.sequences.empty()) fail("sequence resources are not used by hicMatrixSV");
+            if (!selected.sequences.empty()) fail("sequence resources are not used by hicMatrixStructuralVariants");
         }
         if (options.region_min_support > 0 && !selected.has_regions) {
             fail("--regionMinSupport needs intervals (--regionsFile or a region resource)");
@@ -2327,7 +2327,7 @@ Result run(const Options& options) {
 
     // Output
     std::string& out = result.tsv;
-    out += std::string("# hicMatrixSV ") + kVersion + "\n";
+    out += std::string("# hicMatrixStructuralVariants ") + kVersion + "\n";
     out += "# matrix: ";
     for (size_t k = 0; k < options.matrices.size(); ++k) out += (k ? "," : "") + options.matrices[k];
     out += "\n# resolutions:";

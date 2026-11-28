@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Command line behaviour of hicMatrixSV (no Python counterpart, so checked here).
+# Command line behaviour of hicMatrixStructuralVariants (no Python counterpart, so checked here).
 #
 # Checks, on synthetic balanced coolers written by sv_fixture_gen:
 #  1. --help-json succeeds and names the tool.
@@ -8,7 +8,7 @@
 #  4. A junction table is scored and the matrix candidates it explains are absorbed.
 #  5. A cool without weights, a missing file and a bad side exit non-zero.
 #
-# Usage: hicMatrixSV_cli.sh <hicMatrixSV> <sv_fixture_gen>
+# Usage: hicMatrixStructuralVariants_cli.sh <hicMatrixStructuralVariants> <sv_fixture_gen>
 
 set -u
 tool=$1
@@ -32,7 +32,7 @@ expect() {
 ev=("$work/ev.50000.cool" "$work/ev.250000.cool")
 ct=("$work/ct.50000.cool" "$work/ct.250000.cool")
 
-expect "--help-json names the tool" bash -c "'$tool' --help-json | grep -q hicMatrixSV"
+expect "--help-json names the tool" bash -c "'$tool' --help-json | grep -q hicMatrixStructuralVariants"
 
 "$tool" -m "${ev[@]}" -o "$work/t1.tsv" --outBedpe "$work/t1.bedpe" --threads 1 2> "$work/t1.err" || echo "FAILED: run t1"
 "$tool" -m "${ev[@]}" -o "$work/t4.tsv" --outBedpe "$work/t4.bedpe" --threads 4 2> /dev/null || echo "FAILED: run t4"

@@ -1,4 +1,4 @@
-// hicMatrixSV: contact matrix evidence for structural variants (no Python HiCExplorer
+// hicMatrixStructuralVariants: contact matrix evidence for structural variants (no Python HiCExplorer
 // counterpart). The computation is hicx::matrixsv::run (core/src/matrix_sv.cpp).
 
 #include <cstdio>
@@ -17,7 +17,7 @@ namespace {
 namespace cli = hicx::cli;
 
 const char* const kUsageHead =
-    "usage: hicMatrixSV --matrix MATRIX [MATRIX ...] --outFileName OUTFILENAME\n"
+    "usage: hicMatrixStructuralVariants --matrix MATRIX [MATRIX ...] --outFileName OUTFILENAME\n"
     "                   [--resolutions RESOLUTIONS [RESOLUTIONS ...]]\n"
     "                   [--junctions FILE] [--junctionFormat {hicexplorer,bedpe}]\n"
     "                   [--minSupport N] [--noDetect] [--minCisDistance BP]\n"
@@ -196,7 +196,7 @@ void write_file(const std::string& path, const std::string& text) {
 }  // namespace
 
 int main(int argc, char** argv) {
-    cli::Parser parser("hicMatrixSV",
+    cli::Parser parser("hicMatrixStructuralVariants",
                        "Contact matrix evidence for structural variants: scores junctions and detects "
                        "matrix-only candidates.");
     const std::string usage = std::string(kUsageHead) + hicx::sv::resource_usage_text(false) + kUsageTail;
@@ -292,35 +292,35 @@ int main(int argc, char** argv) {
         o.problem_mode = ns.str("problemMode");
         o.drop_problem_regions = ns.flag("dropProblemRegions");
         if (o.region_min_support < 0) {
-            std::fprintf(stderr, "hicMatrixSV: --regionMinSupport must not be negative\n");
+            std::fprintf(stderr, "hicMatrixStructuralVariants: --regionMinSupport must not be negative\n");
             return 2;
         }
     }
     const std::int64_t threads = ns.integer("threads");
     if (threads < 1) {
         std::fputs(usage.c_str(), stderr);
-        std::fputs("hicMatrixSV: error: argument --threads: must be at least 1\n", stderr);
+        std::fputs("hicMatrixStructuralVariants: error: argument --threads: must be at least 1\n", stderr);
         return 2;
     }
     o.threads = static_cast<unsigned>(std::min<std::int64_t>(threads, 256));
     try {
         const hicx::matrixsv::Result result = hicx::matrixsv::run(o);
-        for (const std::string& message : result.messages) std::fprintf(stderr, "hicMatrixSV: %s\n", message.c_str());
+        for (const std::string& message : result.messages) std::fprintf(stderr, "hicMatrixStructuralVariants: %s\n", message.c_str());
         write_file(ns.str("outFileName"), result.tsv);
         if (ns.given("outBedpe")) write_file(ns.str("outBedpe"), result.bedpe);
         if (ns.given("outRanked")) write_file(ns.str("outRanked"), result.ranked);
         if (ns.given("outCopyRatio")) write_file(ns.str("outCopyRatio"), result.copy_ratio);
-        std::fprintf(stderr, "hicMatrixSV: %zu read junctions (%zu below --minSupport); both %zu, read_only %zu, matrix_only %zu, matrix_cnv %zu, matrix_secondary %zu, matrix_subtelomeric %zu\n",
+        std::fprintf(stderr, "hicMatrixStructuralVariants: %zu read junctions (%zu below --minSupport); both %zu, read_only %zu, matrix_only %zu, matrix_cnv %zu, matrix_secondary %zu, matrix_subtelomeric %zu\n",
                      result.read_junctions, result.skipped_junctions, result.both, result.read_only, result.matrix_only, result.matrix_cnv,
                      result.matrix_secondary, result.matrix_subtelomeric);
         if (result.has_regions) {
-            std::fprintf(stderr, "hicMatrixSV: %zu read junctions or candidates outside the intervals were left out\n", result.outside_regions);
+            std::fprintf(stderr, "hicMatrixStructuralVariants: %zu read junctions or candidates outside the intervals were left out\n", result.outside_regions);
         }
-        if (result.has_problem) std::fprintf(stderr, "hicMatrixSV: %zu events in problem regions\n", result.in_problem);
+        if (result.has_problem) std::fprintf(stderr, "hicMatrixStructuralVariants: %zu events in problem regions\n", result.in_problem);
     } catch (const std::exception& error) {
-        std::fprintf(stderr, "hicMatrixSV: %s\n", error.what());
+        std::fprintf(stderr, "hicMatrixStructuralVariants: %s\n", error.what());
         return 1;
     }
-    hicx::report_resource_usage("hicMatrixSV");
+    hicx::report_resource_usage("hicMatrixStructuralVariants");
     return 0;
 }

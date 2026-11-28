@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# hicSVHaplotype search modes and resources (docs/sv_resources_spec.md section 6) on the synthetic
+# hicStructuralVariantHaplotype search modes and resources (docs/sv_resources_spec.md section 6) on the synthetic
 # library of fixtures/sv_haplo (s1.bam, s1.phased.vcf, s1.junctions.tsv, s1.events.vcf).
 #
 #  1. Without the options the table and the standard error stream are those of the run before.
@@ -11,7 +11,7 @@
 #  5. A BED file with chromosomes that are not in the header, --regionMinSupport without intervals
 #     and an unknown resource fail.
 #
-# Usage: hicSVHaplotype_resources_cli.sh <hicSVHaplotype binary> <fixture directory>
+# Usage: hicStructuralVariantHaplotype_resources_cli.sh <hicStructuralVariantHaplotype binary> <fixture directory>
 
 set -u
 tool=$1

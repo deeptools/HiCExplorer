@@ -1,5 +1,5 @@
 // Phased single nucleotide variants and the haplotype votes of Hi-C reads
-// (shared by hicSVHaplotype and hicHaplotypeContacts).
+// (shared by hicStructuralVariantHaplotype and hicHaplotypeContacts).
 //
 // The phase comes from outside (HapCUT2 with --hic 1 or WhatsHap): a VCF whose
 // first sample carries a phased genotype a|b and a phase set PS. A read votes

@@ -31,7 +31,7 @@ const char* const kHelp =
     "per label in bins. A pair whose votes fall in one phase block gets the label\n"
     "PS:h (h is haplotype 1 or 2); a pair with votes in two blocks, such as the two\n"
     "chromosomes of a translocation, gets PSa:h|PSb:h; pairs without a majority are NA.\n"
-    "With the haplotype of an event known (hicSVHaplotype), the contacts of the mutant\n"
+    "With the haplotype of an event known (hicStructuralVariantHaplotype), the contacts of the mutant\n"
     "and of the normal allele can be compared directly.\n"
     "\n"
     "Required arguments:\n"

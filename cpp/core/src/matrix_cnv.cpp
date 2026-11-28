@@ -1,4 +1,4 @@
-// Copy-number layer of hicMatrixSV: see matrix_cnv.hpp and docs/tools/hicMatrixSV.md.
+// Copy-number layer of hicMatrixStructuralVariants: see matrix_cnv.hpp and docs/tools/hicMatrixStructuralVariants.md.
 
 #include "hicx/matrix_cnv.hpp"
 
@@ -269,7 +269,7 @@ Profile segment_coverage(const std::vector<double>& coverage, const std::vector<
 }
 
 std::string to_bedgraph(const Profile& profile) {
-    std::string out = "track type=bedGraph name=\"hicMatrixSV_copy_ratio\" description=\"copy ratio relative to the genome median, bins of " +
+    std::string out = "track type=bedGraph name=\"hicMatrixStructuralVariants_copy_ratio\" description=\"copy ratio relative to the genome median, bins of " +
                       std::to_string(profile.res) + " bp\"\n";
     char buf[64];
     for (std::size_t c = 0; c < profile.segments.size(); ++c) {

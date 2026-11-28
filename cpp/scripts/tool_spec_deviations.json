@@ -77,7 +77,7 @@
             "reason": "No Python counterpart: a tier 9 feature (cpp/PLAN.md 9.7, work item 2), validated as class EX by cpp/scripts/diff_calibration.py and the harness cases in cpp/scripts/cases/hicDifferentialAnalysis.json. tool_specs.py checks the structure of its spec only."
         }
     ],
-    "hicMatrixSV": [
+    "hicMatrixStructuralVariants": [
         {
             "where": "",
             "dest": "",
@@ -85,7 +85,7 @@
                 "tool"
             ],
             "kind": "cpp_only_tool",
-            "reason": "No Python counterpart: contact matrix evidence for structural variants, checked by cpp/tests/test_matrix_sv.cpp and cpp/tests/cli/hicMatrixSV_cli.sh. tool_specs.py checks the structure of its spec only."
+            "reason": "No Python counterpart: contact matrix evidence for structural variants, checked by cpp/tests/test_matrix_sv.cpp and cpp/tests/cli/hicMatrixStructuralVariants_cli.sh. tool_specs.py checks the structure of its spec only."
         }
     ],
     "hicMatrixQC": [
@@ -143,7 +143,7 @@
             "reason": "No Python counterpart: new in 4.2, the pairing, mate fixing, sorting and duplicate marking of the Hi-C as WGS pipeline of the Hi-C discarded reads work (prototype/hic_as_wgs_calls.sh and hic_pairs_for_calling.py there are the oracle, with samtools 1.21; the equivalence script lives in that repository, tests/equiv_cpp_small.py) and the ctest hicPrepareVariantBam_cli. tool_specs.py checks the structure of its spec only."
         }
     ],
-    "hicSVHaplotype": [
+    "hicStructuralVariantHaplotype": [
         {
             "where": "",
             "dest": "",
@@ -151,7 +151,7 @@
                 "tool"
             ],
             "kind": "cpp_only_tool",
-            "reason": "No Python counterpart: new in 4.2, the port of caller/event_haplotype.py of the Hi-C discarded reads work (that script is the oracle; the equivalence script lives in that repository, tests/equiv_cpp_haplo.py) and the ctest hicSVHaplotype_cli. tool_specs.py checks the structure of its spec only."
+            "reason": "No Python counterpart: new in 4.2, the port of caller/event_haplotype.py of the Hi-C discarded reads work (that script is the oracle; the equivalence script lives in that repository, tests/equiv_cpp_haplo.py) and the ctest hicStructuralVariantHaplotype_cli. tool_specs.py checks the structure of its spec only."
         }
     ],
     "hicHaplotypeContacts": [
@@ -176,7 +176,7 @@
             "reason": "No Python counterpart: new in 4.2, the C++ implementation of the allocation model of mHi-C (github.com/yezhengSTAT/mHiC, MIT licence), whose steps 4 to 6 are the oracle (ctest hicAllocateMultimappers_cli compares the tables and the posteriors with its output on a synthetic library), plus the extension with the distance along derivative chromosomes. tool_specs.py checks the structure of its spec only."
         }
     ],
-    "hicChainSV": [
+    "hicChainStructuralVariants": [
         {
             "where": "",
             "dest": "",
@@ -184,7 +184,7 @@
                 "tool"
             ],
             "kind": "cpp_only_tool",
-            "reason": "No Python counterpart: new in 4.2, the port of caller/chain_junctions.py of the Hi-C discarded reads work (that script is the oracle; the equivalence script lives in that repository, tests/equiv_cpp_haplo.py) and the ctest hicChainSV_cli. tool_specs.py checks the structure of its spec only."
+            "reason": "No Python counterpart: new in 4.2, the port of caller/chain_junctions.py of the Hi-C discarded reads work (that script is the oracle; the equivalence script lives in that repository, tests/equiv_cpp_haplo.py) and the ctest hicChainStructuralVariants_cli. tool_specs.py checks the structure of its spec only."
         }
     ],
     "hicFindJunctions": [
@@ -275,7 +275,7 @@
             "reason": "The C++ port adds the reproducibility measures scc (HiCRep), genomedisco, hicspector and quasar (QuASAR-Rep), each validated against its reference implementation."
         }
     ],
-    "hicPlotSV": [
+    "hicPlotStructuralVariants": [
         {
             "where": "",
             "dest": "",

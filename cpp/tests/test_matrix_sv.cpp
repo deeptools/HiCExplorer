@@ -1,4 +1,4 @@
-// hicMatrixSV on synthetic balanced coolers with events (sv_fixture.hpp): a reciprocal and a
+// hicMatrixStructuralVariants on synthetic balanced coolers with events (sv_fixture.hpp): a reciprocal and a
 // one-sided translocation, a 5 Mb deletion and a 3 Mb inversion; a control without events;
 // wrong-side and shifted junctions; threads identity; BEDPE input.
 
@@ -129,7 +129,7 @@ std::map<std::string, std::map<std::string, std::string>> by_type(const Table& t
 
 }  // namespace
 
-TEST_CASE("hicMatrixSV scores true junctions as supported and wrong-side ones as not_supported") {
+TEST_CASE("hicMatrixStructuralVariants scores true junctions as supported and wrong-side ones as not_supported") {
     make_fixtures();
     hicx::matrixsv::Options o = base_options(kDir + "/sv_events");
     o.junctions = write_text("sv_junctions.tsv", junction_text());
@@ -166,7 +166,7 @@ TEST_CASE("hicMatrixSV scores true junctions as supported and wrong-side ones as
     CHECK(rows.at("low_support").at("layer") == "both");
 }
 
-TEST_CASE("hicMatrixSV --minSupport leaves out weak read junctions") {
+TEST_CASE("hicMatrixStructuralVariants --minSupport leaves out weak read junctions") {
     make_fixtures();
     hicx::matrixsv::Options o = base_options(kDir + "/sv_events");
     o.junctions = write_text("sv_junctions.tsv", junction_text());
@@ -176,7 +176,7 @@ TEST_CASE("hicMatrixSV --minSupport leaves out weak read junctions") {
     CHECK(by_type(t).count("low_support") == 0);
 }
 
-TEST_CASE("hicMatrixSV detects the inserted events at the right corners and orientations") {
+TEST_CASE("hicMatrixStructuralVariants detects the inserted events at the right corners and orientations") {
     make_fixtures();
     hicx::matrixsv::Options o = base_options(kDir + "/sv_events");
     const Table t = parse(hicx::matrixsv::run(o).tsv);
@@ -223,7 +223,7 @@ TEST_CASE("hicMatrixSV detects the inserted events at the right corners and orie
     CHECK(extra == 0);
 }
 
-TEST_CASE("hicMatrixSV finds nothing in a control without events") {
+TEST_CASE("hicMatrixStructuralVariants finds nothing in a control without events") {
     make_fixtures();
     const hicx::matrixsv::Options o = base_options(kDir + "/sv_control");
     const Table t = parse(hicx::matrixsv::run(o).tsv);
@@ -253,7 +253,7 @@ TEST_CASE("a read junction absorbs its matrix candidate; a weak one is reported 
     CHECK(named == 1);
 }
 
-TEST_CASE("hicMatrixSV output does not depend on the number of threads") {
+TEST_CASE("hicMatrixStructuralVariants output does not depend on the number of threads") {
     make_fixtures();
     hicx::matrixsv::Options o = base_options(kDir + "/sv_events");
     o.junctions = write_text("sv_junctions.tsv", junction_text());
@@ -266,7 +266,7 @@ TEST_CASE("hicMatrixSV output does not depend on the number of threads") {
     CHECK(one.tsv.size() > 1000);
 }
 
-TEST_CASE("hicMatrixSV reads BEDPE junctions") {
+TEST_CASE("hicMatrixStructuralVariants reads BEDPE junctions") {
     make_fixtures();
     hicx::matrixsv::Options o = base_options(kDir + "/sv_events");
     o.detect = false;
@@ -304,7 +304,7 @@ TEST_CASE("hicMatrixSV reads BEDPE junctions") {
     }
 }
 
-TEST_CASE("hicMatrixSV reports q values and counts neighbouring junctions") {
+TEST_CASE("hicMatrixStructuralVariants reports q values and counts neighbouring junctions") {
     make_fixtures();
     const auto ev = svfixture::events();
     hicx::matrixsv::Options o = base_options(kDir + "/sv_events");
@@ -329,7 +329,7 @@ TEST_CASE("hicMatrixSV reports q values and counts neighbouring junctions") {
     }
 }
 
-TEST_CASE("hicMatrixSV does not call an isolated hot pixel or a narrow stripe") {
+TEST_CASE("hicMatrixStructuralVariants does not call an isolated hot pixel or a narrow stripe") {
     make_fixtures();
     const hicx::matrixsv::Options o = base_options(kDir + "/sv_artefacts");
     const Table t = parse(hicx::matrixsv::run(o).tsv);
@@ -337,7 +337,7 @@ TEST_CASE("hicMatrixSV does not call an isolated hot pixel or a narrow stripe") 
     CHECK(t.rows.size() == 0);
 }
 
-TEST_CASE("hicMatrixSV ranks the matrix_only rows by score in a separate output") {
+TEST_CASE("hicMatrixStructuralVariants ranks the matrix_only rows by score in a separate output") {
     make_fixtures();
     const hicx::matrixsv::Result r = hicx::matrixsv::run(base_options(kDir + "/sv_events"));
     const Table main = parse(r.tsv);
@@ -361,7 +361,7 @@ TEST_CASE("hicMatrixSV ranks the matrix_only rows by score in a separate output"
     CHECK(a == b);
 }
 
-TEST_CASE("hicMatrixSV leaves the corner pixels out of the evidence of a junction") {
+TEST_CASE("hicMatrixStructuralVariants leaves the corner pixels out of the evidence of a junction") {
     make_fixtures();
     // a junction exactly on the isolated hot pixel (chrA bin 100, chrC bin 400): only its own corner is hot
     hicx::matrixsv::Options o = base_options(kDir + "/sv_artefacts");
@@ -377,7 +377,7 @@ TEST_CASE("hicMatrixSV leaves the corner pixels out of the evidence of a junctio
     CHECK(std::stod(t.rows[0].at("oe_pred_50000")) > 5.0);
 }
 
-TEST_CASE("hicMatrixSV flags events of the panel of normals and never supports them") {
+TEST_CASE("hicMatrixStructuralVariants flags events of the panel of normals and never supports them") {
     make_fixtures();
     const auto ev = svfixture::events();
     hicx::matrixsv::Options o = base_options(kDir + "/sv_events");
@@ -406,7 +406,7 @@ TEST_CASE("hicMatrixSV flags events of the panel of normals and never supports t
     CHECK(d.rows.size() == 4);  // both reciprocal candidates are dropped
 }
 
-TEST_CASE("hicMatrixSV gives two primary calls for an inserted segment") {
+TEST_CASE("hicMatrixStructuralVariants gives two primary calls for an inserted segment") {
     make_fixtures();
     hicx::matrixsv::Options o = base_options(kDir + "/sv_insertion");
     const hicx::matrixsv::Result r = hicx::matrixsv::run(o);
@@ -446,7 +446,7 @@ TEST_CASE("hicMatrixSV gives two primary calls for an inserted segment") {
     CHECK(off.matrix_secondary == 0);
 }
 
-TEST_CASE("hicMatrixSV does not call a block of telomere contacts") {
+TEST_CASE("hicMatrixStructuralVariants does not call a block of telomere contacts") {
     make_fixtures();
     hicx::matrixsv::Options o = base_options(kDir + "/sv_telomere");
     const hicx::matrixsv::Result r = hicx::matrixsv::run(o);
@@ -502,7 +502,7 @@ TEST_CASE("the coverage segmentation finds a loss, a gain and a gained chromosom
     CHECK(bedgraph.find("c1\t5000000\t8000000\t") != std::string::npos);
 }
 
-TEST_CASE("hicMatrixSV reports the copy-number segments and the steps at the breakends") {
+TEST_CASE("hicMatrixStructuralVariants reports the copy-number segments and the steps at the breakends") {
     svfixture::write_pair(kDir + "/sv_cnv", true, 31, false, 3);
     hicx::matrixsv::Options o = base_options(kDir + "/sv_cnv");
     const hicx::matrixsv::Result r = hicx::matrixsv::run(o);
@@ -603,7 +603,7 @@ hicx::matrixsv::Options resource_options(const std::string& prefix) {
 
 }  // namespace
 
-TEST_CASE("hicMatrixSV without resource options has no new column and no new comment") {
+TEST_CASE("hicMatrixStructuralVariants without resource options has no new column and no new comment") {
     make_fixtures();
     hicx::matrixsv::Options o = resource_options(kDir + "/sv_events");
     const hicx::matrixsv::Result r = hicx::matrixsv::run(o);
@@ -617,7 +617,7 @@ TEST_CASE("hicMatrixSV without resource options has no new column and no new com
     CHECK(r.messages.empty());
 }
 
-TEST_CASE("hicMatrixSV restrict mode keeps the matrix-only candidates with a breakend in an interval") {
+TEST_CASE("hicMatrixStructuralVariants restrict mode keeps the matrix-only candidates with a breakend in an interval") {
     make_fixtures();
     hicx::matrixsv::Options o = resource_options(kDir + "/sv_events");
     const Table all = parse(hicx::matrixsv::run(o).tsv);
@@ -650,7 +650,7 @@ TEST_CASE("hicMatrixSV restrict mode keeps the matrix-only candidates with a bre
     CHECK(body(hicx::matrixsv::run(two).tsv) == body(restricted.tsv));
 }
 
-TEST_CASE("hicMatrixSV relax mode changes no value and flags the events in an interval") {
+TEST_CASE("hicMatrixStructuralVariants relax mode changes no value and flags the events in an interval") {
     make_fixtures();
     hicx::matrixsv::Options o = resource_options(kDir + "/sv_events");
     o.junctions = write_text("sv_junctions.tsv", junction_text());
@@ -671,7 +671,7 @@ TEST_CASE("hicMatrixSV relax mode changes no value and flags the events in an in
     CHECK(relaxed.outside_regions == 0);
 }
 
-TEST_CASE("hicMatrixSV restrict mode scores only the read junctions with a breakend in an interval") {
+TEST_CASE("hicMatrixStructuralVariants restrict mode scores only the read junctions with a breakend in an interval") {
     make_fixtures();
     const auto ev = svfixture::events();
     const std::string head = std::string(kJunctionHeader);
@@ -709,7 +709,7 @@ TEST_CASE("hicMatrixSV restrict mode scores only the read junctions with a break
     CHECK(parse(hicx::matrixsv::run(o).tsv).rows.size() == 3);
 }
 
-TEST_CASE("hicMatrixSV problem regions act as the panel of normals, add or replace it") {
+TEST_CASE("hicMatrixStructuralVariants problem regions act as the panel of normals, add or replace it") {
     make_fixtures();
     const auto ev = svfixture::events();
     hicx::matrixsv::Options o = resource_options(kDir + "/sv_events");
@@ -764,7 +764,7 @@ TEST_CASE("hicMatrixSV problem regions act as the panel of normals, add or repla
     CHECK(plain.rows.size() >= t.rows.size());
 }
 
-TEST_CASE("hicMatrixSV with resources gives the same output for any number of threads") {
+TEST_CASE("hicMatrixStructuralVariants with resources gives the same output for any number of threads") {
     make_fixtures();
     hicx::matrixsv::Options o = resource_options(kDir + "/sv_events");
     o.junctions = write_text("sv_junctions.tsv", junction_text());
@@ -778,7 +778,7 @@ TEST_CASE("hicMatrixSV with resources gives the same output for any number of th
     CHECK(one.bedpe == seven.bedpe);
 }
 
-TEST_CASE("hicMatrixSV resource names come from a manifest, wrong files fail") {
+TEST_CASE("hicMatrixStructuralVariants resource names come from a manifest, wrong files fail") {
     make_fixtures();
     namespace fs = std::filesystem;
     const std::string dir = kDir + "/sv_resdir";

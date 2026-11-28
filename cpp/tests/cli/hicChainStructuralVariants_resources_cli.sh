@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# hicChainSV search modes and resources (docs/sv_resources_spec.md section 6) on the synthetic
+# hicChainStructuralVariants search modes and resources (docs/sv_resources_spec.md section 6) on the synthetic
 # library of fixtures/sv_haplo (chain1.bam, chain1.calls.tsv): four chains C1 to C4.
 #
 #  1. Without the options the tables and the standard error stream are those of the run before.
@@ -11,7 +11,7 @@
 #  5. A BED file with chromosomes that are not in the header, --regionMinSupport without intervals
 #     and an unknown resource fail.
 #
-# Usage: hicChainSV_resources_cli.sh <hicChainSV binary> <fixture directory>
+# Usage: hicChainStructuralVariants_resources_cli.sh <hicChainStructuralVariants binary> <fixture directory>
 
 set -u
 tool=$1

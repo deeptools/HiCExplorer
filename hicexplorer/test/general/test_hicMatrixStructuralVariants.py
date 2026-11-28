@@ -1,8 +1,8 @@
-from hicexplorer import hicMatrixSV
+from hicexplorer import hicMatrixStructuralVariants
 
 
 def test_parse_arguments():
-    parser = hicMatrixSV.parse_arguments()
+    parser = hicMatrixStructuralVariants.parse_arguments()
     args = parser.parse_args(['--matrix', 'a.mcool', '--outFileName', 'sv.tsv', '--resolutions', '10000', '100000'])
     assert args.matrix == ['a.mcool']
     assert args.outFileName == 'sv.tsv'
@@ -26,7 +26,7 @@ def test_parse_arguments():
 
 
 def test_parse_arguments_resources():
-    parser = hicMatrixSV.parse_arguments()
+    parser = hicMatrixStructuralVariants.parse_arguments()
     args = parser.parse_args(['--matrix', 'a.mcool', '--outFileName', 'sv.tsv', '--regionsFile', 'a.bed', 'b.bed',
                               '--resources', 'hg38:fusion_breakpoints,problem_regions', '--problemFile', 'p.bed',
                               '--regionsMode', 'relax', '--regionMinSupport', '2', '--problemMode', 'replace',

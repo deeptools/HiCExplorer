@@ -1,5 +1,5 @@
 // The haplotype that carries a structural variant or small variant, assigned
-// with Hi-C read pairs (hicSVHaplotype).
+// with Hi-C read pairs (hicStructuralVariantHaplotype).
 //
 // For every event the reads that carry it (alt reads) and the reads that span it
 // without it (ref reads) are collected. Each such read pair votes for the

@@ -188,7 +188,7 @@ ChainResult chain_junctions(const ChainOptions& options) {
         throw std::runtime_error("--regionMinSupport needs intervals (--regionsFile or a region resource)");
     }
     if (!selected.sequences.empty() || !selected.classification.empty()) {
-        throw std::runtime_error("hicChainSV takes region resources only; a sequence resource was given");
+        throw std::runtime_error("hicChainStructuralVariants takes region resources only; a sequence resource was given");
     }
     const RegionSet* region_set = selected.has_regions ? &selected.regions : nullptr;
     const RegionSet* problem_set = selected.has_problem ? &selected.problem : nullptr;

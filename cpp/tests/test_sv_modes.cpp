@@ -1,4 +1,4 @@
-// Unit tests of the search modes of hicMoleculeWalks, hicSVHaplotype and hicChainSV
+// Unit tests of the search modes of hicMoleculeWalks, hicStructuralVariantHaplotype and hicChainStructuralVariants
 // (docs/sv_resources_spec.md section 6), on the synthetic libraries of the CLI tests.
 
 #include <doctest/doctest.h>
@@ -156,7 +156,7 @@ HaplotypeOptions haplotype_options() {
 
 }  // namespace
 
-TEST_CASE("sv modes: hicSVHaplotype restrict skips the events outside the intervals, relax flags them") {
+TEST_CASE("sv modes: hicStructuralVariantHaplotype restrict skips the events outside the intervals, relax flags them") {
     TempDir dir("sv_modes_haplo");
     write_text(dir.file("a.bed"), "chr3\t50000\t50200\nchr2\t60700\t60900\n");
     write_text(dir.file("p.bed"), "chr2\t60100\t60300\n");
@@ -198,7 +198,7 @@ TEST_CASE("sv modes: hicSVHaplotype restrict skips the events outside the interv
     CHECK(table.find("ct_h2\tin_region\tin_problem_region\n") != std::string::npos);
 }
 
-TEST_CASE("sv modes: hicSVHaplotype lowers the junction threshold inside an interval") {
+TEST_CASE("sv modes: hicStructuralVariantHaplotype lowers the junction threshold inside an interval") {
     TempDir dir("sv_modes_haplo_lowered");
     write_text(dir.file("a.bed"), "chr3\t50000\t50200\n");
     HaplotypeOptions o = haplotype_options();
@@ -225,7 +225,7 @@ ChainOptions chain_options() {
 
 }  // namespace
 
-TEST_CASE("sv modes: hicChainSV restrict keeps the chains with a call in an interval, relax flags them") {
+TEST_CASE("sv modes: hicChainStructuralVariants restrict keeps the chains with a call in an interval, relax flags them") {
     TempDir dir("sv_modes_chain");
     write_text(dir.file("a.bed"), "chr2\t100000\t100100\nchr4\t150000\t150500\n");
     write_text(dir.file("p.bed"), "chr5\t200000\t200100\n");
@@ -254,7 +254,7 @@ TEST_CASE("sv modes: hicChainSV restrict keeps the chains with a call in an inte
     CHECK(relaxed.chains_table.find("segments\tin_region\tin_problem_region\n") != std::string::npos);
 }
 
-TEST_CASE("sv modes: hicChainSV lowers the junction threshold inside an interval and refuses it without intervals") {
+TEST_CASE("sv modes: hicChainStructuralVariants lowers the junction threshold inside an interval and refuses it without intervals") {
     TempDir dir("sv_modes_chain_lowered");
     write_text(dir.file("low.bed"), "chr2\t102900\t103100\n");
     ChainOptions o = chain_options();

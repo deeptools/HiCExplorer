@@ -2,7 +2,7 @@
 # Command line behaviour of hicHaplotypeContacts, and its agreement with the
 # prototype it ports: the expected tables in fixtures/sv_haplo were written by
 # caller/hap_contacts.py of the Hi-C discarded reads work on the synthetic library
-# of hicSVHaplotype_cli.sh (tests/equiv_cpp_haplo.py there compares the cool files
+# of hicStructuralVariantHaplotype_cli.sh (tests/equiv_cpp_haplo.py there compares the cool files
 # pixel by pixel with cooler).
 #
 # Checks:

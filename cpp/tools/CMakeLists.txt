@@ -31,7 +31,7 @@ set(HICX_TOOLS
     hicCorrectMatrix
     hicInfo
     hicMatrixQC
-    hicMatrixSV
+    hicMatrixStructuralVariants
     hicMergeMatrixBins
     hicMergeTADbins
     hicAverageRegions
@@ -40,9 +40,9 @@ set(HICX_TOOLS
     hicFindJunctions
     hicFindSmallVariants
     hicFindInsertions
-    hicSVHaplotype
+    hicStructuralVariantHaplotype
     hicHaplotypeContacts
-    hicChainSV
+    hicChainStructuralVariants
     hicAllocateMultimappers
     hicPrepareVariantBam
     hicMoleculeWalks
@@ -60,7 +60,7 @@ set(HICX_TOOLS
     hicCorrelate
     hicPrepareQCreport
     hicPlotMatrix
-    hicPlotSV)
+    hicPlotStructuralVariants)
 
 # hicQC is hicPrepareQCreport under the name bin/hicQC gives the same main();
 # only the program name in its usage and messages differs.

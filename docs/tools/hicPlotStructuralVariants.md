@@ -1,9 +1,9 @@
-# hicPlotSV
+# hicPlotStructuralVariants
 
 Figures and a PDF report of structural variants. New in HiCExplorer 4.2 (candidate).
 
 ```text
-usage: hicPlotSV --matrix MATRIX --svs SVS --outFolder OUTFOLDER
+usage: hicPlotStructuralVariants --matrix MATRIX --svs SVS --outFolder OUTFOLDER
                  [--smallVariants SMALLVARIANTS] [--genomeMatrix GENOMEMATRIX]
                  [--sampleName SAMPLENAME] [--maxEvents MAXEVENTS]
                  [--minSupport MINSUPPORT] [--genomeMinSupport N]
@@ -18,13 +18,13 @@ usage: hicPlotSV --matrix MATRIX --svs SVS --outFolder OUTFOLDER
 
 Draws the structural variants of a sample: one page per event with the contact matrix
 around its breakpoints, and genome wide circos, matrix, karyogram and summary pages,
-all collected in report.pdf. The table of hicMatrixSV is read by column name.
+all collected in report.pdf. The table of hicMatrixStructuralVariants is read by column name.
 
 Required arguments:
   --matrix MATRIX, -m MATRIX
                         Balanced mcool (or cool) file. Pixels are read as balanced
                         values.
-  --svs SVS             Table of hicMatrixSV. Columns are read by name; missing
+  --svs SVS             Table of hicMatrixStructuralVariants. Columns are read by name; missing
                         resolution columns and extra columns are tolerated.
   --outFolder OUTFOLDER, -o OUTFOLDER
                         Folder for events/<id>.pdf, genome_circos.pdf,
@@ -77,11 +77,11 @@ HiCExplorer 4) writes the data of the figures as JSON to FILE instead of drawing
 them.
 ```
 
-hicPlotSV draws the output of `hicMatrixSV` (`--svs`) on a balanced mcool. The C++ tool selects and orders the events, chooses the resolutions, reads the contact crops through the matrix layer and computes the genome wide data. The figures are drawn with matplotlib by `plot/hicexplorer_plot/hicPlotSV.py`, which does no computation beyond the layout.
+hicPlotStructuralVariants draws the output of `hicMatrixStructuralVariants` (`--svs`) on a balanced mcool. The C++ tool selects and orders the events, chooses the resolutions, reads the contact crops through the matrix layer and computes the genome wide data. The figures are drawn with matplotlib by `plot/hicexplorer_plot/hicPlotStructuralVariants.py`, which does no computation beyond the layout.
 
 ## Input
 
-- `--svs`: table of `hicMatrixSV`, read by column name. Extra columns and missing per-resolution columns are tolerated. Columns used: `id`, `chrom1`, `pos1`, `side1`, `chrom2`, `pos2`, `side2`, `type`, `size`, `support_dedup`, `partners1`, `partners2`, `layer`, `position_precision`, `nearest_read_junction` and `oe_pred_R`, `oe_adj_max_R`, `oe_opp_R`, `z_R`, `rho_R`, `status_R` for every resolution R present. Positions are 0-based. A cis event with `pos1 > pos2` is swapped (with its sides).
+- `--svs`: table of `hicMatrixStructuralVariants`, read by column name. Extra columns and missing per-resolution columns are tolerated. Columns used: `id`, `chrom1`, `pos1`, `side1`, `chrom2`, `pos2`, `side2`, `type`, `size`, `support_dedup`, `partners1`, `partners2`, `layer`, `position_precision`, `nearest_read_junction` and `oe_pred_R`, `oe_adj_max_R`, `oe_opp_R`, `z_R`, `rho_R`, `status_R` for every resolution R present. Positions are 0-based. A cis event with `pos1 > pos2` is swapped (with its sides).
 - `--smallVariants` (optional): table with a header and the columns `chrom`, `pos` (or `start0`, as written by `call_small_indels.py`), `type`, `length`, `support`, `af`. A small variant is an event of the layer `read_only`; types containing `ITD` or `DUP` are ordered first among the small events.
 
 ## Output
@@ -104,7 +104,7 @@ Size classes: interchromosomal, below 1 kb, 1 kb to 100 kb, 100 kb to 1 Mb, 1 Mb
 
 The genome wide pages show the layers `both` and `matrix_only` and the `read_only` events with support of at least `--genomeMinSupport` (default 10) and at most `--genomeMaxPartners` partners at either breakend (default 3), without events that have a breakend inside a region of `--excludeRegions`. Event pages follow the same filter unless `--minSupport` is given; at most `--maxEvents` (default 200) pages are written, `matrix_only` and `both` first, then by read support. The caption of every genome page gives the numbers shown and hidden; `events.tsv` has the columns `genome_page` and `flag` (`excluded_region`, `low_confidence`). The pass-through columns `nearby_junctions`, `chain_id`, `haplotype1` and `haplotype2` are shown in the derivative panel when present.
 
-Priority, for the event pages and the genome pages: layer `both` first (by the best `q_<res>` of hicMatrixSV, then `score`, then support), then `matrix_only` (by `score`, else the o/e at the finest resolution), then `read_only` by support; missing columns fall back to the next key. The genome pages draw at most `--genomeMaxEvents` (default 100) events, larger markers for higher priority, and always the small variants. Marker colours: vermillion for `both`, black for `read_only`, purple for `matrix_only`. `cpp/scripts/make_exclude_bed_hg19.sh` builds a merged exclusion BED of segmental duplications, satellites and simple repeats from the hg19 repeat annotation.
+Priority, for the event pages and the genome pages: layer `both` first (by the best `q_<res>` of hicMatrixStructuralVariants, then `score`, then support), then `matrix_only` (by `score`, else the o/e at the finest resolution), then `read_only` by support; missing columns fall back to the next key. The genome pages draw at most `--genomeMaxEvents` (default 100) events, larger markers for higher priority, and always the small variants. Marker colours: vermillion for `both`, black for `read_only`, purple for `matrix_only`. `cpp/scripts/make_exclude_bed_hg19.sh` builds a merged exclusion BED of segmental duplications, satellites and simple repeats from the hg19 repeat annotation.
 
 ## Search modes and resources
 

@@ -1,7 +1,7 @@
 # Search modes and resource collection of the structural variant tools
 
 Specification for HiCExplorer 4.1. The read level structural variant tools
-(hicFindInsertions, hicFindJunctions, hicFindSmallVariants, hicMatrixSV,
+(hicFindInsertions, hicFindJunctions, hicFindSmallVariants, hicMatrixStructuralVariants,
 hicMoleculeWalks, hicPrepareVariantBam, hicStructuralVariantHaplotype,
 hicChainStructuralVariants, hicAllocateMultimappers, hicPlotStructuralVariants)
 share three search modes and one resource collection. All of it is C++
@@ -256,13 +256,13 @@ unmapped tail always read) and the `lowered(threshold, chrom, pos)` rule.
 |---|---|---|---|---|
 | hicFindJunctions | fetch only the intervals; a junction is kept when one breakend lies in an interval (`in_region1`, `in_region2` or one `in_region` for the pair, to be decided with the first integration) | `--minSupport`, `--rescueSupport`, `--minExactMolecules` (microc) | optional `--library`: clips of one sided junctions that match a library record get `partner_class` (virus or vector at a breakend); `--classify` for the clip sequence | `--repeatBed` and `--panelOfNormals` stay; problem regions are flagged like repeats |
 | hicFindSmallVariants | fetch only the intervals (hot spots of FLT3, NPM1 and others come from `small_variant_hotspots`) | `--minSupport` and the minimum length when it is a support-like threshold | none (the inserted bases are the read's own) | `in_region` column |
-| hicMatrixSV | matrix tool: the header is the cool header; intervals restrict the candidate bin pairs to those with one bin in an interval; known `fusion_breakpoints` as the intervals of candidate partners | `--minSupport`; the FDR options are not changed | none | problem regions as `--excludeJunctions` equivalent (bins in them are not scored); existing `--excludeJunctions BEDPE` stays |
+| hicMatrixStructuralVariants | matrix tool: the header is the cool header; intervals restrict the candidate bin pairs to those with one bin in an interval; known `fusion_breakpoints` as the intervals of candidate partners | `--minSupport`; the FDR options are not changed | none | problem regions as `--excludeJunctions` equivalent (bins in them are not scored); existing `--excludeJunctions BEDPE` stays |
 | hicMoleculeWalks | fetch only the intervals; a walk is kept when one of its loci lies in an interval | `--minSupport`, `--minEvent` | optional `--library`: pieces that do not map but match a record become walk nodes of that class (walks through a vector or virus); `--classify` labels them | `--junctions` stays |
 | hicPrepareVariantBam | writes only reads of the intervals and the unmapped tail (the subset of a hot spot); problem regions are the `--mask` input | none | none | output BAM is a subset: document that the mates outside are kept by name |
-| hicSVHaplotype (hicStructuralVariantHaplotype) | events (`--junctions`, `--eventsVcf`) outside the intervals are skipped | `--minSupport` | none | `in_region` column |
-| hicChainSV (hicChainStructuralVariants) | a chain is kept when one of its calls lies in an interval | `--minSupport`, `--minContacts` | none | `in_region` column |
+| hicStructuralVariantHaplotype (hicStructuralVariantHaplotype) | events (`--junctions`, `--eventsVcf`) outside the intervals are skipped | `--minSupport` | none | `in_region` column |
+| hicChainStructuralVariants (hicChainStructuralVariants) | a chain is kept when one of its calls lies in an interval | `--minSupport`, `--minContacts` | none | `in_region` column |
 | hicAllocateMultimappers | done (4.1 line): `--regionsFile`/region resources with `restrict` (the EM runs only on multimapping pairs with a valid candidate position, start plus half the aligned length, in an interval; the others get the status `outside_regions` and their records stay; unique contacts and the prior always use the whole genome) and `relax` (as without intervals, column only) | `--regionMinSupport` lowers `--minSupport` of a junction with a breakend in an interval; the posterior threshold `--threshold` is not a support and is not changed | none: the tool works on the alignments of the aligner, sequence resources and `--classify` are an error, `--species` has no effect | `in_region` and `in_problem_region` columns of `.allocations.tsv` (only with the option), `--problemFile`, role `problem`, `--dropProblemRegions` (status `problem_region`); the multimapper rich regions of the manifest are the natural problem input |
-| hicPlotSV (hicPlotStructuralVariants) | draw only events that lie in the intervals | `--minSupport`, `--smallMinSupport`, `--genomeMinSupport` | `--classify` columns of the call tables are drawn as labels | `--excludeRegions` takes problem regions and `--resources` of the role problem |
+| hicPlotStructuralVariants (hicPlotStructuralVariants) | draw only events that lie in the intervals | `--minSupport`, `--smallMinSupport`, `--genomeMinSupport` | `--classify` columns of the call tables are drawn as labels | `--excludeRegions` takes problem regions and `--resources` of the role problem |
 
 Decisions of the first integration (hicFindJunctions, hicFindSmallVariants, hicPrepareVariantBam; the
 shared part is `hicx/sv/region_search.hpp`):
@@ -283,9 +283,9 @@ shared part is `hicx/sv/region_search.hpp`):
   and the pairs without a mapped record; relax writes all; problem regions set the base quality of
   the aligned bases inside them to 2 (the "mask").
 
-Done for hicMatrixSV and hicPlotSV (as implemented):
+Done for hicMatrixStructuralVariants and hicPlotStructuralVariants (as implemented):
 
-* hicMatrixSV: intervals restrict (`--regionsMode restrict`) the scored read junctions and the
+* hicMatrixStructuralVariants: intervals restrict (`--regionsMode restrict`) the scored read junctions and the
   matrix-only candidates to those with a breakend in an interval, or only flag them (`relax`); a
   breakend is in an interval when its bin of the finest resolution overlaps it; the scans are not
   restricted (the detection null is calibrated over all corners), so the candidates are a subset of
@@ -293,14 +293,14 @@ Done for hicMatrixSV and hicPlotSV (as implemented):
   Problem regions mark events like `--excludeJunctions` (`artefact_blacklist`, never supported);
   `--problemMode add|replace` combines them with `--excludeJunctions`; `--dropProblemRegions`.
   Columns `in_region` and `in_problem_region` (1 or 0) after `cn_step2` only with their option.
-* hicPlotSV: `--excludeRegions` entries that are no file are resource names; intervals select the
+* hicPlotStructuralVariants: `--excludeRegions` entries that are no file are resource names; intervals select the
   drawn events (`outside_regions` in events.tsv, column `in_region`); problem regions hide events as
   a file of their own.
 
-Status of the first integrations (branch sv-res-walks): hicMoleculeWalks, hicSVHaplotype and
-hicChainSV take `--regionsFile`, `--resources`, `--problemFile`, `--resourceDir`, `--regionsMode` and
+Status of the first integrations (branch sv-res-walks): hicMoleculeWalks, hicStructuralVariantHaplotype and
+hicChainStructuralVariants take `--regionsFile`, `--resources`, `--problemFile`, `--resourceDir`, `--regionsMode` and
 `--species` (hicMoleculeWalks also `--classify`) and `--regionMinSupport`, which lowers `--minSupport`
-(and `--minContacts` of hicChainSV) for a junction with a breakend in an interval; `--minEvent` of
+(and `--minContacts` of hicChainStructuralVariants) for a junction with a breakend in an interval; `--minEvent` of
 hicMoleculeWalks is not lowered. Decisions: the input of hicMoleculeWalks is always read completely (the
 mates of a molecule lie far apart and the file is unsorted), so restrict keeps the walks with a segment in
 an interval; the junction tables and the pair tools have one `in_region` column, 1 when either breakend (or,

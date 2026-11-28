@@ -1,4 +1,4 @@
-// hicSVHaplotype: the haplotype that carries a structural variant or small variant,
+// hicStructuralVariantHaplotype: the haplotype that carries a structural variant or small variant,
 // assigned with Hi-C read pairs.
 //
 // New in HiCExplorer 4.2; there is no Python counterpart. The algorithm is
@@ -20,7 +20,7 @@
 namespace {
 
 const char* const kUsageHead =
-    "usage: hicSVHaplotype --bam BAM --phasedVcf PHASEDVCF --outFileName OUTFILENAME\n"
+    "usage: hicStructuralVariantHaplotype --bam BAM --phasedVcf PHASEDVCF --outFileName OUTFILENAME\n"
     "                      [--junctions JUNCTIONS] [--eventsVcf EVENTSVCF]\n"
     "                      [--minSupport MINSUPPORT] [--top TOP]\n"
     "                      [--minBaseQuality MINBASEQUALITY] [--minVotes MINVOTES]\n"
@@ -95,7 +95,7 @@ const char* const kHelpTail =
 
 int main(int argc, char** argv) {
     namespace cli = hicx::cli;
-    cli::Parser parser("hicSVHaplotype",
+    cli::Parser parser("hicStructuralVariantHaplotype",
                        "Assigns structural variants and small variants to a haplotype with Hi-C read pairs.");
     const std::string usage = std::string(kUsageHead) + hicx::sv::resource_usage_text(false) + kUsageTail;
     const std::string help_text = std::string(kHelpHead) + hicx::sv::resource_help_text(false) + kHelpTail;
@@ -135,7 +135,7 @@ int main(int argc, char** argv) {
         options.events_vcf = ns.str("eventsVcf");
     }
     if (options.junctions.empty() && options.events_vcf.empty()) {
-        std::fprintf(stderr, "hicSVHaplotype: give --junctions, --eventsVcf or both\n");
+        std::fprintf(stderr, "hicStructuralVariantHaplotype: give --junctions, --eventsVcf or both\n");
         return 2;
     }
     options.min_support = static_cast<std::int32_t>(ns.integer("minSupport"));
@@ -150,7 +150,7 @@ int main(int argc, char** argv) {
         options.regions_mode = resource.regions_mode;
         options.region_min_support = static_cast<std::int32_t>(ns.integer("regionMinSupport"));
         if (options.region_min_support < 0) {
-            std::fprintf(stderr, "hicSVHaplotype: --regionMinSupport must not be negative\n");
+            std::fprintf(stderr, "hicStructuralVariantHaplotype: --regionMinSupport must not be negative\n");
             return 2;
         }
     }
@@ -160,7 +160,7 @@ int main(int argc, char** argv) {
     try {
         std::ofstream create(out_file, std::ios::binary | std::ios::trunc);
         if (!create) {
-            std::fprintf(stderr, "hicSVHaplotype: cannot write '%s'\n", out_file.c_str());
+            std::fprintf(stderr, "hicStructuralVariantHaplotype: cannot write '%s'\n", out_file.c_str());
             return 1;
         }
         const hicx::sv::HaplotypeResult result = hicx::sv::assign_haplotypes(options);
@@ -171,20 +171,20 @@ int main(int argc, char** argv) {
             assigned += row.hap != "NA" ? 1 : 0;
         }
         for (const std::string& message : result.messages) {
-            std::fprintf(stderr, "hicSVHaplotype: %s\n", message.c_str());
+            std::fprintf(stderr, "hicStructuralVariantHaplotype: %s\n", message.c_str());
         }
         if (result.skipped_outside != 0) {
-            std::fprintf(stderr, "hicSVHaplotype: %zu events outside the intervals were skipped\n", result.skipped_outside);
+            std::fprintf(stderr, "hicStructuralVariantHaplotype: %zu events outside the intervals were skipped\n", result.skipped_outside);
         }
         std::printf("events %zu, assigned %zu\n", result.rows.size(), assigned);
         if (result.skipped_genotypes != 0) {
-            std::fprintf(stderr, "hicSVHaplotype: %zu phased records with a single allele were skipped\n",
+            std::fprintf(stderr, "hicStructuralVariantHaplotype: %zu phased records with a single allele were skipped\n",
                          result.skipped_genotypes);
         }
     } catch (const std::exception& error) {
-        std::fprintf(stderr, "hicSVHaplotype: %s\n", error.what());
+        std::fprintf(stderr, "hicStructuralVariantHaplotype: %s\n", error.what());
         return 1;
     }
-    hicx::report_resource_usage("hicSVHaplotype");
+    hicx::report_resource_usage("hicStructuralVariantHaplotype");
     return 0;
 }

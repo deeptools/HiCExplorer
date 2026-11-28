@@ -103,9 +103,9 @@ hicexplorer.hicBuildMatrixMicroC	def	main(args=None)	4	C++-backed (runs/reads th
 hicexplorer.hicAllocateMultimappers	module		13		cpp/tools/hicAllocateMultimappers.cpp
 hicexplorer.hicAllocateMultimappers	def	parse_arguments(args=None)	4	C++-backed (runs/reads the executable)	
 hicexplorer.hicAllocateMultimappers	def	main(args=None)	4	C++-backed (runs/reads the executable)	
-hicexplorer.hicChainSV	module		13		cpp/tools/hicChainSV.cpp
-hicexplorer.hicChainSV	def	parse_arguments(args=None)	4	C++-backed (runs/reads the executable)	
-hicexplorer.hicChainSV	def	main(args=None)	4	C++-backed (runs/reads the executable)	
+hicexplorer.hicChainStructuralVariants	module		13		cpp/tools/hicChainStructuralVariants.cpp
+hicexplorer.hicChainStructuralVariants	def	parse_arguments(args=None)	4	C++-backed (runs/reads the executable)	
+hicexplorer.hicChainStructuralVariants	def	main(args=None)	4	C++-backed (runs/reads the executable)	
 hicexplorer.hicCompareMatrices	module		28		cpp/tools/hicCompareMatrices.cpp
 hicexplorer.hicCompareMatrices	def	parse_arguments(args=None)	4	C++-backed (runs/reads the executable)	
 hicexplorer.hicCompareMatrices	def	main(args=None)	4	C++-backed (runs/reads the executable)	
@@ -255,9 +255,9 @@ hicexplorer.hicMergeLoops	def	main(args=None)	4	C++-backed (runs/reads the execu
 hicexplorer.hicMatrixQC	module		13		cpp/tools/hicMatrixQC.cpp
 hicexplorer.hicMatrixQC	def	parse_arguments(args=None)	4	C++-backed (runs/reads the executable)	
 hicexplorer.hicMatrixQC	def	main(args=None)	4	C++-backed (runs/reads the executable)	
-hicexplorer.hicMatrixSV	module		13		cpp/tools/hicMatrixSV.cpp
-hicexplorer.hicMatrixSV	def	parse_arguments(args=None)	4	C++-backed (runs/reads the executable)	
-hicexplorer.hicMatrixSV	def	main(args=None)	4	C++-backed (runs/reads the executable)	
+hicexplorer.hicMatrixStructuralVariants	module		13		cpp/tools/hicMatrixStructuralVariants.cpp
+hicexplorer.hicMatrixStructuralVariants	def	parse_arguments(args=None)	4	C++-backed (runs/reads the executable)	
+hicexplorer.hicMatrixStructuralVariants	def	main(args=None)	4	C++-backed (runs/reads the executable)	
 hicexplorer.hicMergeMatrixBins	module		137		cpp/tools/hicMergeMatrixBins.cpp
 hicexplorer.hicMergeMatrixBins	def	parse_arguments(args=None)	4	C++-backed (runs/reads the executable)	
 hicexplorer.hicMergeMatrixBins	def	remove_nans_if_needed(hic)	2	C++-backed (hicexplorer._hicx)	
@@ -302,9 +302,9 @@ hicexplorer.hicPlotMatrix	def	plotBigwig(pAxis, pNameOfBigwigList, pChromosomeSi
 hicexplorer.hicPlotMatrix	def	plotLongRangeContacts(pAxis, pNameOfLongRangeContactsFile, pLoopLargeRegionsOperation, pRegion, pChromosomeOrder)	42	pure Python	cpp/tools/hicPlotMatrix.cpp
 hicexplorer.hicPlotMatrix	def	plotTADs(pAxis, pNameOfLongRangeContactsFile, pHiCMatrix, pRegion, pChromosomeOrder)	31	pure Python	cpp/tools/hicPlotMatrix.cpp
 hicexplorer.hicPlotMatrix	def	main(args=None)	4	C++-backed (runs/reads the executable)	
-hicexplorer.hicPlotSV	module		13		cpp/tools/hicPlotSV.cpp
-hicexplorer.hicPlotSV	def	parse_arguments(args=None)	4	C++-backed (runs/reads the executable)	
-hicexplorer.hicPlotSV	def	main(args=None)	4	C++-backed (runs/reads the executable)	
+hicexplorer.hicPlotStructuralVariants	module		13		cpp/tools/hicPlotStructuralVariants.cpp
+hicexplorer.hicPlotStructuralVariants	def	parse_arguments(args=None)	4	C++-backed (runs/reads the executable)	
+hicexplorer.hicPlotStructuralVariants	def	main(args=None)	4	C++-backed (runs/reads the executable)	
 hicexplorer.hicPlotSVL	module		32		cpp/tools/hicPlotSVL.cpp
 hicexplorer.hicPlotSVL	def	parse_arguments(args=None)	4	C++-backed (runs/reads the executable)	
 hicexplorer.hicPlotSVL	def	compute_relation_short_long_range(pHiCMatrix, pChromosomes, pDistance, pIsCooler, pQueue)	2	C++-backed (hicexplorer._hicx)	
@@ -327,9 +327,9 @@ hicexplorer.hicPrepareQCreport	def	main(args=None)	4	C++-backed (runs/reads the 
 hicexplorer.hicQuickQC	module		33		cpp/tools/hicQuickQC.cpp
 hicexplorer.hicQuickQC	def	parse_arguments(args=None)	4	C++-backed (runs/reads the executable)	
 hicexplorer.hicQuickQC	def	main(args=None)	4	C++-backed (runs/reads the executable)	
-hicexplorer.hicSVHaplotype	module		13		cpp/tools/hicSVHaplotype.cpp
-hicexplorer.hicSVHaplotype	def	parse_arguments(args=None)	4	C++-backed (runs/reads the executable)	
-hicexplorer.hicSVHaplotype	def	main(args=None)	4	C++-backed (runs/reads the executable)	
+hicexplorer.hicStructuralVariantHaplotype	module		13		cpp/tools/hicStructuralVariantHaplotype.cpp
+hicexplorer.hicStructuralVariantHaplotype	def	parse_arguments(args=None)	4	C++-backed (runs/reads the executable)	
+hicexplorer.hicStructuralVariantHaplotype	def	main(args=None)	4	C++-backed (runs/reads the executable)	
 hicexplorer.hicSumMatrices	module		27		cpp/tools/hicSumMatrices.cpp
 hicexplorer.hicSumMatrices	def	parse_arguments(args=None)	4	C++-backed (runs/reads the executable)	
 hicexplorer.hicSumMatrices	def	main(args=None)	4	C++-backed (runs/reads the executable)	

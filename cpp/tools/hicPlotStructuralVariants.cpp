@@ -1,7 +1,7 @@
-// hicPlotSV: figures and a PDF report for structural variants (HiCExplorer
+// hicPlotStructuralVariants: figures and a PDF report for structural variants (HiCExplorer
 // 4.2 candidate, no Python counterpart).
 //
-// Input: the table of hicMatrixSV (--svs), an mcool (--matrix) and optionally
+// Input: the table of hicMatrixStructuralVariants (--svs), an mcool (--matrix) and optionally
 // the small variant table of call_small_indels.py (--smallVariants). The C++
 // side does all the work that is not drawing: it reads the tables by header
 // name, selects and orders the events, chooses the resolution of every panel,
@@ -9,7 +9,7 @@
 // (hicx::read_cool_block), takes the logarithm, finds the colour limits, builds
 // the genome wide 1 Mb matrix and the geometry of the circos plot and of the
 // karyogram, formats the evidence text and writes events.tsv. The drawing
-// module plot/hicexplorer_plot/hicPlotSV.py only lays this out with matplotlib
+// module plot/hicexplorer_plot/hicPlotStructuralVariants.py only lays this out with matplotlib
 // (cpp/PLAN.md tier 7).
 //
 // Pages of report.pdf: 1 title, 2 circos, 3 genome matrix, 4 karyogram,
@@ -68,7 +68,7 @@ const std::array<const char*, 6> kSizeClasses = {"interchromosomal", "< 1 kb", "
                                                  "100 kb - 1 Mb", "1 Mb - 10 Mb", ">= 10 Mb"};
 
 const char* const kUsageHead =
-    "usage: hicPlotSV --matrix MATRIX --svs SVS --outFolder OUTFOLDER\n"
+    "usage: hicPlotStructuralVariants --matrix MATRIX --svs SVS --outFolder OUTFOLDER\n"
     "                 [--smallVariants SMALLVARIANTS] [--genomeMatrix GENOMEMATRIX]\n"
     "                 [--sampleName SAMPLENAME] [--maxEvents MAXEVENTS]\n"
     "                 [--minSupport MINSUPPORT] [--genomeMinSupport N]\n"
@@ -84,13 +84,13 @@ const char* const kHelpHead =
     "\n"
     "Draws the structural variants of a sample: one page per event with the contact matrix\n"
     "around its breakpoints, and genome wide circos, matrix, karyogram and summary pages,\n"
-    "all collected in report.pdf. The table of hicMatrixSV is read by column name.\n"
+    "all collected in report.pdf. The table of hicMatrixStructuralVariants is read by column name.\n"
     "\n"
     "Required arguments:\n"
     "  --matrix MATRIX, -m MATRIX\n"
     "                        Balanced mcool (or cool) file. Pixels are read as balanced\n"
     "                        values.\n"
-    "  --svs SVS             Table of hicMatrixSV. Columns are read by name; missing\n"
+    "  --svs SVS             Table of hicMatrixStructuralVariants. Columns are read by name; missing\n"
     "                        resolution columns and extra columns are tolerated.\n"
     "  --outFolder OUTFOLDER, -o OUTFOLDER\n"
     "                        Folder for events/<id>.pdf, genome_circos.pdf,\n"
@@ -188,7 +188,7 @@ struct Arguments {
 
 Arguments parse_arguments(int argc, char** argv) {
     namespace cli = hicx::cli;
-    cli::Parser parser("hicPlotSV",
+    cli::Parser parser("hicPlotStructuralVariants",
                        "Figures and a PDF report of structural variants: one page per event with "
                        "the contact matrix around its breakpoints, genome wide circos, matrix, "
                        "karyogram and summary pages.");
@@ -203,7 +203,7 @@ Arguments parse_arguments(int argc, char** argv) {
     required.add({"--svs"})
         .required()
         .input({"tsv"})
-        .help("Table of hicMatrixSV. Columns are read by name; missing resolution columns and "
+        .help("Table of hicMatrixStructuralVariants. Columns are read by name; missing resolution columns and "
               "extra columns are tolerated.");
     required.add({"--outFolder", "-o"}).required().output({}, "folder").help(
         "Folder for events/<id>.pdf, genome_circos.pdf, genome_matrix.pdf, karyogram.pdf, "
@@ -442,7 +442,7 @@ struct Event {
     std::string source = "sv";
     double partners_max = kNaN;
     std::map<std::string, std::string> extra;  // pass-through columns shown on the page
-    double score = kNaN, qbest = kNaN, oe_fine = kNaN;  // hicMatrixSV columns, when present
+    double score = kNaN, qbest = kNaN, oe_fine = kNaN;  // hicMatrixStructuralVariants columns, when present
     int rank = 0;                                       // position in the genome page priority
     bool genome = false;                       // shown on the genome pages
     bool page_ok = false;                      // may get an event page
@@ -1587,10 +1587,10 @@ std::string karyogram_json(const std::vector<Canonical>& canon, const std::vecto
 int main(int argc, char** argv) {
     const Arguments args = parse_arguments(argc, argv);
     if (args.threads < 1) {
-        std::fprintf(stderr, "hicPlotSV: --threads must be at least 1\n");
+        std::fprintf(stderr, "hicPlotStructuralVariants: --threads must be at least 1\n");
         return 1;
     }
-    if (const int refused = plot::preflight("hicPlotSV", !args.plot_data.has_value()); refused != 0) {
+    if (const int refused = plot::preflight("hicPlotStructuralVariants", !args.plot_data.has_value()); refused != 0) {
         return refused;
     }
     try {
@@ -1618,7 +1618,7 @@ int main(int argc, char** argv) {
                 request.resources = {path};
                 request.resource_dir = args.resource.request.resource_dir;
                 hicx::sv::SelectedResources named = hicx::sv::select_resources(request, matrix.chroms(), matrix.lengths());
-                for (const std::string& line : named.messages) std::fprintf(stderr, "hicPlotSV: %s\n", line.c_str());
+                for (const std::string& line : named.messages) std::fprintf(stderr, "hicPlotStructuralVariants: %s\n", line.c_str());
                 if (!named.has_regions && !named.has_problem) {
                     throw std::runtime_error("--excludeRegions " + path + ": neither a file nor a region resource");
                 }
@@ -1634,8 +1634,8 @@ int main(int argc, char** argv) {
             const hicx::sv::SelectionRequest& wanted = args.resource.request;
             if (!wanted.region_files.empty() || !wanted.problem_files.empty() || !wanted.resources.empty()) {
                 resources = hicx::sv::select_resources(wanted, matrix.chroms(), matrix.lengths());
-                for (const std::string& line : resources.messages) std::fprintf(stderr, "hicPlotSV: %s\n", line.c_str());
-                if (!resources.sequences.empty()) throw std::runtime_error("sequence resources are not used by hicPlotSV");
+                for (const std::string& line : resources.messages) std::fprintf(stderr, "hicPlotStructuralVariants: %s\n", line.c_str());
+                if (!resources.sequences.empty()) throw std::runtime_error("sequence resources are not used by hicPlotStructuralVariants");
             }
         }
         const std::vector<Region> interest = to_regions(resources.regions);
@@ -1950,10 +1950,10 @@ int main(int argc, char** argv) {
         }());
         data.add("events", plot::json_list(event_json));
         data.add("temporary_files", plot::json_strings(temporary));
-        hicx::report_resource_usage("hicPlotSV");
-        return plot::draw("hicPlotSV", data.str(), args.plot_data);
+        hicx::report_resource_usage("hicPlotStructuralVariants");
+        return plot::draw("hicPlotStructuralVariants", data.str(), args.plot_data);
     } catch (const std::exception& error) {
-        std::fprintf(stderr, "hicPlotSV: %s\n", error.what());
+        std::fprintf(stderr, "hicPlotStructuralVariants: %s\n", error.what());
         return 1;
     }
 }

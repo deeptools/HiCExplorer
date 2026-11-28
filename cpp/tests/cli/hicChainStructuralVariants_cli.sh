@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
-# Command line behaviour of hicChainSV, and its agreement with the prototype it
+# Command line behaviour of hicChainStructuralVariants, and its agreement with the prototype it
 # ports: the expected tables in fixtures/sv_haplo were written by
 # caller/chain_junctions.py of the Hi-C discarded reads work (candidate links kept in
-# generation order, see docs/tools/hicChainSV.md) on a synthetic contact library:
+# generation order, see docs/tools/hicChainStructuralVariants.md) on a synthetic contact library:
 # a templated insertion, a chain of three junctions, adjacent deletions, a cycle,
 # a hub breakend, a near duplicate call and a weak call, with filtered contact reads
 # (duplicates, low MAPQ, MQ tag). tests/equiv_cpp_haplo.py there has the full
@@ -15,7 +15,7 @@
 #  3. A second calls table is read; a BAM without index and an unknown breakend
 #     chromosome fail.
 #
-# Usage: hicChainSV_cli.sh <hicChainSV binary> <fixture directory>
+# Usage: hicChainStructuralVariants_cli.sh <hicChainStructuralVariants binary> <fixture directory>
 
 set -u
 tool=$1
@@ -38,7 +38,7 @@ expect() {
 bam=$fixtures/chain1.bam
 calls=$fixtures/chain1.calls.tsv
 
-expect "--help-json is a tool spec" bash -c "'$tool' --help-json | grep -q '\"tool\": *\"hicChainSV\"'"
+expect "--help-json is a tool spec" bash -c "'$tool' --help-json | grep -q '\"tool\": *\"hicChainStructuralVariants\"'"
 
 for threads in 1 4; do
     "$tool" --contactBam "$bam" --calls "$calls" -o "$work/d$threads" --threads $threads \

@@ -1,9 +1,9 @@
-# hicMatrixSV
+# hicMatrixStructuralVariants
 
 Contact matrix evidence for structural variants. New in version 4.2; there is no counterpart in version 3.
 
 ```text
-usage: hicMatrixSV --matrix MATRIX [MATRIX ...] --outFileName OUTFILENAME
+usage: hicMatrixStructuralVariants --matrix MATRIX [MATRIX ...] --outFileName OUTFILENAME
                    [--resolutions RESOLUTIONS [RESOLUTIONS ...]]
                    [--junctions FILE] [--junctionFormat {hicexplorer,bedpe}]
                    [--minSupport N] [--noDetect] [--minCisDistance BP]
@@ -26,7 +26,7 @@ usage: hicMatrixSV --matrix MATRIX [MATRIX ...] --outFileName OUTFILENAME
                    [--threads INT] [--help] [--version]
 ```
 
-`hicMatrixSV` scores junctions from read-level calling against the balanced contact matrix and detects structural
+`hicMatrixStructuralVariants` scores junctions from read-level calling against the balanced contact matrix and detects structural
 variants that only the matrix shows. The matrices need balancing weights (`hicCorrectMatrix`, or `cooler balance`).
 The output does not depend on `--threads`.
 
@@ -243,7 +243,7 @@ positive step at both breakends, a duplication a negative one at both.
 - `matrix_subtelomeric`: both breakends within `--minEndDistance` of a chromosome end. `end_distance` (every row) is
   the distance of the nearer breakend to its chromosome end.
 
-`hicPlotSV` ignores rows of these two layers.
+`hicPlotStructuralVariants` ignores rows of these two layers.
 
 ### Merge
 
@@ -266,7 +266,7 @@ the chromosome order of the matrix and the position. The type of a matrix-only e
 `deletion_like` (L-R with A < B), `duplication_like` (R-L) or `inversion_like` (L-L, R-R).
 
 ```bash
-$ hicMatrixSV --matrix sample.mcool --junctions junctions.tsv --outFileName sv.tsv --threads 8
+$ hicMatrixStructuralVariants --matrix sample.mcool --junctions junctions.tsv --outFileName sv.tsv --threads 8
 ```
 
 ## Detection of cis events

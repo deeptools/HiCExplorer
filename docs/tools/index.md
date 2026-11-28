@@ -36,16 +36,16 @@ Tools grouped by task, each with its command-line reference.
 | [hicTransform](hicTransform.md) | Computes an observed/expected matrix (Lieberman-Aiden 2009), a Pearson correlation matrix and/or a covariance matrix. |
 | [hicAverageRegions](hicAverageRegions.md) | Averages a set of given locations across one or more matrices, usually TAD regions. |
 | [hicDetectLoops](hicDetectLoops.md) | Detects enriched interaction regions (peaks/loops). |
-| [hicMatrixSV](hicMatrixSV.md) | Contact matrix evidence for structural variants: scores read-level junctions and detects matrix-only candidates. New in v4.2. |
+| [hicMatrixStructuralVariants](hicMatrixStructuralVariants.md) | Contact matrix evidence for structural variants: scores read-level junctions and detects matrix-only candidates. New in v4.2. |
 | [hicDetectStripes](hicDetectStripes.md) | Detects architectural stripes, Stripenn's detection method. New in HiCExplorer 4. |
 | [hicFindJunctions](hicFindJunctions.md) | Finds genomic junctions (candidate structural variant breakpoints) in Hi-C split reads. New in HiCExplorer 4.2. |
 | [hicFindSmallVariants](hicFindSmallVariants.md) | Finds small insertions, deletions and tandem duplications (ITDs) in Hi-C reads. New in HiCExplorer 4.2. |
 | [hicFindInsertions](hicFindInsertions.md) | Finds non-reference insertions and integration sites (transposable elements, vectors, viruses) in Hi-C reads. New in HiCExplorer 4.2. |
 | [hicPrepareVariantBam](hicPrepareVariantBam.md) | Pairs, fixes, sorts and duplicate-marks the per-mate BAM files of a Hi-C library for variant calling. New in HiCExplorer 4.2. |
 | [hicMoleculeWalks](hicMoleculeWalks.md) | Reconstructs multi-fragment molecule walks from Hi-C pairs, long reads or Pore-C tables. New in HiCExplorer 4.2. |
-| [hicSVHaplotype](hicSVHaplotype.md) | Assigns structural variants and small variants to a haplotype with Hi-C read pairs. New in HiCExplorer 4.2. |
+| [hicStructuralVariantHaplotype](hicStructuralVariantHaplotype.md) | Assigns structural variants and small variants to a haplotype with Hi-C read pairs. New in HiCExplorer 4.2. |
 | [hicHaplotypeContacts](hicHaplotypeContacts.md) | Haplotype resolved Hi-C contacts, one cool file per haplotype. New in HiCExplorer 4.2. |
-| [hicChainSV](hicChainSV.md) | Links junction calls into rearrangement chains with Hi-C contacts as evidence. New in HiCExplorer 4.2. |
+| [hicChainStructuralVariants](hicChainStructuralVariants.md) | Links junction calls into rearrangement chains with Hi-C contacts as evidence. New in HiCExplorer 4.2. |
 | [hicValidateLocations](hicValidateLocations.md) | Compares called loops with known protein peak positions. |
 | [hicMergeLoops](hicMergeLoops.md) | Merges loop calls made at different resolutions. |
 | [hicHyperoptDetectLoops](hicHyperoptDetectLoops.md) | Searches for the best hicDetectLoops parameter setting for a given dataset. |
@@ -69,7 +69,7 @@ Tools grouped by task, each with its command-line reference.
 | Tool | Description |
 |---|---|
 | [hicPlotMatrix](hicPlotMatrix.md) | Plots a Hi-C matrix as a heatmap. |
-| [hicPlotSV](hicPlotSV.md) | Figures and a PDF report of structural variants from hicMatrixSV and a balanced mcool. New in HiCExplorer 4.2. |
+| [hicPlotStructuralVariants](hicPlotStructuralVariants.md) | Figures and a PDF report of structural variants from hicMatrixStructuralVariants and a balanced mcool. New in HiCExplorer 4.2. |
 | [hicPlotViewpoint](hicPlotViewpoint.md) | Plots the interactions around a reference point or region. |
 | [hicAggregateContacts](hicAggregateContacts.md) | Plots aggregated Hi-C sub-matrices for a list of positions. |
 | [hicPlotAverageRegions](hicPlotAverageRegions.md) | Visualizes the output of hicAverageRegions. |

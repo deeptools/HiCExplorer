@@ -540,7 +540,7 @@ HaplotypeResult assign_haplotypes(const HaplotypeOptions& options) {
         throw std::runtime_error("--regionMinSupport needs intervals (--regionsFile or a region resource)");
     }
     if (!selected.sequences.empty() || !selected.classification.empty()) {
-        throw std::runtime_error("hicSVHaplotype takes region resources only; a sequence resource was given");
+        throw std::runtime_error("hicStructuralVariantHaplotype takes region resources only; a sequence resource was given");
     }
     std::vector<HaplotypeEvent> events;
     if (!options.junctions.empty()) {

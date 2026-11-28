@@ -11,7 +11,7 @@ usage: hicHaplotypeContacts --bam BAM --phasedVcf PHASEDVCF --outFilePrefix OUTF
                             [--help] [--version]
 ```
 
-With the haplotype of an event known ([hicSVHaplotype](hicSVHaplotype.md)), the contacts of the mutant and of the normal allele can be compared directly. The method is that of the haplotype contact script of the Hi-C discarded reads work; `hicHaplotypeContacts` gives the same tables and the same matrices.
+With the haplotype of an event known ([hicStructuralVariantHaplotype](hicStructuralVariantHaplotype.md)), the contacts of the mutant and of the normal allele can be compared directly. The method is that of the haplotype contact script of the Hi-C discarded reads work; `hicHaplotypeContacts` gives the same tables and the same matrices.
 
 ## Method
 

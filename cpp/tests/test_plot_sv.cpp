@@ -1,6 +1,6 @@
-// hicPlotSV: the matrix layer's rectangle read and an end to end run of the
+// hicPlotStructuralVariants: the matrix layer's rectangle read and an end to end run of the
 // tool on a synthetic mcool with weights (power law decay, an inserted
-// translocation and two deletions), a hand written table of hicMatrixSV and a
+// translocation and two deletions), a hand written table of hicMatrixStructuralVariants and a
 // small variant table with an ITD.
 
 #define DOCTEST_CONFIG_IMPLEMENT_WITH_MAIN
@@ -161,7 +161,7 @@ const std::string kSvHeader =
 
 void write_tables(const std::string& dir) {
     std::ofstream sv(dir + "/svs.tsv");
-    sv << "# hicMatrixSV test table\n" << kSvHeader;
+    sv << "# hicMatrixStructuralVariants test table\n" << kSvHeader;
     const std::string stats = "4.1\t1.0\t0.9\t22.5\t-0.4\tsupported\t3.2\t1.1\t1.0\t12.0\t-0.3\tsupported\t";
     const std::string none = "NA\tNA\tNA\tNA\tNA\tNA\tNA\tNA\tNA\tNA\tNA\tNA\t";
     sv << "t_long_name_ins_11_9\tchr1\t3000000\tL\tchr2\t2000000\tR\tinterchromosomal\tNA\t40\t5\t7\tboth\tbp\t"
@@ -247,7 +247,7 @@ TEST_CASE("read_cool_block assembles both triangles and masks bins") {
     CHECK_THROWS(static_cast<void>(hicx::read_cool_block(cool, 0, g.total + 1, 0, 1)));
 }
 
-TEST_CASE("hicPlotSV draws the events of a synthetic matrix in the order of the report") {
+TEST_CASE("hicPlotStructuralVariants draws the events of a synthetic matrix in the order of the report") {
     const std::string dir = work_dir();
     const std::string path = dir + "/syn.mcool";
     if (!fs::exists(path)) write_mcool(path);
@@ -333,7 +333,7 @@ TEST_CASE("hicPlotSV draws the events of a synthetic matrix in the order of the 
 }
 
 // Search modes and resources: names in --excludeRegions, intervals to draw, problem regions.
-TEST_CASE("hicPlotSV takes resource names, intervals and problem regions") {
+TEST_CASE("hicPlotStructuralVariants takes resource names, intervals and problem regions") {
     const std::string dir = work_dir();
     const std::string path = dir + "/syn.mcool";
     if (!fs::exists(path)) write_mcool(path);

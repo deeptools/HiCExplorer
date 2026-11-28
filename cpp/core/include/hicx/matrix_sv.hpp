@@ -1,7 +1,7 @@
-// hicMatrixSV: contact matrix evidence for structural variants.
+// hicMatrixStructuralVariants: contact matrix evidence for structural variants.
 //
 // Scores junctions (read-level calls) against the balanced contact matrix and
-// finds matrix-only candidates. The method is described in docs/tools/hicMatrixSV.md.
+// finds matrix-only candidates. The method is described in docs/tools/hicMatrixStructuralVariants.md.
 // Balanced and raw values come from the cool layer (cool_adapter.hpp:
 // cool_correction, for_each_balanced_raw_pixel_chunk); the chromosome layout,
 // the mcool resolutions and the rank transform are the ones of matrix_qc.hpp and

@@ -1,8 +1,8 @@
-"""Inputs of a hicPlotSV real data check (not part of the package, not run in CI).
+"""Inputs of a hicPlotStructuralVariants real data check (not part of the package, not run in CI).
 
 Converts the junction calls of ~/src/hic-discarded-reads (call_junctions.py
-format) into a table in the format of hicMatrixSV (layer read_only, matrix
-columns NA) until hicMatrixSV output exists, and writes the small variant
+format) into a table in the format of hicMatrixStructuralVariants (layer read_only, matrix
+columns NA) until hicMatrixStructuralVariants output exists, and writes the small variant
 table with the MOLM-13 FLT3-ITD.
 
     plot_sv_molm13_inputs.py CALLS.tsv OUT_SV.tsv OUT_SMALL.tsv [MIN_SUPPORT] [MAX_PARTNERS]

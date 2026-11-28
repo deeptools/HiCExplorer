@@ -1,5 +1,5 @@
-// Copy-number layer of hicMatrixSV: the raw coverage of a Hi-C matrix per bin and its segmentation.
-// The method is described in docs/tools/hicMatrixSV.md.
+// Copy-number layer of hicMatrixStructuralVariants: the raw coverage of a Hi-C matrix per bin and its segmentation.
+// The method is described in docs/tools/hicMatrixStructuralVariants.md.
 
 #ifndef HICX_MATRIX_CNV_HPP
 #define HICX_MATRIX_CNV_HPP

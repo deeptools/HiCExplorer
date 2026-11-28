@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Builds a merged exclusion BED for hicPlotSV --excludeRegions (not part of the package):
+# Builds a merged exclusion BED for hicPlotStructuralVariants --excludeRegions (not part of the package):
 # segmental duplications (genomicSuperDups) and satellites (rmsk class Satellite) of hg19; simple repeats
 # (simpleRepeat, UCSC tandem repeats finder) only with WITH_SIMPLE=1, since VNTR changes and ITD-like
 # duplications lie there.

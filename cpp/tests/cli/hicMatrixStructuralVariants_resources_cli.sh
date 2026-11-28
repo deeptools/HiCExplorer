@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# The search modes and resources of hicMatrixSV (docs/sv_resources_spec.md, section 6) on the
+# The search modes and resources of hicMatrixStructuralVariants (docs/sv_resources_spec.md, section 6) on the
 # synthetic coolers of sv_fixture_gen (events: six matrix-only candidates, two of them with a
 # breakend at 10.25 Mb of chrA, two inversion breakends at 7.5 Mb of chrC).
 #
@@ -11,7 +11,7 @@
 #     --dropProblemRegions.
 #  4. Failures: unknown resource, wrong chromosome naming, --regionMinSupport without intervals.
 #
-# Usage: hicMatrixSV_resources_cli.sh <hicMatrixSV> <sv_fixture_gen>
+# Usage: hicMatrixStructuralVariants_resources_cli.sh <hicMatrixStructuralVariants> <sv_fixture_gen>
 
 set -u
 tool=$1

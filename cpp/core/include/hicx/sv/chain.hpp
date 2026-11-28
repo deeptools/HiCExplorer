@@ -1,4 +1,4 @@
-// Rearrangement chains from junction calls (hicChainSV).
+// Rearrangement chains from junction calls (hicChainStructuralVariants).
 //
 // Two junctions J1 = (A | X) and J2 = (Y | B) are linked through the reference
 // segment between X and Y when X and Y lie on the same chromosome, face each

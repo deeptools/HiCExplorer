@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Command line behaviour of hicSVHaplotype, and its agreement with the prototype it
+# Command line behaviour of hicStructuralVariantHaplotype, and its agreement with the prototype it
 # ports: the expected tables in fixtures/sv_haplo were written by
 # caller/event_haplotype.py of the Hi-C discarded reads work on the same synthetic
 # library (tests/equiv_cpp_haplo.py there): phased SNVs in several phase blocks,
@@ -14,7 +14,7 @@
 #  3. --farOnly, --holdout and --top/--minSupport equal the prototype's tables.
 #  4. A BAM without index, a missing event source and an unknown chromosome fail.
 #
-# Usage: hicSVHaplotype_cli.sh <hicSVHaplotype binary> <fixture directory>
+# Usage: hicStructuralVariantHaplotype_cli.sh <hicStructuralVariantHaplotype binary> <fixture directory>
 
 set -u
 tool=$1
@@ -39,7 +39,7 @@ vcf=$fixtures/s1.phased.vcf
 junc=$fixtures/s1.junctions.tsv
 events=$fixtures/s1.events.vcf
 
-expect "--help-json is a tool spec" bash -c "'$tool' --help-json | grep -q '\"tool\": *\"hicSVHaplotype\"'"
+expect "--help-json is a tool spec" bash -c "'$tool' --help-json | grep -q '\"tool\": *\"hicStructuralVariantHaplotype\"'"
 
 for threads in 1 4; do
     "$tool" --bam "$bam" --phasedVcf "$vcf" -o "$work/default_t$threads.tsv" --junctions "$junc" \

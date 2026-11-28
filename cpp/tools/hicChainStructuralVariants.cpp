@@ -1,4 +1,4 @@
-// hicChainSV: rearrangement chains (derivative chromosome paths) from junction calls,
+// hicChainStructuralVariants: rearrangement chains (derivative chromosome paths) from junction calls,
 // with Hi-C contacts between the outer breakends as evidence.
 //
 // New in HiCExplorer 4.2; there is no Python counterpart. The algorithm is
@@ -19,7 +19,7 @@
 namespace {
 
 const char* const kUsageHead =
-    "usage: hicChainSV --contactBam CONTACTBAM --calls CALLS [CALLS ...]\n"
+    "usage: hicChainStructuralVariants --contactBam CONTACTBAM --calls CALLS [CALLS ...]\n"
     "                  --outFilePrefix OUTFILEPREFIX\n"
     "                  [--minSupport MINSUPPORT] [--maxSegment MAXSEGMENT]\n"
     "                  [--templated TEMPLATED] [--minEnrichment MINENRICHMENT]\n"
@@ -97,7 +97,7 @@ const char* const kHelpTail =
 
 int main(int argc, char** argv) {
     namespace cli = hicx::cli;
-    cli::Parser parser("hicChainSV", "Links junction calls into rearrangement chains with Hi-C contacts as evidence.");
+    cli::Parser parser("hicChainStructuralVariants", "Links junction calls into rearrangement chains with Hi-C contacts as evidence.");
     const std::string usage = std::string(kUsageHead) + hicx::sv::resource_usage_text(false) + kUsageTail;
     const std::string help_text = std::string(kHelpHead) + hicx::sv::resource_help_text(false) + kHelpTail;
     parser.set_usage(usage).set_help(help_text).set_version_string(hicx::kVersion);
@@ -139,7 +139,7 @@ int main(int argc, char** argv) {
         options.regions_mode = resource.regions_mode;
         options.region_min_support = static_cast<std::int32_t>(ns.integer("regionMinSupport"));
         if (options.region_min_support < 0) {
-            std::fprintf(stderr, "hicChainSV: --regionMinSupport must not be negative\n");
+            std::fprintf(stderr, "hicChainStructuralVariants: --regionMinSupport must not be negative\n");
             return 2;
         }
     }
@@ -151,23 +151,23 @@ int main(int argc, char** argv) {
         for (const char* suffix : {".links.tsv", ".chains.tsv"}) {
             std::ofstream out(prefix + suffix, std::ios::binary | std::ios::trunc);
             if (!out) {
-                std::fprintf(stderr, "hicChainSV: cannot write '%s%s'\n", prefix.c_str(), suffix);
+                std::fprintf(stderr, "hicChainStructuralVariants: cannot write '%s%s'\n", prefix.c_str(), suffix);
                 return 1;
             }
             out << (std::string(suffix) == ".links.tsv" ? result.links_table : result.chains_table);
         }
         for (const std::string& message : result.messages) {
-            std::fprintf(stderr, "hicChainSV: %s\n", message.c_str());
+            std::fprintf(stderr, "hicChainStructuralVariants: %s\n", message.c_str());
         }
         if (result.chains_outside != 0) {
-            std::fprintf(stderr, "hicChainSV: %zu chains outside the intervals were left out\n", result.chains_outside);
+            std::fprintf(stderr, "hicChainStructuralVariants: %zu chains outside the intervals were left out\n", result.chains_outside);
         }
         std::printf("junctions %zu, candidate links %zu, links %zu, chains %zu\n", result.junctions,
                     result.candidates, result.links, result.chains);
     } catch (const std::exception& error) {
-        std::fprintf(stderr, "hicChainSV: %s\n", error.what());
+        std::fprintf(stderr, "hicChainStructuralVariants: %s\n", error.what());
         return 1;
     }
-    hicx::report_resource_usage("hicChainSV");
+    hicx::report_resource_usage("hicChainStructuralVariants");
     return 0;
 }

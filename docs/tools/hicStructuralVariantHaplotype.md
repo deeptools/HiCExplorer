@@ -1,9 +1,9 @@
-# hicSVHaplotype
+# hicStructuralVariantHaplotype
 
 Assigns structural variants and small variants to a haplotype with Hi-C read pairs. New in HiCExplorer 4.2.
 
 ```text
-usage: hicSVHaplotype --bam BAM --phasedVcf PHASEDVCF --outFileName OUTFILENAME
+usage: hicStructuralVariantHaplotype --bam BAM --phasedVcf PHASEDVCF --outFileName OUTFILENAME
                       [--junctions JUNCTIONS] [--eventsVcf EVENTSVCF]
                       [--minSupport MINSUPPORT] [--top TOP]
                       [--minBaseQuality MINBASEQUALITY] [--minVotes MINVOTES]
@@ -17,7 +17,7 @@ usage: hicSVHaplotype --bam BAM --phasedVcf PHASEDVCF --outFileName OUTFILENAME
                       [--threads THREADS] [--help] [--version]
 ```
 
-The haplotype that carries a variant is found from the alleles at phased heterozygous SNVs that are linked to the variant by read pairs. Whole genome reads link a variant to SNVs within the insert size (about 500 bp) and long reads within their length (10 to 100 kb). A Hi-C mate is a ligation partner and can lie megabases away, so a Hi-C read pair links a variant to phased SNVs far beyond the variant. The phasing itself comes from outside (HapCUT2 with `--hic 1`, or WhatsHap) and is not part of this tool. The method is that of the event haplotype caller of the Hi-C discarded reads work; `hicSVHaplotype` gives the same table as that prototype.
+The haplotype that carries a variant is found from the alleles at phased heterozygous SNVs that are linked to the variant by read pairs. Whole genome reads link a variant to SNVs within the insert size (about 500 bp) and long reads within their length (10 to 100 kb). A Hi-C mate is a ligation partner and can lie megabases away, so a Hi-C read pair links a variant to phased SNVs far beyond the variant. The phasing itself comes from outside (HapCUT2 with `--hic 1`, or WhatsHap) and is not part of this tool. The method is that of the event haplotype caller of the Hi-C discarded reads work; `hicStructuralVariantHaplotype` gives the same table as that prototype.
 
 ## Input
 

@@ -1,4 +1,4 @@
-"""The figures and the report of hicPlotSV.
+"""The figures and the report of hicPlotStructuralVariants.
 
 The C++ binary computes everything: the selection and the order of the events,
 the resolution of every panel, the 80 x 80 crops of log10 balanced values with
@@ -12,7 +12,7 @@ colour mapping), draw_tiles (the genome matrix is a one tile spec of the same
 form as hicPlotMatrix's) and the colormap handling (matplotlib.colormaps, bad
 cells drawn in a fixed colour).
 
-Data (see cpp/tools/hicPlotSV.cpp):
+Data (see cpp/tools/hicPlotStructuralVariants.cpp):
     outFolder, sampleName, matrix, version, dpi
     crops        .npy (2 * events, 80, 80) float32, panel A then B of each event
     title_page   {header, rows, events, event_pages, skipped}
@@ -86,7 +86,7 @@ class _Output:
         self.dpi = data["dpi"]
         os.makedirs(os.path.join(self.folder, "events"), exist_ok=True)
         self.report = PdfPages(os.path.join(self.folder, "report.pdf"),
-                               metadata={"CreationDate": None, "Title": "hicPlotSV report"})
+                               metadata={"CreationDate": None, "Title": "hicPlotStructuralVariants report"})
 
     def page(self, figure, name=None):
         if name is not None:
@@ -122,7 +122,7 @@ def title_page(data):
     lines = [
         ("Sample", data["sampleName"] or "NA"),
         ("Matrix", data["matrix"]),
-        ("Tool", "hicPlotSV " + data["version"]),
+        ("Tool", "hicPlotStructuralVariants " + data["version"]),
         ("Events shown", "{} on the genome pages, {} with an event page".format(page["events"], page["event_pages"])),
     ]
     y = 0.84

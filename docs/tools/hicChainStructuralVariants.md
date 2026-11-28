@@ -1,9 +1,9 @@
-# hicChainSV
+# hicChainStructuralVariants
 
 Links junction calls into rearrangement chains with Hi-C contacts as evidence. New in HiCExplorer 4.2.
 
 ```text
-usage: hicChainSV --contactBam CONTACTBAM --calls CALLS [CALLS ...]
+usage: hicChainStructuralVariants --contactBam CONTACTBAM --calls CALLS [CALLS ...]
                   --outFilePrefix OUTFILEPREFIX
                   [--minSupport MINSUPPORT] [--maxSegment MAXSEGMENT]
                   [--templated TEMPLATED] [--minEnrichment MINENRICHMENT]
@@ -17,7 +17,7 @@ usage: hicChainSV --contactBam CONTACTBAM --calls CALLS [CALLS ...]
                   [--threads THREADS] [--help] [--version]
 ```
 
-A complex rearrangement can join the same two loci through a third, shorter piece of the genome. The junctions of such a path are called one by one. `hicChainSV` finds which junctions belong to one derivative chromosome. The method is that of the junction chaining script of the Hi-C discarded reads work; `hicChainSV` gives the same links and chains.
+A complex rearrangement can join the same two loci through a third, shorter piece of the genome. The junctions of such a path are called one by one. `hicChainStructuralVariants` finds which junctions belong to one derivative chromosome. The method is that of the junction chaining script of the Hi-C discarded reads work; `hicChainStructuralVariants` gives the same links and chains.
 
 ## Method
 

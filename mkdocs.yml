@@ -78,17 +78,17 @@ nav:
           - hicFindInsertions: tools/hicFindInsertions.md
           - hicPrepareVariantBam: tools/hicPrepareVariantBam.md
           - hicMoleculeWalks: tools/hicMoleculeWalks.md
-          - hicSVHaplotype: tools/hicSVHaplotype.md
+          - hicStructuralVariantHaplotype: tools/hicStructuralVariantHaplotype.md
           - hicHaplotypeContacts: tools/hicHaplotypeContacts.md
-          - hicChainSV: tools/hicChainSV.md
-          - hicMatrixSV: tools/hicMatrixSV.md
+          - hicChainStructuralVariants: tools/hicChainStructuralVariants.md
+          - hicMatrixStructuralVariants: tools/hicMatrixStructuralVariants.md
           - hicValidateLocations: tools/hicValidateLocations.md
           - hicMergeLoops: tools/hicMergeLoops.md
           - hicHyperoptDetectLoops: tools/hicHyperoptDetectLoops.md
           - hicHyperoptDetectLoopsHiCCUPS: tools/hicHyperoptDetectLoopsHiCCUPS.md
           - hicCompartmentalization: tools/hicCompartmentalization.md
           - hicPlotSVL: tools/hicPlotSVL.md
-          - hicPlotSV: tools/hicPlotSV.md
+          - hicPlotStructuralVariants: tools/hicPlotStructuralVariants.md
           - hicDifferentialAnalysis: tools/hicDifferentialAnalysis.md
       - TADs:
           - Overview: tools/tads.md

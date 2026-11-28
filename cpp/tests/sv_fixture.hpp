@@ -1,4 +1,4 @@
-// Synthetic balanced coolers for the hicMatrixSV tests (test only, not shipped).
+// Synthetic balanced coolers for the hicMatrixStructuralVariants tests (test only, not shipped).
 //
 // Three chromosomes (chrA 40 Mb, chrB 30 Mb, chrC 30 Mb). The mean contact count
 // of a pair of 50 kb bins is A / (distance in bins + 1) in cis and T in trans.
