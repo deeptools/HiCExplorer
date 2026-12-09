@@ -48,6 +48,8 @@ struct MoleculeWalkOptions {
     std::int32_t min_support = 2;
     std::int32_t resolution = 10000;
     std::int64_t max_molecules = 0;      // 0: all
+    std::string out_walks;               // --outWalks: full walk table (walk_table.hpp), empty: none
+    std::int32_t max_unplaced_seq = 10000;  // --maxUnplacedSeq: longest unplaced stretch written with its bases
     unsigned int threads = 4;
     std::int64_t batch_molecules = 2000; // molecules per task; the output does not depend on it
     // --assay microc (Micro-C, Omni-C; Hi-C mates and long read BAMs): there is no
@@ -80,6 +82,7 @@ struct MoleculeWalkResult {
     std::string junctions_text;  // PREFIX.junctions.tsv
     std::string contacts_text;   // PREFIX.junction_contacts.tsv
     std::string pairs_text;      // PREFIX.junction_pairs.tsv
+    std::map<std::string, std::int64_t> walks_stats;  // --outWalks only: segments per status, edges, molecules
     std::size_t called = 0;
     std::size_t pair_count = 0;
     std::vector<std::string> messages;  // log lines of the resource selection

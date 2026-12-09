@@ -31,6 +31,7 @@ const char* const kUsageHead =
     "                        [--siteTolerance SITETOLERANCE]\n"
     "                        [--clusterDistance CLUSTERDISTANCE]\n"
     "                        [--minSupport MINSUPPORT] [--resolution RESOLUTION]\n"
+    "                        [--outWalks OUTWALKS] [--maxUnplacedSeq MAXUNPLACEDSEQ]\n"
     "                        [--maxMolecules MAXMOLECULES] [--batchSize BATCHSIZE]\n"
     "                        [--regionMinSupport REGIONMINSUPPORT]\n"
     "                        [--library LIBRARY [LIBRARY ...]] [--libraryKmer LIBRARYKMER]\n"
@@ -118,6 +119,15 @@ const char* const kHelpHead =
     "                        (Default: 2).\n"
     "  --resolution RESOLUTION\n"
     "                        Bin size of the junction contacts. (Default: 10000).\n"
+    "  --outWalks OUTWALKS   Also write the full walk table (format hicexplorer-walks version 1,\n"
+    "                        gzip when the name ends in .gz): one row per segment including\n"
+    "                        the multimapping segments (MAPQ below --minMapq) and the unplaced\n"
+    "                        read stretches (at least --minLength bases without alignment) that\n"
+    "                        the walk drops, the XA alternatives of each record and the called\n"
+    "                        junction of each edge. All other outputs are unchanged by it.\n"
+    "  --maxUnplacedSeq MAXUNPLACEDSEQ\n"
+    "                        Longest unplaced stretch written with its bases to --outWalks;\n"
+    "                        longer stretches get '.'. (Default: 10000).\n"
     "  --maxMolecules MAXMOLECULES\n"
     "                        Stop after this many molecules; 0 reads all. (Default: 0).\n"
     "  --batchSize BATCHSIZE\n"
@@ -213,6 +223,8 @@ int main(int argc, char** argv) {
     optional.add({"--clusterDistance"}).type("int").default_value(20).help("Chaining distance of genomic edges.");
     optional.add({"--minSupport"}).type("int").default_value(2).help("Minimum number of distinct molecules of a junction.");
     optional.add({"--resolution"}).type("int").default_value(10000).help("Bin size of the junction contacts.");
+    optional.add({"--outWalks"}).output({}, "file").help("Also write the full walk table (multi and unplaced segments).");
+    optional.add({"--maxUnplacedSeq"}).type("int").default_value(10000).help("Longest unplaced stretch written with its bases.");
     optional.add({"--maxMolecules"}).type("int").default_value(0).help("Stop after this many molecules; 0 reads all.");
     optional.add({"--batchSize"})
         .type("int")
@@ -266,6 +278,10 @@ int main(int argc, char** argv) {
     options.min_support = static_cast<std::int32_t>(ns.integer("minSupport"));
     options.resolution = static_cast<std::int32_t>(ns.integer("resolution"));
     options.max_molecules = ns.integer("maxMolecules");
+    if (ns.given("outWalks")) {
+        options.out_walks = ns.str("outWalks");
+    }
+    options.max_unplaced_seq = static_cast<std::int32_t>(ns.integer("maxUnplacedSeq"));
     options.batch_molecules = ns.integer("batchSize");
     if (options.batch_molecules < 1 || options.resolution < 1) {
         std::fprintf(stderr, "hicMoleculeWalks: --batchSize and --resolution must be at least 1\n");
@@ -317,6 +333,13 @@ int main(int argc, char** argv) {
         std::string loci;
         for (const auto& [n, value] : result.loci_histogram) {
             loci += (loci.empty() ? "" : ", ") + std::to_string(n) + ": " + std::to_string(value);
+        }
+        if (!result.walks_stats.empty()) {
+            std::string stats;
+            for (const auto& [name, value] : result.walks_stats) {
+                stats += (stats.empty() ? "" : " ") + name + "=" + std::to_string(value);
+            }
+            std::fprintf(stderr, "hicMoleculeWalks: walk table %s: %s\n", options.out_walks.c_str(), stats.c_str());
         }
         std::printf("{%s} loci {%s} called %zu pairs %zu\n", counts.c_str(), loci.c_str(), result.called,
                     result.pair_count);

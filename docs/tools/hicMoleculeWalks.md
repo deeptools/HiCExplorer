@@ -12,6 +12,7 @@ usage: hicMoleculeWalks (--hic MATE1 MATE2 | --bam BAM | --poreCTable TABLE [TAB
                         [--siteTolerance SITETOLERANCE]
                         [--clusterDistance CLUSTERDISTANCE]
                         [--minSupport MINSUPPORT] [--resolution RESOLUTION]
+                        [--outWalks OUTWALKS] [--maxUnplacedSeq MAXUNPLACEDSEQ]
                         [--maxMolecules MAXMOLECULES] [--batchSize BATCHSIZE]
                         [--regionMinSupport REGIONMINSUPPORT]
                         [--library LIBRARY [LIBRARY ...]] [--libraryKmer LIBRARYKMER]
@@ -69,7 +70,7 @@ Exactly one of
 
 ## Output
 
-With `--outFilePrefix PREFIX` the tool writes four files.
+With `--outFilePrefix PREFIX` the tool writes four files, and the [walk table](#walk-table) with `--outWalks`.
 
 `PREFIX.walks.tsv.gz` has one line per molecule with a segment: `molecule`, `n_loci` (number of distinct loci, segments within 1000 bases on one chromosome are one locus), and `walk`, the segments as `chrom:start-end:strand` joined by the edge symbols. With a library the column `library_class` follows, with intervals `in_region`, with problem regions `in_problem_region`.
 
@@ -80,6 +81,33 @@ With `--outFilePrefix PREFIX` the tool writes four files.
 `PREFIX.junction_pairs.tsv` has the columns `id1`, `id2`, `molecules`, `median_segments_between` and `median_bp_between`.
 
 The summary of the counts is printed on standard output. The content of the four files does not depend on `--threads` or `--batchSize`. The walks file is written as one gzip member per batch of molecules, compressed by the thread that made the batch, so its bytes depend on `--batchSize` but not on `--threads`.
+
+## Walk table
+
+`--outWalks FILE` writes the walks of all molecules as one table, the format `hicexplorer-walks` version 1 read by `hicFindInsertions --walks`, `hicAllocateMultimappers --walks` and `hicChainStructuralVariants --junctionPairs`. The walks file above keeps only the unique segments. The table keeps in addition
+
+* **multi** segments, aligned pieces with a mapping quality below `--minMapq`, which the walk drops, with the alternative placements of their record (`XA` tag) in `alt`, and
+* **unplaced** segments, read stretches of at least `--minLength` bases without alignment (also at the ends of a read, and a whole unmapped mate), with their bases in `seq`.
+
+The first line is `#format=hicexplorer-walks version=1 source=<hic|bam|porec> enzyme=<name> minMapq=<int>`, the second line holds the column names after a `#`. Rows of one molecule are consecutive and in walk order (for a Hi-C pair: mate 1 in read order, then mate 2 reversed with the strand flipped). Molecules are in input order and the table does not depend on `--threads` or `--batchSize`. With `--library` the table describes the genomic walk, the walk without the nodes of the library that is counted and called, so that the table is the same with and without a library.
+
+| # | Column | Meaning |
+|---|---|---|
+| 1 | `molecule_id` | 0-based running number of the molecule |
+| 2 | `read_name` | read (pair) name |
+| 3 | `seg_index` | 0-based position in the walk |
+| 4 | `part` | `m1`, `m2` (mates of a Hi-C pair) or `read` |
+| 5 | `status` | `unique` (MAPQ >= `--minMapq`), `multi` (aligned, MAPQ below) or `unplaced` |
+| 6-8 | `chrom`, `start`, `end` | 0-based half-open reference interval; `.`, `-1`, `-1` for unplaced |
+| 9 | `strand` | strand in walk orientation (`.` for unplaced) |
+| 10-11 | `query_start`, `query_end` | interval on the read or mate as sequenced |
+| 12 | `mapq` | mapping quality, `-1` for unplaced |
+| 13 | `alt` | `XA` text of the record (`chr,+pos,CIGAR,NM;...`, 1-based positions), `.` when none. For a piece from the `SA` tag the `XA` of its supplementary record. |
+| 14 | `edge_next` | edge to the next segment (`~ = \| . ^`), `-` for the last segment |
+| 15 | `junction_next` | id of the called junction (as in `PREFIX.junctions.tsv`) on that edge, `.` otherwise |
+| 16 | `seq` | bases of an unplaced stretch in walk orientation, `.` otherwise or when longer than `--maxUnplacedSeq` |
+
+The edges between unique segments are those of the walk, and so are the junction ids; the number of rows with a junction id equals `support_reads` of that junction. An edge to or from a multi or unplaced segment is `=` when the two are contiguous on the read (gap or overlap of at most `--maxGap`) and `.` otherwise, never with a junction. The unique pieces of one merged walk segment (pieces that continue each other in the reference, for example the two sides of an insertion, or the overlapping last piece of mate 1 and first piece of mate 2) are separate rows, joined by `=` or `.` (`\|` between the mates) without junction, so that an inserted read stretch between them is visible as an unplaced row. A Pore-C table has no read sequence: `seq` is `.`, and unplaced rows are the gaps between two fragments on the read (read length unknown, no leading or trailing rows). When the primary record of a read is hard clipped, its unplaced rows have `seq` `.`.
 
 ## Required arguments
 
@@ -116,6 +144,8 @@ The summary of the counts is printed on standard output. The content of the four
 | `--clusterDistance CLUSTERDISTANCE` | Chaining distance of the breakends of genomic edges. (Default: 20). |
 | `--minSupport MINSUPPORT` | Minimum number of distinct molecules of a called junction. (Default: 2). |
 | `--resolution RESOLUTION` | Bin size of the junction contacts. (Default: 10000). |
+| `--outWalks OUTWALKS` | Also write the full [walk table](#walk-table) (one row per segment, including the multimapping segments and the unplaced read stretches that the walk drops). gzip when the name ends in `.gz`. All other outputs are byte-identical with and without it. |
+| `--maxUnplacedSeq MAXUNPLACEDSEQ` | Longest unplaced stretch written with its bases to the walk table; longer stretches are written with `.`. (Default: 10000). |
 | `--maxMolecules MAXMOLECULES` | Stop after this many molecules; 0 reads all. (Default: 0). |
 | `--batchSize BATCHSIZE` | Molecules per task and per gzip member of the walks file. The content of the output does not depend on it. (Default: 2000). |
 | `--threads THREADS, -t THREADS` | Number of threads. (Default: 4). |

@@ -175,6 +175,11 @@ add_test(NAME hicMoleculeWalks_cli
          COMMAND ${HICX_BASH} "${CMAKE_CURRENT_SOURCE_DIR}/cli/hicMoleculeWalks_cli.sh"
                  $<TARGET_FILE:hicMoleculeWalks> "${CMAKE_CURRENT_SOURCE_DIR}/fixtures/sv_walks")
 
+# hicMoleculeWalks --outWalks: the full walk table (multi and unplaced segments).
+add_test(NAME hicMoleculeWalks_walks_cli
+         COMMAND ${HICX_BASH} "${CMAKE_CURRENT_SOURCE_DIR}/cli/hicMoleculeWalks_walks_cli.sh"
+                 $<TARGET_FILE:hicMoleculeWalks> "${CMAKE_CURRENT_SOURCE_DIR}/fixtures")
+
 # hicFindSmallVariants (no Python counterpart): its output equals the tables the
 # prototype call_small_indels.py wrote for the same synthetic library.
 add_test(NAME hicFindSmallVariants_cli

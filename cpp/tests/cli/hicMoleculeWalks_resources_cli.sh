@@ -124,6 +124,12 @@ expect "a library file with a k-mer size that is even fails" \
 expect "a library with Pore-C input fails" \
     bash -c "! '$tool' --poreCTable '$fx/porec_full.csv.gz' --library '$fx/lib_vector.fa' -o '$work/x' 2> '$work/err.txt' && grep -q 'BAM input' '$work/err.txt'"
 
+# --outWalks describes the genomic walk: the table of a run with the library is the one without it
+"$tool" "${lib[@]}" -o "$work/nolib_w" --outWalks "$work/nolib_w.tab" > /dev/null 2>&1
+"$tool" "${lib[@]}" --library "$fx/lib_vector.fa" -o "$work/lib_w" --outWalks "$work/lib_w.tab" > /dev/null 2>&1
+expect "library with --outWalks: the walk table equals the table without the library" cmp -s "$work/nolib_w.tab" "$work/lib_w.tab"
+expect "library with --outWalks: the junction table is unchanged by --outWalks" cmp -s "$work/lib_w.junctions.tsv" "$work/lib_1_2000.junctions.tsv"
+
 # 5. refusals
 expect "a BED file with other chromosome names fails" \
     bash -c "! '$tool' ${base[*]} --regionsFile '$work/wrong.bed' -o '$work/x' 2> '$work/err.txt' && grep -q 'wrong.bed' '$work/err.txt'"
