@@ -43,6 +43,7 @@ const char* const kUsageHead =
     "                         [--regionMinSupport REGIONMINSUPPORT] [--dropProblemRegions]\n";
 
 const char* const kUsageTail =
+    "                         [--walks WALKS]\n"
     "                         [--chunkSize CHUNKSIZE] [--threads THREADS]\n"
     "                         [--help] [--version]\n";
 
@@ -167,6 +168,14 @@ const char* const kHelpHead =
     "                        the role problem) instead of marking them.\n";
 
 const char* const kHelpTail =
+    "  --walks WALKS         Molecule walk table (hicMoleculeWalks --outWalks, plain or\n"
+    "                        gzip). Unplaced read stretches between the unique segments\n"
+    "                        of a walk are insertion evidence with the inserted sequence:\n"
+    "                        a stretch between two segments of one locus (same chromosome\n"
+    "                        and strand, at most --window bp apart) gives both junctions,\n"
+    "                        a stretch next to one segment gives one junction. The\n"
+    "                        output gets the columns walk_full_span, walk_partial and\n"
+    "                        walk_seq_len_max.\n"
     "  --chunkSize CHUNKSIZE\n"
     "                        Length in bp of the reference pieces that are processed as\n"
     "                        one task. The output does not depend on it. (Default: 8000000).\n"
@@ -184,7 +193,8 @@ const char* const kHelpTail =
     "consensus_reads, linked, left_seq, right_seq, consensus. Only with the option that\n"
     "fills it, further columns follow: element_class (--library with class= fields, or\n"
     "--classify), inserted_class, inserted_element, inserted_species, inserted_kmers\n"
-    "(--classify), in_region (intervals given) and in_problem_region (problem regions given).\n"
+    "(--classify), in_region (intervals given) and in_problem_region (problem regions given). With --walks the\n"
+    "columns walk_full_span, walk_partial (distinct molecules) and walk_seq_len_max follow.\n"
     "\n"
     "FASTA header fields of a --library record (after the name, key=value separated by\n"
     "space): class={vector,virus,transgene,tag,transposon,other}, use=START-END (1-based,\n"
@@ -301,6 +311,7 @@ int main(int argc, char** argv) {
         .action(cli::Action::StoreTrue)
         .help("Remove the events in problem regions instead of marking them.");
     hicx::sv::add_resource_options(optional, true);
+    optional.add({"--walks"}).input({"tsv"}).help("Molecule walk table; unplaced stretches between unique segments are insertion evidence.");
     optional.add({"--chunkSize"})
         .type("int")
         .default_value(8000000)
@@ -317,6 +328,9 @@ int main(int argc, char** argv) {
         options.libraries = ns.strs("library");
     }
     options.enzyme = ns.str("assay") == "microc" ? std::string("none") : ns.str("enzyme");
+    if (ns.given("walks")) {
+        options.walks = ns.str("walks");
+    }
     if (ns.given("regions")) {
         options.regions = ns.strs("regions");
     }

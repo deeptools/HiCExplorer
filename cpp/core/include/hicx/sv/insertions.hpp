@@ -21,6 +21,12 @@
 // reported), the sequences of the event are compared with a k-mer index of the
 // library (library_index.hpp) and assembled into a consensus (consensus.hpp).
 //
+// With a molecule walk table (walk_evidence.hpp, option walks) the unplaced read stretches between
+// the unique segments of a walk are junction evidence of the kind (ii) at base pair resolution, with
+// the inserted sequence itself: a stretch between two flanks of one locus (full span) gives both
+// junctions of an insertion, a stretch next to one segment gives one junction. The junctions join the
+// clip evidence (same clustering, consensus and library search), a molecule counts once.
+//
 // The BAM must be coordinate sorted and indexed; the two mates of a pair are
 // found by read name, so the mates may be aligned independently (one record
 // per mate with the same name, without pair flags) or as a proper pair. The
@@ -44,6 +50,7 @@ struct InsertionOptions {
     std::string reference;                // indexed FASTA
     std::vector<std::string> libraries;   // FASTA files; empty: no library search
     std::string enzyme = "arima";
+    std::string walks;                    // molecule walk table (hicexplorer-walks); empty: no walk evidence
     std::vector<std::string> regions;     // samtools syntax; empty: every reference of the header
     std::int32_t kmer = 25;               // odd
     std::int32_t min_kmer_hits = 1;
@@ -105,6 +112,11 @@ struct InsertionEvent {
     std::int32_t inserted_kmers = 0;
     bool in_region = false;           // the event lies in an interval of the regions
     bool in_problem_region = false;   // the event lies in a problem region
+    // With a walk table (InsertionResult::walks):
+    std::int32_t walk_full_span = 0;    // distinct molecules whose unplaced stretch lies between flanks of this locus
+    std::int32_t walk_partial = 0;      // distinct molecules with an unplaced stretch next to one junction
+    std::int32_t walk_seq_len_max = 0;  // longest inserted sequence from a walk
+    std::int32_t walk_shared = 0;       // molecules counted at both junctions (full span), subtracted once in support
 };
 
 struct LibraryRow {
@@ -124,6 +136,7 @@ struct InsertionResult {
     std::vector<InsertionEvent> events;            // confident events (both junctions, or a library match), by chromosome name and position
     std::vector<InsertionEvent> low_confidence;    // the others (one junction or anchors only, no library sequence); empty without keep_low_confidence
     std::vector<LibraryRow> library;
+    bool walks = false;                            // a walk table was used: the tables have three more columns
     // text with a header line each; coverage_text with library_tables, the others with detail_tables:
     std::string hit_reads_text;   // one line per read with a library hit
     std::string anchors_text;     // chrom, pos (1-based), read name of the mate with a unique alignment
