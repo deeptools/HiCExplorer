@@ -931,13 +931,17 @@ double PriorLookup::operator()(const BinPair& pair) const {
             dist = derivative;
         }
     }
+    return prior_at_distance(*prior_, dist);
+}
+
+double prior_at_distance(const Prior& prior, std::int64_t dist) {
     if (dist < 0) {
-        return prior_->inter;
+        return prior.inter;
     }
-    const auto& keys = prior_->distance;
+    const auto& keys = prior.distance;
     const auto it = std::lower_bound(keys.begin(), keys.end(), dist);
     const std::size_t index = std::min<std::size_t>(static_cast<std::size_t>(it - keys.begin()), keys.size() - 1);
-    return prior_->probability[index];
+    return prior.probability[index];
 }
 
 EmResult run_em(const std::vector<MultiRead>& reads, const std::vector<BinPairCount>& unique,

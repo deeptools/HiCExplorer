@@ -56,6 +56,16 @@ struct AllocateOptions {
     std::string regions_mode = "restrict"; // restrict: only multimapping pairs with a candidate in an interval are allocated
     std::int64_t region_min_support = 0;   // > 0: a junction with a breakend in an interval needs min(minSupport, this)
     bool drop_problem_regions = false;     // multimapping pairs with a candidate in a problem region are not allocated
+    // Duplicated or inserted segments (--segments), new in HiCExplorer 4.1, see hicx/sv/segments.hpp.
+    std::string segments;                       // table of the segments and their copies
+    bool segments_from_junctions = false;       // derive the segments from the --junctions tables
+    std::int64_t segment_min_length = 1000;     // derived segments
+    std::int64_t segment_max_length = 10'000'000;
+    std::int64_t segment_site_tolerance = 1000;
+    std::string segment_allocation = "em";      // em | uniform (control: equal weights, no anchors)
+    double original_copies = 2.0;               // copies of the original locus, for the copy number estimate
+    std::int64_t segment_test_window = 500'000; // half width of the window around a site of the presence test
+    std::int64_t anchor_tolerance = 200;        // split read within this distance of a breakend and a segment edge
     unsigned int threads = 4;
 };
 

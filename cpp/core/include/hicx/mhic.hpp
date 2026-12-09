@@ -201,6 +201,10 @@ class PriorLookup {
     const Rearrangement* rearrangement_;
 };
 
+// The contact probability of a bin pair `dist` bp apart (the first prior distance that is not smaller than
+// dist); dist < 0 is an inter-chromosomal pair.
+[[nodiscard]] double prior_at_distance(const Prior& prior, std::int64_t dist);
+
 struct EmOptions {
     double threshold = 0.5;      // posterior above this counts as a selection (-t)
     int max_iterations = 500;

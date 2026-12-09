@@ -1,0 +1,6 @@
+chrom1	pos1	side1	chrom2	pos2	side2	type	support_dedup	support_reads	gap	partners1	partners2
+chrA	4000000	L	chrA	1000000	R	intrachromosomal	20	24	0	1	1
+chrA	1200000	L	chrA	4000000	R	intrachromosomal	18	21	0	1	1
+chrB	2000000	L	chrA	1200000	L	interchromosomal	12	14	0	1	1
+chrB	2000000	R	chrA	1000000	R	interchromosomal	11	13	0	1	1
+chrA	6000000	L	chrB	5000000	L	interchromosomal	2	2	0	1	1

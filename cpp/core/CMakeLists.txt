@@ -179,6 +179,7 @@ add_library(hicx4core
     src/sv/walk.cpp
     src/mhic.cpp
     src/sv/allocate.cpp
+    src/sv/segments.cpp
     src/math/smoothing_spline.cpp
     src/sv/walk_table.cpp
     src/sv/molecule_walks.cpp

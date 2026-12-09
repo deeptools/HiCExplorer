@@ -17,6 +17,12 @@ usage: hicAllocateMultimappers --samFiles MATE1 MATE2 --outFilePrefix OUTFILEPRE
                                [--candidates {all,bestScore}] [--scoreTolerance SCORETOLERANCE]
                                [--allocatedMapq ALLOCATEDMAPQ] [--unallocatedMapq UNALLOCATEDMAPQ]
                                [--mhicDirectory MHICDIRECTORY]
+                               [--segments SEGMENTS] [--segmentsFromJunctions]
+                               [--segmentMinLength SEGMENTMINLENGTH] [--segmentMaxLength SEGMENTMAXLENGTH]
+                               [--segmentSiteTolerance SEGMENTSITETOLERANCE]
+                               [--segmentAllocation {em,uniform}]
+                               [--originalCopies ORIGINALCOPIES] [--segmentTestWindow SEGMENTTESTWINDOW]
+                               [--anchorTolerance ANCHORTOLERANCE]
                                [--regionsFile REGIONSFILE [REGIONSFILE ...]]
                                [--resources RESOURCES [RESOURCES ...]]
                                [--problemFile PROBLEMFILE [PROBLEMFILE ...]]
@@ -26,7 +32,7 @@ usage: hicAllocateMultimappers --samFiles MATE1 MATE2 --outFilePrefix OUTFILEPRE
                                [--threads THREADS] [--help] [--version]
 ```
 
-Hi-C reads that map to several places, in repeats and segmental duplications, are lost to most pipelines: their mapping quality is 0 and they are filtered. In a library of 100 bp reads about one pair in ten has one unique mate and one mate with alternative hits. `hicAllocateMultimappers` gives such a pair to one of its candidate positions when the data support it, with the generative model of Zheng, Ay and Keles (eLife 2019, [mHi-C](https://github.com/yezhengSTAT/mHiC), MIT licence). The tool is a C++ implementation of steps 4 to 6 of mHi-C; the original is the oracle the tables and posteriors are checked against. With junction tables of [hicFindJunctions](hicFindJunctions.md) the prior is computed on the rearranged genome.
+Hi-C reads that map to several places, in repeats and segmental duplications, are lost to most pipelines: their mapping quality is 0 and they are filtered. In a library of 100 bp reads about one pair in ten has one unique mate and one mate with alternative hits. `hicAllocateMultimappers` gives such a pair to one of its candidate positions when the data support it, with the generative model of Zheng, Ay and Keles (eLife 2019, [mHi-C](https://github.com/yezhengSTAT/mHiC), MIT licence). The tool is a C++ implementation of steps 4 to 6 of mHi-C; the original is the oracle the tables and posteriors are checked against. With junction tables of [hicFindJunctions](hicFindJunctions.md) the prior is computed on the rearranged genome. With `--segments` (new in HiCExplorer 4.1) the same prior allocates the read pairs of a duplicated or inserted segment, which map uniquely, to the copy of the segment they come from (see Duplicated or inserted segments).
 
 ## Use with hicBuildMatrix
 
@@ -89,6 +95,28 @@ The options are those of the other structural variant tools (specification `docs
 - With intervals `.allocations.tsv` gets the column `in_region` (1 or 0) after the 12 columns of the table; with problem regions the column `in_problem_region` follows. `PREFIX.summary.tsv` counts `region_intervals`, `problem_intervals`, `pairs_multi_outside_regions`, `pairs_multi_problem_region` and `multi_pairs_left_out_of_em`. One line for every resource file goes to the standard error stream.
 - With `--walks` the multimapping segments of a walk follow the same rules as the multimapping pairs: a segment without a candidate in an interval has the status `outside_regions` in `PREFIX.walk_allocations.tsv` (restrict mode), and one with a candidate in a problem region the status `problem_region` with `--dropProblemRegions`.
 - Sequence resources and `--classify` are not used by this tool (it works on the alignments of the aligner) and are an error; `--species` is accepted and has no effect.
+
+## Duplicated or inserted segments
+
+`--segments`, `--segmentsFromJunctions` and the options that go with them are new in HiCExplorer 4.1. The pairs of the segments are uniquely mapped and are not limited by intervals or problem regions (see Search modes and resources), which decide only which multimapping pairs and walk segments are allocated.
+
+A segment of the reference that the sample carries at several places, at its original locus and at one or more insertion sites (a dispersed insertion such as the 7 Mb piece of chromosome 9 in the KMT2A intron of MOLM-13, a tandem duplication, an amplicon unit), is not multimapping in the sense above. Its reads map uniquely to the one reference copy, but in the cell each read pair with a mate in the segment comes from one of k copies. For one pair this stays uncertain. Pooled over thousands of pairs it is not: the other mate of a pair from a copy lies near the site of the copy on the derivative chromosome, and the share of the pairs that do so is the share of that copy among the copies of the segment. The mode estimates this share per copy (and from it the copy number of each site), moves the contacts of an inserted copy to its derivative position, so that the contacts across the insertion site show in the matrix, and tests whether a segment sits at a site at all, as a second line of evidence beside split reads.
+
+**Input.** `--segments` takes a table (TSV) with one line per copy site: `segment`, `chrom`, `start`, `end` (the segment; start 0-based, end exclusive), `siteChrom`, `sitePos` (0-based; the copy is inserted before this base), `orientation` (`+`, or `-` for an inserted reverse complement) and an optional `label`. Lines with the same segment name are the sites of one segment; the original locus is always a copy and need not be listed. The table is the input because the insertion site and orientation are properties of the sample that a user can read from the junction calls, from long reads or from a karyotype, and because a site that is only suspected can be tested (see below). `--segmentsFromJunctions` derives the table from the junction tables given with `--junctions` (with `--minSupport`): two junctions that join the two sides of one site (the breakends are at most `--segmentSiteTolerance` bp apart, a target site duplication or a small deletion) to the two ends of one stretch of `--segmentMinLength` to `--segmentMaxLength` bp are an insertion, forward when the left side of the site joins the start of the stretch and reverse when it joins its end; one junction that joins the right end of a stretch to its start on one chromosome, and that is not part of an insertion, is a tandem duplication (the copy follows the original). The segments used are written to `PREFIX.segments.tsv` in the format of `--segments`, so that they can be checked and edited. Junctions with a hub breakend (more than three partners) are not used, as for the distance prior above; a segment whose junctions are not called, or whose sites are in repeats, is given in the table.
+
+**Derivative chromosomes.** The reference with all copies inserted at their sites, each before its `sitePos`, is the derivative chromosome. The derivative coordinate of a reference position is the position plus the length of the copies inserted before it; a position of the segment in a copy is the site plus the length of the copies before it plus its offset in the segment (counted from the end for a reverse copy). The distance of a segment mate in a copy from the other mate is the difference of the derivative coordinates when both are on one derivative chromosome, and inter-chromosomal otherwise. This is the same distance as `--junctions`, but computed for every copy.
+
+**Candidates and EM.** A uniquely mapped pair with exactly one mate in a segment (the mate counts when the middle of its alignment lies inside) has the copies of the segment as candidates. The likelihood of a candidate is the contact probability of the prior at its derivative distance (fitted on the unique pairs outside the segments, as above; inter-chromosomal pairs use the inter-chromosomal prior). The weight of a copy is its share of the pairs of the segment. The EM starts with equal weights; it computes the posterior of a candidate as weight times likelihood, normalised over the copies, and sets the weight of a copy to the mean posterior over the pairs of the segment, until the weights change by less than 1e-9. The mean of the posteriors is the share of the contacts of the copy; the ratio of the weight of a copy to that of the original locus times `--originalCopies` (default 2) is the estimated number of copies at the site. A pair is allocated to the copy with a posterior above `--threshold`; a pair whose best posterior is lower is drawn from its posterior with a hash of the read name (reproducible), so that the matrix contains the expected share of such pairs. Pairs with both mates in the same segment have no partner outside the segment that tells the copies apart; they are drawn from the weights. Pairs with a mate in each of two segments are left in place. Pairs of which a mate is multimapping are handled as before, without regard to segments.
+
+**Anchors.** A mate that lies within `--anchorTolerance` bp (default 200) of an edge of the segment and has a supplementary alignment within the same distance of the site of a copy, on the side that the orientation of the copy joins to that edge, is a read across the junction of that copy. Its pair is assigned to the copy with posterior 1, and it counts in the weight of the copy like any other pair. The anchored pairs are the only pairs of which the copy is known; the other pairs make the weights available to the pairs that are ambiguous. `--segmentAllocation uniform` gives all copies the same weight and ignores the anchors; it is the control of the evaluation below.
+
+**Presence test.** For every site the pairs with a segment mate and a partner within `--segmentTestWindow` bp (default 500 kb) of the site are counted. The expectation is the mean of the same count in up to 20 windows of that size on the chromosome of the site that cannot hold a copy (no other site, and not the segment); if site and segment share a chromosome, only windows at 0.5 to 2 times the distance of the site from the segment are used, because the contacts of the segment decay with the distance. The p value is the upper tail of a Poisson variable with that mean (at least 0.5). The call is `present` when log10 p < -3 and the count is at least twice the expectation, `not_supported` otherwise and `no_control` when there is no control window. The test uses the partners only and is independent of the EM.
+
+**BAM output.** The mate of a pair that the EM places in a copy is written at its derivative position, expressed in the reference frame of its partner: the position is the derivative coordinate of the mate minus the length of the copies inserted before the partner. Its distance from the partner is then the derivative distance, whichever side of the insertion the partner is on. A mate in a reverse copy gets the opposite strand, the reverse complement sequence and the reversed CIGAR. The tag `YO` has the original position as for moved multimapping mates, `YP` the posterior; the mapping quality is kept. Mates of pairs at the original locus move only when copies inserted between the mate and its partner change their derivative distance. The contacts between two loci on either side of an insertion that are not in a segment are not changed. The matrix of the allocated BAM files therefore has the contacts of the copy at its insertion site; contacts of a reference allele (a sample that is heterozygous for the insertion) and of the derivative allele are not told apart, as the reads do not tell them apart.
+
+**Output tables.** `PREFIX.segments.tsv` (the segments and sites used), `PREFIX.segmentShares.tsv` (per copy: pairs of the segment, anchored pairs, pairs assigned, weight, ratio to the original locus, estimated copies, pairs near the site, expected pairs near the site, log10 p and call of the presence test) and `PREFIX.segmentPairs.tsv` (per pair with a segment mate: segment, type `allocated`, `drawn`, `anchored` or `within_segment`, copy, posterior and the posterior of every copy). The counters `segment_*` are in the summary.
+
+**Limits.** Only pairs with two uniquely mapped mates are used. A copy inserted within a few bins of the segment is hardly distinguishable from the original locus by the distances of the partners. The model has one weight per copy; a copy that exists in a part of the cells only appears as a smaller weight. The distance prior is that of the reference genome, so that a copy whose neighbourhood has a different contact density (a compartment change) is down-weighted. The tool does not know the ploidy of the original locus: `--originalCopies` converts the ratio into copies. Cross-copy contacts (the original locus and a copy of the same segment in one pair) are not candidates.
 
 ## Output
 
@@ -287,6 +315,186 @@ The per-distance tables, the allocation tables and the commands are in the evalu
 **Walks, U-937 Arima Hi-C with 75 bp reads (chr2 and chr7, first 4.0 million read pairs of the library above, truth from the 150 bp reads of the same molecules).** The first 75 bases of every mate were mapped with minibwa (`--hic -Y --xa=50`), the walks were made with `hicMoleculeWalks --outWalks` (`--minMapq 25`, Arima), and the pairs were allocated without and with `--walks`. The truth of a multimapping segment is the unique alignment (mapping quality above 24, no XA tag) of the 150 bp read that covers most of the same read stretch. A choice is correct when its alignment lies within 500 bp (10 kb) of the truth; all values are fractions, higher is better unless marked otherwise. Evaluated are the 297,754 pairs with one unique and one multimapping mate whose multimapping mate has such a truth and a candidate within 500 bp of it. The aligner's primary alignment is correct for 0.921 of them. A random candidate would be correct for 0.302 (expected). Without `--walks` 230,072 of these pairs are allocated, with `--walks` 230,222. The fraction ambiguous (lower is better) is 0.0318 and 0.0313. Of the allocated pairs 0.6218 and 0.6212 are correct within 500 bp, 0.6235 and 0.6229 within 10 kb. The remaining 58,214 pairs are duplicates of a unique contact or have no valid candidate in both runs. The chosen candidate differs between the two runs for 698 pairs. 6,870 of the evaluated pairs have further anchors (36,326 of all 651,921 pairs with one multimapping mate); the other changes come from the shared EM, in which the new items of the walk model (below) add to the contact counts. For these 6,870 pairs the fraction ambiguous falls from 0.0269 to 0.0089, and 5,583 and 5,707 pairs are allocated. The fraction correct within 500 bp of the allocated pairs is 0.744 without `--walks` and 0.718 with it. Of the pairs whose result changed, 76 go from wrong to right, 176 from right to wrong, 42 from not allocated to right and 82 from not allocated to wrong. In 6,800 of the 6,870 pairs the further anchors are pieces of the unique mate (a ligation inside the unique mate); in 70 the multimapping mate itself has a unique piece, and none of these 70 changes. `--walkAnchors adjacent` gives the same picture (699 changed pairs). The contact model alone is therefore less accurate than the alignment score for these mates, as it is without `--walks`, and the further anchors of this library do not improve it. With `--walks` the run takes 4.1 min and 4.4 GB for the 4.0 million pairs, without it 3.1 min and 2.3 GB.
 
 The new items of the walk model are the multimapping pieces of a mate that the pair model never sees. 37,387 such segments are in the walks; 12,272 have no unique segment in their molecule (`no_anchor`), 6,431 are removed in step 4 as duplicates of unique contacts or because all candidates are in one bin pair of a unique contact (`not_in_model`), 7,858 have all candidates in one bin pair, 9,584 are allocated by the EM and 1,242 stay ambiguous. 20,033 have a truth; of these 12,196 are allocated and 565 stay ambiguous (fraction ambiguous 0.028, lower is better). Of the allocated segments 0.656 are correct within 500 bp (0.658 within 10 kb); of all segments with a truth, 0.400 are correct within 500 bp. The primary placement of the aligner is correct for 0.259 of the segments with a truth. Without `--walks` none of these segments is allocated. The tables of the evaluation (`results_walks.tsv`, `results_walksadj.tsv`) and the scripts are in `/mnt/processed/wolffjoa/walks_dev/multimap_eval/` of the development machine.
+
+## Evaluation of the segments
+
+*Simulation.* The reads of MOLM-13 Arima Hi-C (minibwa, 151 bp) in chr17:35-47 Mb, 2.3 million pairs, are the template. A segment S = chr17:40.0 Mb + L (L = 50 kb, 200 kb, 1 Mb) is inserted at one, two or three additional sites (chr17:36.5 Mb forward, 38.5 Mb reverse, 45.0 Mb forward; for the 1 Mb segment with three sites the third is at 43.0 Mb, because a copy at 45.0 Mb would lie behind the window), with the framework of the in-silico structural variant simulations of the discarded reads work: the derivative chromosome is built, and with the allele fraction 0.5 or 0.25 a pair is re-read from it at its coordinates, so that the reads of a copy have the sequence of S and the reads across the junction of a copy are split reads. The other pairs are written unchanged. The read name carries no truth; the truth is a table with the copy of every mate (a read that overlaps a copy by at least 20 bases belongs to the copy). The libraries are mapped and given to `hicAllocateMultimappers --segments` with the table of the true sites; the arms are *no allocation* (every pair stays at the original locus, which is also what `--junctions` without `--segments` does: of 2.31 million records without an XA tag, none changed), *uniform split* (`--segmentAllocation uniform`), *EM without anchors* (`--anchorTolerance 0`) and *EM with anchors*. The prior is a fixed prior fitted on one library (`--priorFile`), because the spline fit of the tool fails on a library that covers only a window of 12 Mb (the fit was flat beyond 400 kb in one library and aborted with "all spline values are zero" in another); a genome-wide library does not have this problem.
+
+The share of the contacts of each copy is estimated with a mean absolute error of 0.019 (median 0.014, largest 0.049) over all 54 copies. The first table gives the true share and the weight of the EM (true / estimated) of every copy. The share is that of the pairs with exactly one mate in the segment, so that it is not the allele fraction; the original locus has the largest share because it is present on both alleles.
+
+| segment | extra sites | allele fraction | original | site 1 | site 2 | site 3 |
+|---|---|---|---|---|---|---|
+| 50 kb | 1 | 0.250 | 0.835 / 0.842 | 0.165 / 0.158 |  |  |
+| 50 kb | 1 | 0.500 | 0.712 / 0.717 | 0.288 / 0.283 |  |  |
+| 50 kb | 2 | 0.250 | 0.669 / 0.681 | 0.129 / 0.112 | 0.202 / 0.208 |  |
+| 50 kb | 2 | 0.500 | 0.507 / 0.517 | 0.191 / 0.170 | 0.301 / 0.313 |  |
+| 50 kb | 3 | 0.250 | 0.637 / 0.658 | 0.122 / 0.107 | 0.193 / 0.199 | 0.048 / 0.037 |
+| 50 kb | 3 | 0.500 | 0.471 / 0.488 | 0.178 / 0.159 | 0.280 / 0.293 | 0.071 / 0.060 |
+| 200 kb | 1 | 0.250 | 0.864 / 0.877 | 0.136 / 0.123 |  |  |
+| 200 kb | 1 | 0.500 | 0.762 / 0.779 | 0.238 / 0.221 |  |  |
+| 200 kb | 2 | 0.250 | 0.723 / 0.757 | 0.113 / 0.099 | 0.164 / 0.144 |  |
+| 200 kb | 2 | 0.500 | 0.565 / 0.609 | 0.175 / 0.156 | 0.261 / 0.235 |  |
+| 200 kb | 3 | 0.250 | 0.661 / 0.700 | 0.103 / 0.092 | 0.149 / 0.132 | 0.087 / 0.076 |
+| 200 kb | 3 | 0.500 | 0.492 / 0.538 | 0.152 / 0.138 | 0.227 / 0.207 | 0.129 / 0.117 |
+| 1000 kb | 1 | 0.250 | 0.832 / 0.833 | 0.168 / 0.167 |  |  |
+| 1000 kb | 1 | 0.500 | 0.709 / 0.717 | 0.291 / 0.283 |  |  |
+| 1000 kb | 2 | 0.250 | 0.656 / 0.607 | 0.134 / 0.138 | 0.210 / 0.255 |  |
+| 1000 kb | 2 | 0.500 | 0.470 / 0.429 | 0.208 / 0.203 | 0.322 / 0.368 |  |
+| 1000 kb | 3 | 0.250 | 0.606 / 0.566 | 0.124 / 0.132 | 0.193 / 0.238 | 0.077 / 0.064 |
+| 1000 kb | 3 | 0.500 | 0.415 / 0.387 | 0.184 / 0.187 | 0.286 / 0.332 | 0.115 / 0.095 |
+
+Higher is not better here: the closer the two numbers, the better. Pairs without a junction read are placed in the copy they come from with an accuracy of 0.887 on average (0.80 to 0.96), against 0.644 for no allocation and 0.365 for the uniform split; the anchors change nothing in this measure (they are 3 to 26 pairs per library, all assigned to the correct copy, and the weights are the same to the third decimal). Of the pairs without a junction read, 29 to 88 percent have a posterior above 0.9, and these are placed correctly in 96 to 99 percent.
+
+| segment | extra sites | allele fraction | pairs | no allocation | uniform split | EM without anchors | EM with anchors | EM, posterior > 0.9 | fraction posterior > 0.9 |
+|---|---|---|---|---|---|---|---|---|---|
+| 50 kb | 1 | 0.250 | 10385 | 0.835 | 0.511 | 0.963 | 0.963 | 0.989 | 0.786 |
+| 50 kb | 1 | 0.500 | 11850 | 0.713 | 0.511 | 0.954 | 0.954 | 0.983 | 0.880 |
+| 50 kb | 2 | 0.250 | 13266 | 0.669 | 0.341 | 0.903 | 0.903 | 0.980 | 0.572 |
+| 50 kb | 2 | 0.500 | 17761 | 0.508 | 0.343 | 0.904 | 0.904 | 0.969 | 0.426 |
+| 50 kb | 3 | 0.250 | 13926 | 0.638 | 0.256 | 0.898 | 0.898 | 0.978 | 0.542 |
+| 50 kb | 3 | 0.500 | 19115 | 0.472 | 0.255 | 0.899 | 0.899 | 0.967 | 0.395 |
+| 200 kb | 1 | 0.250 | 30905 | 0.865 | 0.503 | 0.957 | 0.957 | 0.988 | 0.815 |
+| 200 kb | 1 | 0.500 | 35028 | 0.762 | 0.502 | 0.946 | 0.946 | 0.978 | 0.818 |
+| 200 kb | 2 | 0.250 | 36973 | 0.723 | 0.337 | 0.872 | 0.872 | 0.972 | 0.633 |
+| 200 kb | 2 | 0.500 | 47439 | 0.565 | 0.336 | 0.860 | 0.860 | 0.968 | 0.480 |
+| 200 kb | 3 | 0.250 | 40461 | 0.661 | 0.253 | 0.867 | 0.867 | 0.970 | 0.571 |
+| 200 kb | 3 | 0.500 | 54400 | 0.492 | 0.253 | 0.859 | 0.859 | 0.966 | 0.481 |
+| 1000 kb | 1 | 0.250 | 61361 | 0.832 | 0.500 | 0.922 | 0.922 | 0.974 | 0.736 |
+| 1000 kb | 1 | 0.500 | 71174 | 0.709 | 0.499 | 0.903 | 0.903 | 0.959 | 0.750 |
+| 1000 kb | 2 | 0.250 | 73437 | 0.657 | 0.334 | 0.824 | 0.824 | 0.980 | 0.459 |
+| 1000 kb | 2 | 0.500 | 95215 | 0.470 | 0.334 | 0.829 | 0.829 | 0.972 | 0.348 |
+| 1000 kb | 3 | 0.250 | 79426 | 0.606 | 0.250 | 0.800 | 0.800 | 0.975 | 0.396 |
+| 1000 kb | 3 | 0.500 | 107237 | 0.415 | 0.249 | 0.798 | 0.798 | 0.966 | 0.289 |
+
+Accuracy: higher is better; the first four columns are the fraction of the pairs with a mate in the segment (anchored pairs excluded) that are placed in the copy they come from.
+
+The matrix is compared with the matrix that the true copies give in the same frame (every mate in the segment placed at the derivative position of its true copy, in the reference frame of its partner), at 25 kb. Around the copy blocks (the site plus or minus the length of the segment, with a partner within 1.5 Mb) the mean absolute log2 ratio is 0.18 for EM, against 0.24 for the uniform split and 0.37 for no allocation, and EM is closer than no allocation in all 18 libraries. At the original locus the uniform split is worse than no allocation (0.94 against 0.46, since it moves pairs that belong there), and EM is closer than no allocation in all libraries (0.37).
+
+| segment | extra sites | allele fraction | copy blocks: no allocation | copy blocks: uniform split | copy blocks: EM without anchors | copy blocks: EM with anchors | original: no allocation | original: uniform split | original: EM without anchors | original: EM with anchors |
+|---|---|---|---|---|---|---|---|---|---|---|
+| 50 kb | 1 | 0.250 | 0.180 | 0.123 | 0.105 | 0.105 | 0.042 | 0.738 | 0.042 | 0.042 |
+| 50 kb | 1 | 0.500 | 0.323 | 0.157 | 0.125 | 0.125 | 0.089 | 0.704 | 0.089 | 0.089 |
+| 50 kb | 2 | 0.250 | 0.225 | 0.187 | 0.165 | 0.165 | 0.448 | 1.082 | 0.443 | 0.443 |
+| 50 kb | 2 | 0.500 | 0.373 | 0.234 | 0.207 | 0.206 | 0.716 | 1.015 | 0.573 | 0.573 |
+| 50 kb | 3 | 0.250 | 0.190 | 0.162 | 0.140 | 0.140 | 0.467 | 1.277 | 0.447 | 0.447 |
+| 50 kb | 3 | 0.500 | 0.325 | 0.235 | 0.186 | 0.186 | 0.751 | 1.164 | 0.596 | 0.596 |
+| 200 kb | 1 | 0.250 | 0.187 | 0.123 | 0.112 | 0.112 | 0.067 | 0.783 | 0.060 | 0.060 |
+| 200 kb | 1 | 0.500 | 0.342 | 0.173 | 0.129 | 0.129 | 0.136 | 0.726 | 0.122 | 0.122 |
+| 200 kb | 2 | 0.250 | 0.261 | 0.196 | 0.181 | 0.182 | 0.530 | 1.025 | 0.505 | 0.505 |
+| 200 kb | 2 | 0.500 | 0.444 | 0.278 | 0.225 | 0.225 | 0.861 | 1.062 | 0.664 | 0.664 |
+| 200 kb | 3 | 0.250 | 0.248 | 0.192 | 0.165 | 0.165 | 0.562 | 1.199 | 0.529 | 0.529 |
+| 200 kb | 3 | 0.500 | 0.417 | 0.292 | 0.218 | 0.218 | 0.915 | 1.169 | 0.706 | 0.706 |
+| 1000 kb | 1 | 0.250 | 0.379 | 0.246 | 0.162 | 0.162 | 0.167 | 0.664 | 0.121 | 0.121 |
+| 1000 kb | 1 | 0.500 | 0.663 | 0.288 | 0.171 | 0.171 | 0.299 | 0.563 | 0.199 | 0.199 |
+| 1000 kb | 2 | 0.250 | 0.422 | 0.306 | 0.232 | 0.232 | 0.373 | 0.982 | 0.313 | 0.313 |
+| 1000 kb | 2 | 0.500 | 0.713 | 0.379 | 0.258 | 0.258 | 0.584 | 0.820 | 0.404 | 0.404 |
+| 1000 kb | 3 | 0.250 | 0.381 | 0.297 | 0.235 | 0.235 | 0.497 | 1.088 | 0.357 | 0.357 |
+| 1000 kb | 3 | 0.500 | 0.650 | 0.405 | 0.284 | 0.284 | 0.782 | 0.878 | 0.480 | 0.480 |
+
+Lower is better (0 equals the matrix of the true copies).
+
+The Pearson correlation to the true matrix per genomic distance (higher is better), for three extra sites and allele fraction 0.5; the grids of all libraries are in the evaluation directory of the run (`segments_eval/tables`). The correlation at the distance of the segment length of the 1 Mb segment is low for every arm (the pairs that join the far end of the segment with the flank), which the allocation does not repair.
+
+| segment | arm | 50 kb | 100 kb | 200 kb | 400 kb | 1000 kb | 2000 kb |
+|---|---|---|---|---|---|---|---|
+| 50 kb | no allocation | 0.969 | 0.970 | 0.991 | 0.990 | 0.997 | 0.708 |
+| 200 kb | no allocation | 0.907 | 0.858 | 0.865 | 0.992 | 0.972 | 0.296 |
+| 1000 kb | no allocation | 0.691 | 0.647 | 0.697 | 0.578 | 0.717 | 0.996 |
+| 50 kb | uniform split | 0.975 | 0.975 | 0.993 | 0.995 | 0.999 | 0.210 |
+| 200 kb | uniform split | 0.978 | 0.929 | 0.888 | 0.993 | 0.993 | 0.366 |
+| 1000 kb | uniform split | 0.962 | 0.904 | 0.897 | 0.820 | 0.733 | 0.982 |
+| 50 kb | EM with anchors | 0.999 | 0.998 | 0.998 | 0.998 | 0.997 | 0.954 |
+| 200 kb | EM with anchors | 0.988 | 0.987 | 0.964 | 0.997 | 0.977 | 0.929 |
+| 1000 kb | EM with anchors | 0.962 | 0.950 | 0.957 | 0.924 | 0.750 | 0.997 |
+
+The presence test accepts 33 of the 36 sites that are in the sample and rejects all 18 decoy sites (a site where no pair comes from). The three sites that it does not accept are the second site (38.5 Mb) of the 1 Mb segment, 1.5 Mb from the segment, where the contacts of the segment with the neighbourhood do not exceed twice those of the control windows at the same distance. A table with a false site changes the derivative frame of all pairs behind it: the decoy gets a weight below 0.0001 in every library, and the weights of the true sites differ by at most 0.013 from those of the runs without it.
+
+| segment | extra sites | allele fraction | site | truth | log10 p | call | pairs near site | expected near site |
+|---|---|---|---|---|---|---|---|---|
+| 50 kb | 1 | 0.25 | site 1 | present in the sample | -300.00 | present | 1467.00 | 93.00 |
+| 50 kb | 1 | 0.25 | decoy | absent | 0.00 | not_supported | 147.00 | 302.00 |
+| 50 kb | 1 | 0.50 | site 1 | present in the sample | -300.00 | present | 2813.00 | 118.67 |
+| 50 kb | 1 | 0.50 | decoy | absent | 0.00 | not_supported | 141.00 | 349.00 |
+| 50 kb | 2 | 0.25 | site 1 | present in the sample | -300.00 | present | 1501.00 | 108.22 |
+| 50 kb | 2 | 0.25 | site 2 | present in the sample | -300.00 | present | 2737.00 | 314.67 |
+| 50 kb | 2 | 0.25 | decoy | absent | -0.00 | not_supported | 151.00 | 251.50 |
+| 50 kb | 2 | 0.50 | site 1 | present in the sample | -300.00 | present | 2877.00 | 150.78 |
+| 50 kb | 2 | 0.50 | site 2 | present in the sample | -300.00 | present | 4978.00 | 398.33 |
+| 50 kb | 2 | 0.50 | decoy | absent | 0.00 | not_supported | 157.00 | 359.00 |
+| 50 kb | 3 | 0.25 | site 1 | present in the sample | -300.00 | present | 1503.00 | 136.71 |
+| 50 kb | 3 | 0.25 | site 2 | present in the sample | -300.00 | present | 2743.00 | 322.33 |
+| 50 kb | 3 | 0.25 | site 3 | present in the sample | -300.00 | present | 580.00 | 65.50 |
+| 50 kb | 3 | 0.25 | decoy | absent | -0.00 | not_supported | 161.00 | 261.50 |
+| 50 kb | 3 | 0.50 | site 1 | present in the sample | -300.00 | present | 2881.00 | 199.71 |
+| 50 kb | 3 | 0.50 | site 2 | present in the sample | -300.00 | present | 4994.00 | 416.67 |
+| 50 kb | 3 | 0.50 | site 3 | present in the sample | -300.00 | present | 1129.00 | 99.33 |
+| 50 kb | 3 | 0.50 | decoy | absent | 0.00 | not_supported | 177.00 | 375.50 |
+| 200 kb | 1 | 0.25 | site 1 | present in the sample | -300.00 | present | 3400.00 | 302.78 |
+| 200 kb | 1 | 0.25 | decoy | absent | 0.00 | not_supported | 565.00 | 942.33 |
+| 200 kb | 1 | 0.50 | site 1 | present in the sample | -300.00 | present | 6383.00 | 381.67 |
+| 200 kb | 1 | 0.50 | decoy | absent | 0.00 | not_supported | 606.00 | 1047.00 |
+| 200 kb | 2 | 0.25 | site 1 | present in the sample | -300.00 | present | 3500.00 | 374.56 |
+| 200 kb | 2 | 0.25 | site 2 | present in the sample | -300.00 | present | 5564.00 | 1158.33 |
+| 200 kb | 2 | 0.25 | decoy | absent | -0.00 | not_supported | 650.00 | 845.50 |
+| 200 kb | 2 | 0.50 | site 1 | present in the sample | -300.00 | present | 6604.00 | 521.33 |
+| 200 kb | 2 | 0.50 | site 2 | present in the sample | -300.00 | present | 9752.00 | 1436.67 |
+| 200 kb | 2 | 0.50 | decoy | absent | 0.00 | not_supported | 765.00 | 1215.50 |
+| 200 kb | 3 | 0.25 | site 1 | present in the sample | -300.00 | present | 3539.00 | 475.14 |
+| 200 kb | 3 | 0.25 | site 2 | present in the sample | -300.00 | present | 5589.00 | 1225.67 |
+| 200 kb | 3 | 0.25 | site 3 | present in the sample | -300.00 | present | 3050.00 | 219.75 |
+| 200 kb | 3 | 0.25 | decoy | absent | -0.00 | not_supported | 716.00 | 870.00 |
+| 200 kb | 3 | 0.50 | site 1 | present in the sample | -300.00 | present | 6685.00 | 687.14 |
+| 200 kb | 3 | 0.50 | site 2 | present in the sample | -300.00 | present | 9814.00 | 1572.67 |
+| 200 kb | 3 | 0.50 | site 3 | present in the sample | -300.00 | present | 5955.00 | 327.08 |
+| 200 kb | 3 | 0.50 | decoy | absent | 0.00 | not_supported | 911.00 | 1263.00 |
+| 1000 kb | 1 | 0.25 | site 1 | present in the sample | -300.00 | present | 7830.00 | 1198.77 |
+| 1000 kb | 1 | 0.25 | decoy | absent | 0.00 | not_supported | 4656.00 | 6334.75 |
+| 1000 kb | 1 | 0.50 | site 1 | present in the sample | -300.00 | present | 14371.00 | 1337.23 |
+| 1000 kb | 1 | 0.50 | decoy | absent | 0.00 | not_supported | 5392.00 | 7226.25 |
+| 1000 kb | 2 | 0.25 | site 1 | present in the sample | -300.00 | present | 8301.00 | 1127.92 |
+| 1000 kb | 2 | 0.25 | site 2 | present in the sample | -300.00 | not_supported | 14552.00 | 7881.83 |
+| 1000 kb | 2 | 0.25 | decoy | absent | 0.00 | not_supported | 3186.00 | 7856.33 |
+| 1000 kb | 2 | 0.50 | site 1 | present in the sample | -300.00 | present | 15268.00 | 1503.17 |
+| 1000 kb | 2 | 0.50 | site 2 | present in the sample | -300.00 | present | 24219.00 | 8597.83 |
+| 1000 kb | 2 | 0.50 | decoy | absent | 0.00 | not_supported | 2439.00 | 10072.67 |
+| 1000 kb | 3 | 0.25 | site 1 | present in the sample | -300.00 | present | 8491.00 | 1031.70 |
+| 1000 kb | 3 | 0.25 | site 2 | present in the sample | -229.81 | not_supported | 14731.00 | 11140.50 |
+| 1000 kb | 3 | 0.25 | site 3 | present in the sample | -300.00 | present | 6507.00 | 2455.50 |
+| 1000 kb | 3 | 0.25 | decoy | absent | 0.00 | not_supported | 3408.00 | 11571.00 |
+| 1000 kb | 3 | 0.50 | site 1 | present in the sample | -300.00 | present | 15651.00 | 1536.80 |
+| 1000 kb | 3 | 0.50 | site 2 | present in the sample | -300.00 | not_supported | 24588.00 | 12467.50 |
+| 1000 kb | 3 | 0.50 | site 3 | present in the sample | -300.00 | present | 11061.00 | 3762.25 |
+| 1000 kb | 3 | 0.50 | decoy | absent | 0.00 | not_supported | 2897.00 | 15074.50 |
+
+log10 p: lower is stronger evidence for the site; `call` present needs log10 p < -3 and twice the expected number of pairs.
+
+*Real libraries.* Two cell lines with a known duplicated or inserted segment, public Hi-C: MOLM-13 (Arima, untreated control) with the insertion ins(11;9), the 7.0 Mb segment chr9:13.39-20.41 Mb in the KMT2A intron at chr11:118.36 Mb, inserted as reverse complement, and K562 (MboI, ENCODE) with the amplified segment chr9:133.61-134.16 Mb (the ABL1 side of the BCR-ABL1 fusion, 548 kb) joined to chr22:23.63 Mb. All pairs of chr9 and chr11 (MOLM-13, 46.6 million pairs) or of chr9 and chr22 (K562, 22.3 million pairs) were taken from the library, so that the partners of every copy are complete for its chromosome, and the tool was run with the table of the segment (`--originalCopies 2`). The segment table of MOLM-13 is also what `--segmentsFromJunctions` derives from the junction table of [hicFindJunctions](hicFindJunctions.md) (`--minSupport 5`): the two junctions chr11:118,358,442 - chr9:20,412,830 and chr11:118,358,291 - chr9:13,392,526 give the segment, the site and the reverse orientation, and the weights equal those of the table to the fourth decimal. For K562 only one of the two junctions of the amplicon unit joins a segment end to a site (the other end of the segment joins chromosome 13), so that no insertion is derived and the table is given.
+
+| library | arm | copy | pairs of the segment | anchored | weight | ratio to the original locus | estimated copies | pairs near the site | expected near the site | log10 p | call |
+|---|---|---|---|---|---|---|---|---|---|---|---|
+| MOLM-13 | EM | original chr9 | 362,236 | 0 | 0.479 | 1 | 2 | | | | |
+| MOLM-13 | EM | chr11:118,358,366 (-) | 362,236 | 6 | 0.521 | 1.089 | 2.18 | 21,649 | 3,894 | < -300 | present |
+| MOLM-13 | uniform split | original chr9 / site | 362,236 | 0 | 0.5 / 0.5 | 1 | 2 | 21,649 | 3,894 | < -300 | present |
+| K562 | EM | original chr9 | 329,757 | 0 | 0.229 | 1 | 2 | | | | |
+| K562 | EM | chr22:23,632,741 (+) | 329,757 | 26 | 0.771 | 3.374 | 6.75 | 135,247 | 4,933 | < -300 | present |
+| K562 | uniform split | original chr9 / site | 329,757 | 0 | 0.5 / 0.5 | 1 | 2 | 135,247 | 4,933 | < -300 | present |
+
+The weight is the share of the contacts of the segment (higher is not better; there is no truth). Estimated copies is `--originalCopies` times the ratio. The anchors do not change the weights in either library (6 and 26 pairs of 362,236 and 329,757).
+
+The share of MOLM-13 is 0.52, a half: the segment is inserted into chromosome 11 and, in an insertion, lost from the chromosome 9 it came from, so that the sample has one original locus and one copy, and the share of the copy is one half. The coverage of the segment in the library is 1.1 to 1.2 times that of the chromosome 9 around it, which is a total of two copies, not three; a share of one third (one copy at KMT2A and two at the original locus) is not what the pairs show. With `--originalCopies 1` the estimate is 1.09 copies. In K562 the amplicon has 3.4 times as many contacts at the site of the BCR as at the original locus; with two original copies this is 6.7 copies of the unit at the BCR in addition to the original locus, and the coverage of chr9:133.6-134.1 Mb is about 6 times that of its neighbourhood. The estimate depends on the number of copies of the original locus, which the tool does not know, and on the density of the contacts around the site relative to that around the original locus (in K562 the chr22 side of the unit is amplified as well, so that its neighbourhood is rich in contacts).
+
+The tool moved 719,540 mates (MOLM-13) and 545,762 mates (K562) to the derivative position. The matrices from the allocated BAM files (`hicBuildMatrix`, 25, 50 and 100 kb) have the contacts of the segment at its site: in MOLM-13 the trans block of the 80 bins at the end of the segment against the 80 bins around the site has 12,120 contacts at 25 kb in the reference matrix and 652 in the matrix of the allocated BAM files (the contacts of the segment end with chr11:118.0-118.4 Mb move into the cis part of chr11), in K562 the block of the 80 bins at the start of the segment against the site has 153,054 and 18,567. The second table compares the cis contacts around the site and the trans block before and after.
+
+| library | bin size (kb) | cis contacts of the 80 x 80 bins around the site, reference | allocated | contacts of the trans block (80 bins of the segment against the 80 bins around the site), reference | allocated |
+|---|---|---|---|---|---|
+| MOLM-13 | 25 | 385,560 | 457,548 | 12,120 | 652 |
+| MOLM-13 | 50 | 744,840 | 903,227 | 17,808 | 1,019 |
+| MOLM-13 | 100 | 1,383,128 | 1,694,962 | 43,345 | 2,539 |
+| K562 | 25 | 1,085,369 | 1,737,518 | 153,054 | 18,567 |
+| K562 | 50 | 1,888,261 | 2,818,349 | 176,718 | 26,443 |
+| K562 | 100 | 3,228,913 | 4,597,926 | 203,827 | 38,710 |
+
+The tandem segments that `--segmentsFromJunctions` derives from the junction tables of the two lines besides these (1 to 7 kb duplications of repeats and germline polymorphisms, one junction each) have a copy next to the original locus; their weights are not identifiable (the distances of the partners are the same for both copies), so that their ratio is arbitrary and the presence test has no control window. They are removed with `--segmentMinLength` or by a higher `--minSupport`.
 
 ## Agreement with mHi-C
 
