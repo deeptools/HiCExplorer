@@ -1,0 +1,7 @@
+#molecules=10 edges=40
+chrom1	pos1	side1	chrom2	pos2	side2	type	support_dedup	support_reads	gap	partners1	partners2	id	multiway
+chr3	100002	L	chr1	999998	R	x	9	9	0	1	1	J1	0
+chr1	3000003	R	chr1	1000797	L	x	8	8	0	1	1	J2	0
+chr1	3000500	L	chr2	50001	R	x	7	7	0	1	1	J3	0
+chr6	9000	R	chr1	1000790	L	x	6	6	0	1	1	J4	0
+chr9	500000	L	chr9	900000	R	x	5	5	0	1	1	J5	0

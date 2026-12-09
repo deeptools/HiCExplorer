@@ -1,0 +1,3 @@
+outer_A	segment	segment_len	outer_B	class	support_A	support_B	rr	ctrl	enrich	expected	evidence	molecules	median_bp_between
+chr3:100000L	chr1:1000000-1000800	800	chr1:3000000R	templated_insertion	9	8	NA	NA	NA	NA	molecules	3	800
+chr1:1000800L	chr1:3000000-3000500	500	chr2:50000R	templated_insertion	8	7	NA	NA	NA	NA	molecules	2	500

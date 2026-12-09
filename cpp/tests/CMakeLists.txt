@@ -263,6 +263,12 @@ add_test(NAME hicChainStructuralVariants_resources_cli
          COMMAND ${HICX_BASH} "${CMAKE_CURRENT_SOURCE_DIR}/cli/hicChainStructuralVariants_resources_cli.sh"
                  $<TARGET_FILE:hicChainStructuralVariants> "${CMAKE_CURRENT_SOURCE_DIR}/fixtures/sv_haplo")
 
+# hicChainStructuralVariants molecule evidence (--junctionPairs, --walks): synthetic chain with a decoy junction,
+# thread determinism and the byte-identical output without the new options.
+add_test(NAME hicChainStructuralVariants_molecules_cli
+         COMMAND ${HICX_BASH} "${CMAKE_CURRENT_SOURCE_DIR}/cli/hicChainStructuralVariants_molecules_cli.sh"
+                 $<TARGET_FILE:hicChainStructuralVariants> "${CMAKE_CURRENT_SOURCE_DIR}/fixtures")
+
 # hicMatrixQC (no Python counterpart): the report and the table on the shared
 # test matrices, and the round trip with hicBuildMatrix' QC statistics, checked
 # here rather than through cpp/scripts/equiv.py.
