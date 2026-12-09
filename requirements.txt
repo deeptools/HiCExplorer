@@ -1,4 +1,4 @@
-python >= 3.10
+python >=3.11,<3.13
 numpy >= 1.19
 scipy >= 1.10
 matplotlib-base >= 3.6

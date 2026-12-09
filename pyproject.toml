@@ -8,7 +8,7 @@ dynamic = ["version"]
 description = "Set of programs to process, analyze and visualize Hi-C data"
 readme = "README.rst"
 license = {file = "LICENSE"}
-requires-python = ">=3.10"
+requires-python = ">=3.11,<3.13"
 authors = [{name = "Joachim Wolff, Leily Rabbani, Bjoern Gruening, Vivek Bhardwaj, Fidel Ramírez", email = "deeptools@googlegroups.com"}]
 classifiers = [
     "Intended Audience :: Science/Research",
