@@ -66,6 +66,7 @@ add_executable(hicx_tests
     test_sv_region_search.cpp
     test_sv_modes.cpp
     test_segments.cpp
+    test_porec_matrix.cpp
     test_python_api_core.cpp
     test_api_aggregate.cpp
     test_api_loops_correct.cpp
@@ -100,7 +101,8 @@ target_compile_definitions(hicx_tests PRIVATE
     HICX_NUMPY_ORACLE_DIR="${CMAKE_CURRENT_SOURCE_DIR}/fixtures/numpy_oracle"
     HICX_SKLEARN_FIXTURE_DIR="${CMAKE_CURRENT_SOURCE_DIR}/fixtures/sklearn"
     HICX_CPYTHON_FIXTURE_DIR="${CMAKE_CURRENT_SOURCE_DIR}/fixtures/cpython"
-    HICX_MULTIMAP_FIXTURE_DIR="${CMAKE_CURRENT_SOURCE_DIR}/fixtures/sv_multimap")
+    HICX_MULTIMAP_FIXTURE_DIR="${CMAKE_CURRENT_SOURCE_DIR}/fixtures/sv_multimap"
+    HICX_POREC_FIXTURE_DIR="${CMAKE_CURRENT_SOURCE_DIR}/fixtures/porec_matrix")
 
 # Real matrices from the Python test suite, used by the reader tests.
 target_compile_definitions(hicx_tests PRIVATE
@@ -180,6 +182,15 @@ add_test(NAME hicMoleculeWalks_cli
 add_test(NAME hicMoleculeWalks_walks_cli
          COMMAND ${HICX_BASH} "${CMAKE_CURRENT_SOURCE_DIR}/cli/hicMoleculeWalks_walks_cli.sh"
                  $<TARGET_FILE:hicMoleculeWalks> "${CMAKE_CURRENT_SOURCE_DIR}/fixtures")
+
+# hicBuildMatrixPoreC (no Python counterpart): the pixel columns and the multi-way
+# extension of a synthetic HiPore-C table equal the values of fixtures/porec_matrix/oracle.py,
+# the output does not depend on the threads, and the pairs file is sorted.
+add_test(NAME hicBuildMatrixPoreC_cli
+         COMMAND ${HICX_BASH} "${CMAKE_CURRENT_SOURCE_DIR}/cli/hicBuildMatrixPoreC_cli.sh"
+                 $<TARGET_FILE:hicBuildMatrixPoreC> "${CMAKE_CURRENT_SOURCE_DIR}/fixtures/porec_matrix"
+                 "${HICX_DEPS_ROOT}")
+set_tests_properties(hicBuildMatrixPoreC_cli PROPERTIES DEPENDS hicInfo)
 
 # hicFindSmallVariants (no Python counterpart): its output equals the tables the
 # prototype call_small_indels.py wrote for the same synthetic library.
@@ -432,6 +443,11 @@ add_test(NAME hicAggregateContacts_no_plot
 # Test-only generator of the synthetic balanced coolers of hicMatrixStructuralVariants (sv_fixture.hpp).
 add_executable(sv_fixture_gen sv_fixture_gen.cpp)
 target_link_libraries(sv_fixture_gen PRIVATE hicx::core hicx_compile_options)
+
+# Not a HiCExplorer tool: a command line over the read API of the multi-way
+# extension (hicx/multiway.hpp), for the validation of hicBuildMatrixPoreC.
+add_executable(multiway_query multiway_query.cpp)
+target_link_libraries(multiway_query PRIVATE hicx::core hicx_compile_options)
 
 # Not a HiCExplorer tool: the smallest driver that exercises the tier 0 file
 # layer end to end, used by cpp/scripts/equiv.py against its Python twin

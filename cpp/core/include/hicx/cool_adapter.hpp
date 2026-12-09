@@ -310,6 +310,36 @@ struct CountPixel {
 void write_count_cool(const std::string& path, const std::vector<CutInterval>& bins,
                       const std::vector<CountPixel>& pixels);
 
+// A pixel value column of write_cool_pixels: the name and the dtype of the file
+// ("int32", "int64", "float32" or "float64").
+struct PixelColumnSpec {
+    std::string name;
+    std::string dtype;
+};
+
+// A block of pixels in storage order: upper triangle, ascending bin1 and, within
+// bin1, ascending bin2; values[k] is the column columns[k] of the call.
+struct PixelColumnChunk {
+    std::vector<std::int32_t> bin1;
+    std::vector<std::int32_t> bin2;
+    std::vector<std::vector<double>> values;
+};
+
+// A cool whose pixel table has more value columns than "count" (cooler's
+// create_cooler with `columns`): the standard groups (chroms, bins, pixels,
+// indexes) are the ones every cooler tool reads, the further columns are
+// ordinary pixel columns. `next` fills the next block and returns false at the
+// end; the first column is the one called "count" by the readers of the matrix
+// layer. `weights` (one per bin) is written as the bin column "weight" when
+// given. mode "w" creates the file, "a" adds the cooler (a group of an mcool, or
+// the root) to an existing file and keeps what else it holds. Provenance as in
+// write_cool.
+void write_cool_pixels(const std::string& uri, const std::vector<CutInterval>& bins,
+                       const std::vector<PixelColumnSpec>& columns,
+                       const std::function<bool(PixelColumnChunk&)>& next,
+                       const CoolSaveOptions& options = CoolSaveOptions(), const std::string& mode = "w",
+                       const std::vector<double>* weights = nullptr);
+
 }  // namespace hicx
 
 #endif  // HICX_COOL_ADAPTER_HPP

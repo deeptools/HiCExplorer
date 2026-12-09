@@ -46,6 +46,7 @@ set(HICX_TOOLS
     hicAllocateMultimappers
     hicPrepareVariantBam
     hicMoleculeWalks
+    hicBuildMatrixPoreC
     hicMergeLoops
     hicNormalize
     hicQuickQC

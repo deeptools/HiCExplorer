@@ -103,6 +103,9 @@ hicexplorer.hicBuildMatrixMicroC	def	main(args=None)	4	C++-backed (runs/reads th
 hicexplorer.hicAllocateMultimappers	module		13		cpp/tools/hicAllocateMultimappers.cpp
 hicexplorer.hicAllocateMultimappers	def	parse_arguments(args=None)	4	C++-backed (runs/reads the executable)	
 hicexplorer.hicAllocateMultimappers	def	main(args=None)	4	C++-backed (runs/reads the executable)	
+hicexplorer.hicBuildMatrixPoreC	module		13		cpp/tools/hicBuildMatrixPoreC.cpp
+hicexplorer.hicBuildMatrixPoreC	def	parse_arguments(args=None)	4	C++-backed (runs/reads the executable)	
+hicexplorer.hicBuildMatrixPoreC	def	main(args=None)	4	C++-backed (runs/reads the executable)	
 hicexplorer.hicChainStructuralVariants	module		13		cpp/tools/hicChainStructuralVariants.cpp
 hicexplorer.hicChainStructuralVariants	def	parse_arguments(args=None)	4	C++-backed (runs/reads the executable)	
 hicexplorer.hicChainStructuralVariants	def	main(args=None)	4	C++-backed (runs/reads the executable)	

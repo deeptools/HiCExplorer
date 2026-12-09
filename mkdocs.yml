@@ -52,6 +52,7 @@ nav:
           - hicAllocateMultimappers: tools/hicAllocateMultimappers.md
           - hicBuildMatrix: tools/hicBuildMatrix.md
           - hicBuildMatrixMicroC: tools/hicBuildMatrixMicroC.md
+          - hicBuildMatrixPoreC: tools/hicBuildMatrixPoreC.md
           - hicSumMatrices: tools/hicSumMatrices.md
           - hicMergeMatrixBins: tools/hicMergeMatrixBins.md
           - hicCorrectMatrix: tools/hicCorrectMatrix.md
