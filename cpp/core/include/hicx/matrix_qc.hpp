@@ -37,6 +37,8 @@
 
 #include "hicx/cool_adapter.hpp"
 #include "hicx/json_lite.hpp"
+#include "hicx/random_ligation.hpp"
+#include "hicx/random_ligation_qc.hpp"
 
 namespace hicx::matrixqc {
 
@@ -68,6 +70,17 @@ struct Options {
     unsigned threads = 4;
     // The bin column of the balancing weights.
     std::string weight_column = "weight";
+
+    // The random-ligation panel (hicx/random_ligation_qc.hpp). phi is
+    // estimated once per file, from the pixels summed into bins of
+    // rl_bin_size, at the finest resolution of the file that divides it.
+    bool random_ligation = true;
+    std::string protocol = "any";
+    std::int64_t rl_bin_size = 1'000'000;
+    std::int64_t rl_estimation_bin_size = 5'000'000;
+    // Chromosomes of the estimate; empty: the autosomes and X.
+    std::vector<std::string> rl_chromosomes;
+    random_ligation::QcThresholds rl_thresholds;
 };
 
 // Bins of a fixed-size matrix: chromosome c holds the bins
@@ -239,6 +252,21 @@ struct MatrixStats {
     TransTable trans_table;
     CheapChecks checks;
     std::optional<ReadQc> read_qc;
+
+    // The random-ligation panel; empty when it was switched off.
+    std::optional<random_ligation::QcPanel> rl_panel;
+};
+
+// The random-ligation estimate of a file (one per file, shared by its
+// resolutions).
+struct RandomLigationInfo {
+    bool estimated = false;
+    std::string note;                  // why there is no estimate
+    std::int64_t source_resolution = 0;  // the resolution the pixels were read at
+    std::int64_t bin_size = 0;           // the bins they were summed into
+    random_ligation::Estimate estimate;
+    int balancing_iterations = 0;
+    bool balancing_converged = false;
 };
 
 struct MapResolution {
@@ -259,6 +287,7 @@ struct FileStats {
     bool multires = false;
     std::vector<MatrixStats> matrices;  // one per resolution of an mcool
     MapResolution map_resolution;
+    RandomLigationInfo rl_info;
 };
 
 // --- computation --------------------------------------------------------------
@@ -304,6 +333,20 @@ enum class ChromosomeClass { Autosome, X, Y, M, Other };
 [[nodiscard]] FileStats analyse_file(const std::string& path, const std::string& label,
                                      const std::vector<std::int64_t>& resolutions,
                                      const Options& options);
+
+// phi of a fixed-size matrix: its pixels summed into bins of
+// options.rl_bin_size on the chromosomes of options.rl_chromosomes (default
+// the autosomes and X), balanced, and the trans intercept of
+// hicx/random_ligation.hpp. Needs a bin size that divides rl_bin_size.
+[[nodiscard]] RandomLigationInfo estimate_random_ligation(const Layout& layout,
+                                                          const PixelSource& source,
+                                                          const Options& options);
+
+// The panel of one matrix: the read-level counts of the metadata when
+// present, otherwise the matrix statistics, and the file's estimate.
+[[nodiscard]] random_ligation::QcPanel random_ligation_panel(const MatrixStats& stats,
+                                                             const RandomLigationInfo& info,
+                                                             const Options& options);
 
 // The map resolution from the ladder steps; steps are ordered by bin size.
 [[nodiscard]] MapResolution pick_map_resolution(std::string method, std::vector<LadderStep> steps);

@@ -296,5 +296,16 @@
             "kind": "cpp_only_tool",
             "reason": "No Python counterpart: figures and a PDF report of structural variants (HiCExplorer 4.2 candidate), checked by cpp/tests/test_plot_sv.cpp. tool_specs.py checks the structure of its spec only."
         }
+    ],
+    "hicCorrectRandomLigation": [
+        {
+            "where": "",
+            "dest": "",
+            "fields": [
+                "tool"
+            ],
+            "kind": "cpp_only_tool",
+            "reason": "No Python counterpart: estimates and removes the random-ligation floor of a contact matrix (new in 4.1), checked by cpp/tests/test_random_ligation.cpp and cpp/tests/cli/hicCorrectRandomLigation_cli.sh, validated in prototypes/random_ligation/REGISTRY.md. tool_specs.py checks the structure of its spec only."
+        }
     ]
 }

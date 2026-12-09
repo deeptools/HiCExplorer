@@ -136,6 +136,9 @@ hicexplorer.hicCorrectMatrix	method	MAD.mad_to_value(self, mad)	10	C++-backed (h
 hicexplorer.hicCorrectMatrix	def	plot_total_contact_dist(hic_ma, args)	91	pure Python	cpp/core/include/hicx/correct_api.hpp;cpp/python/src/api/hicCorrectMatrix.cpp;cpp/tools/hicCorrectMatrix.cpp
 hicexplorer.hicCorrectMatrix	def	filter_by_zscore(hic_ma, lower_threshold, upper_threshold, perchr=False)	7	C++-backed (hicexplorer._hicx)	
 hicexplorer.hicCorrectMatrix	def	main(args=None)	4	C++-backed (runs/reads the executable)	
+hicexplorer.hicCorrectRandomLigation	module		13		cpp/tools/hicCorrectRandomLigation.cpp
+hicexplorer.hicCorrectRandomLigation	def	parse_arguments(args=None)	4	C++-backed (runs/reads the executable)	
+hicexplorer.hicCorrectRandomLigation	def	main(args=None)	4	C++-backed (runs/reads the executable)	
 hicexplorer.hicCorrelate	module		118		cpp/tools/hicCorrelate.cpp
 hicexplorer.hicCorrelate	def	parse_arguments(args=None)	4	C++-backed (runs/reads the executable)	
 hicexplorer.hicCorrelate	def	plot_correlation(corr_matrix, labels, plot_filename, vmax=None, vmin=None, colormap='Reds', pPlotNumbers=None)	60	pure Python	cpp/core/include/hicx/correlate_api.hpp;cpp/python/src/api/hicCorrelate.cpp;cpp/tools/hicCorrelate.cpp

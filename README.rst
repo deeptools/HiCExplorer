@@ -60,6 +60,8 @@ New in version 4:
   with replicates.
 - **Quality control**: ``hicMatrixQC`` reports on finished cool and mcool matrices, and ``hicCorrelate`` computes
   the reproducibility measures SCC, GenomeDISCO, HiC-Spector, QuASAR-Rep and ENT3C.
+- **Random ligation** (4.1): ``hicCorrectRandomLigation`` estimates the fraction of contacts from random ligation
+  and removes it, and ``hicMatrixQC`` and ``hicQuickQC`` compare it with public libraries of the same protocol.
 - **Formats**: ``hicConvertFormat`` reads .hic files of versions 6 to 9 and writes versions 8 and 9, and
   ``hicBuildMatrix`` reads the 4DN .pairs format.
 

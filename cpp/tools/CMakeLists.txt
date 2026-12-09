@@ -142,6 +142,11 @@ target_link_libraries(chicExportData PRIVATE hicx::core hicx::bigwig hicx_compil
 add_executable(hicCompartmentalization hicCompartmentalization.cpp)
 target_link_libraries(hicCompartmentalization PRIVATE hicx::core hicx_compile_options)
 
+# hicCorrectRandomLigation (new in HiCExplorer 4) keeps its model in libhicx4
+# (hicx/random_ligation.hpp).
+add_executable(hicCorrectRandomLigation hicCorrectRandomLigation.cpp)
+target_link_libraries(hicCorrectRandomLigation PRIVATE hicx::core hicx_compile_options)
+
 # The `hicexplorer` command (the tool list of list_tools.py). Its table of
 # tools and descriptions is generated at build time by HicxToolList.cmake from
 # every executable above (its own --help-json) and from the Python drivers of

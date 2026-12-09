@@ -41,6 +41,8 @@ add_executable(hicx_tests
     test_tad_contacts.cpp
     test_find_tads.cpp
     test_compartmentalization.cpp
+    test_random_ligation.cpp
+    test_random_ligation_qc.cpp
     test_quick_qc.cpp
     test_chic.cpp
     test_chicago.cpp
@@ -295,6 +297,11 @@ add_test(NAME hicMatrixStructuralVariants_cli
 add_test(NAME hicMatrixStructuralVariants_resources_cli
          COMMAND ${HICX_BASH} "${CMAKE_CURRENT_SOURCE_DIR}/cli/hicMatrixStructuralVariants_resources_cli.sh"
                  $<TARGET_FILE:hicMatrixStructuralVariants> $<TARGET_FILE:sv_fixture_gen>)
+
+# hicCorrectRandomLigation (no Python counterpart, new in 4.1).
+add_test(NAME hicCorrectRandomLigation_cli
+         COMMAND ${HICX_BASH} "${CMAKE_CURRENT_SOURCE_DIR}/cli/hicCorrectRandomLigation_cli.sh"
+                 $<TARGET_FILE:hicCorrectRandomLigation> $<TARGET_FILE:hicBuildMatrix> "${HICX_TEST_DATA}")
 
 # hicDetectStripes against Stripenn's own output on a small synthetic cooler.
 add_test(NAME hicDetectStripes_oracle
