@@ -137,6 +137,24 @@ expect "--regionMinSupport 20 admits the two junctions with a breakend in the in
 expect "a junction without a breakend in an interval keeps --minSupport" grep -q '^junctions_used	0$' "$work/junc_far.out"
 expect "--regionMinSupport above the support of the junctions admits none" grep -q '^junctions_used	0$' "$work/junc_high.out"
 
+# --walks with intervals: a multimapping segment of a walk (candidates chrA 3.0 Mb and 1.1 Mb) follows restrict
+gzip -dc "$fixtures/lib.walks.tsv.gz" | awk -F'\t' -v OFS='\t' '
+    /^#/ { print; next }
+    {
+        print
+        if ($2 == "r369|chrA:1972263|chrA:2948758" && $4 == "m2") {
+            print $1, $2, 2, "m2", "multi", "chrA", 3008758, 3008808, "+", 0, 50, 0, "chrA,+1108759,50M,0;", "-", ".", "."
+        }
+    }' > "$work/segment.walks.tsv"
+printf 'chrA\t1000000\t1200000\n' > "$work/copy.bed"
+prior=(--priorFile "$fixtures/oracle_prior.tsv")
+run seg_out "${prior[@]}" --walks "$work/segment.walks.tsv" --regionsFile "$work/chrC.bed"
+run seg_in "${prior[@]}" --walks "$work/segment.walks.tsv" --regionsFile "$work/copy.bed"
+expect "walks and restrict: a segment without a candidate in the intervals is outside_regions" \
+    bash -c "grep -q '^369.r369|chrA:1972263|chrA:2948758.2.outside_regions' '$work/seg_out.walk_allocations.tsv'"
+expect "walks and restrict: a segment with a candidate in an interval is allocated" \
+    bash -c "grep -q '^369.r369|chrA:1972263|chrA:2948758.2.allocated' '$work/seg_in.walk_allocations.tsv'"
+
 # 5. failures
 expect "--regionMinSupport without intervals fails" bash -c "! '$tool' ${common[*]} -o '$work/x' --noBam --regionMinSupport 2 2> '$work/e1.txt' && grep -q 'needs intervals' '$work/e1.txt'"
 expect "--dropProblemRegions without problem regions fails" bash -c "! '$tool' ${common[*]} -o '$work/x' --noBam --dropProblemRegions 2> '$work/e2.txt' && grep -q 'needs problem regions' '$work/e2.txt'"

@@ -26,7 +26,7 @@
 namespace hicx::sv {
 
 struct AllocateOptions {
-    std::string mate1;
+    std::string mate1;                     // empty with walks of a long-read source
     std::string mate2;
     std::string out_prefix;
     std::int64_t bin_size = 10000;
@@ -48,6 +48,8 @@ struct AllocateOptions {
     bool best_score_candidates = false;    // --candidates bestScore
     std::int32_t score_tolerance = 0;      // --scoreTolerance
     std::int32_t unallocated_mapq = -1;  // >= 0: MAPQ of the multimapping mates of pairs that are not allocated; -1: unchanged
+    std::string walks;                     // molecule walk table (hicexplorer-walks): all unique segments of a molecule anchor
+    bool walk_adjacent_anchors = false;    // with walks: only the nearest unique segment on each side in the walk anchors a segment
     std::string mhic_dir;                  // when not empty: the files of the mHi-C pipeline (validPairs, step 4)
     // Search modes and resources (docs/sv_resources_spec.md, section 6).
     SelectionRequest selection;            // --regionsFile, --problemFile, --resources, --resourceDir

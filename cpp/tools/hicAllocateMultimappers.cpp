@@ -28,7 +28,8 @@ const char* const kUsageHead =
     "                               [--priorMaxDistance PRIORMAXDISTANCE] [--biasFile BIASFILE]\n"
     "                               [--priorFile PRIORFILE]\n"
     "                               [--junctions JUNCTIONS [JUNCTIONS ...]] [--minSupport MINSUPPORT]\n"
-    "                               [--derivativeWindow DERIVATIVEWINDOW] [--noBam]\n"
+    "                               [--derivativeWindow DERIVATIVEWINDOW] [--walks WALKS]\n"
+    "                               [--walkAnchors {all,adjacent}] [--noBam]\n"
     "                               [--candidates {all,bestScore}] [--scoreTolerance SCORETOLERANCE]\n"
     "                               [--allocatedMapq ALLOCATEDMAPQ] [--unallocatedMapq UNALLOCATEDMAPQ]\n"
     "                               [--mhicDirectory MHICDIRECTORY]\n";
@@ -97,6 +98,14 @@ const char* const kHelpHead =
     "                        Junctions with fewer deduplicated molecules are not used. (Default: 3).\n"
     "  --derivativeWindow DERIVATIVEWINDOW\n"
     "                        Reach of a breakend on its retained side in bp. (Default: 2000000).\n"
+    "  --walks WALKS         Molecule walk table (format hicexplorer-walks, as written by\n"
+    "                        hicMoleculeWalks --outWalks, optionally gzip). All unique\n"
+    "                        segments of a molecule are anchors of its multimapping\n"
+    "                        segments, see below.\n"
+    "  --walkAnchors {all,adjacent}\n"
+    "                        With --walks: all unique segments of the molecule anchor a\n"
+    "                        segment (default), or only the nearest unique segment on each\n"
+    "                        side in the walk.\n"
     "  --noBam               Do not write the BAM files.\n"
     "  --candidates {all,bestScore}\n"
     "                        Candidate positions of a multimapping mate. all: the primary alignment and every\n"
@@ -135,6 +144,13 @@ const char* const kHelpTail =
     "(kind, valid candidates, bin pairs, status, allocated bin pair, posterior and the\n"
     "candidate of each mate: 0 the primary alignment, i the i-th XA hit).\n"
     "\n"
+    "With --walks the prior of a candidate of a multimapping segment is the product of the\n"
+    "contact probabilities (prior, unique counts and EM as above) between the candidate and every\n"
+    "unique segment of the same molecule; with one unique segment (the mate of a read pair) this\n"
+    "is the model above. Multimapping segments that are not the primary alignment of a mate\n"
+    "(for example the 3' piece of a mate after a ligation) are allocated for the first time; they\n"
+    "are listed in PREFIX.walk_allocations.tsv. The BAM files change as without --walks.\n"
+    "\n"
     "Search modes: with intervals (--regionsFile or region resources) only the multimapping\n"
     "pairs that have a valid candidate position in an interval are allocated (status\n"
     "outside_regions for the others; the unique contacts and the prior always use every\n"
@@ -160,7 +176,7 @@ int main(int argc, char** argv) {
     parser.set_usage(usage).set_help(help_text).set_version_string(hicx::kVersion);
 
     cli::ArgumentGroup& required = parser.group("Required arguments");
-    required.add({"--samFiles", "-s"}).required().nargs("2").input({"bam"}).help("The two per-mate BAM files.");
+    required.add({"--samFiles", "-s"}).nargs("2").input({"bam"}).help("The two per-mate BAM files.");
     required.add({"--outFilePrefix", "-o"}).required().help("Prefix of the output files.");
 
     cli::ArgumentGroup& optional = parser.group("Optional arguments");
@@ -181,6 +197,9 @@ int main(int argc, char** argv) {
     optional.add({"--noBam"}).action(cli::Action::StoreTrue).help("Do not write the BAM files.");
     optional.add({"--candidates"}).choices({"all", "bestScore"}).default_value("all").help("Candidate positions of a multimapping mate.");
     optional.add({"--scoreTolerance"}).type("int").default_value(0).help("Score difference to the best alignment accepted by --candidates bestScore.");
+    optional.add({"--walks"}).input({"tsv"}).help("Molecule walk table (hicMoleculeWalks --outWalks).");
+    optional.add({"--walkAnchors"}).choices({"all", "adjacent"}).default_value("all")
+        .help("Anchors of a segment: all unique segments of its molecule, or the nearest one on each side.");
     optional.add({"--allocatedMapq"}).type("int").default_value(30).help("MAPQ of an allocated multimapping mate.");
     optional.add({"--unallocatedMapq"}).type("int").default_value(-1).help("MAPQ of the multimapping mates of unallocated pairs.");
     optional.add({"--mhicDirectory"}).help("Directory for the files of the mHi-C pipeline.");
@@ -198,9 +217,18 @@ int main(int argc, char** argv) {
 
     const cli::Namespace ns = parser.parse(argc, argv);
     hicx::sv::AllocateOptions options;
-    const std::vector<std::string> sam = ns.strs("samFiles");
-    options.mate1 = sam.at(0);
-    options.mate2 = sam.at(1);
+    if (ns.given("samFiles")) {
+        const std::vector<std::string> sam = ns.strs("samFiles");
+        options.mate1 = sam.at(0);
+        options.mate2 = sam.at(1);
+    } else if (!ns.given("walks")) {
+        std::fprintf(stderr, "hicAllocateMultimappers: error: the following arguments are required: --samFiles/-s\n");
+        return 2;
+    }
+    if (ns.given("walks")) {
+        options.walks = ns.str("walks");
+    }
+    options.walk_adjacent_anchors = ns.str("walkAnchors") == "adjacent";
     options.out_prefix = ns.str("outFilePrefix");
     options.bin_size = ns.integer("binSize");
     if (ns.given("minDistance")) {

@@ -366,7 +366,7 @@ Tables build_tables(const TableInput& in) {
     });
     for (const Flat& f : multi_rows) {
         if (out.multi.empty() || out.multi.back().read != f.read) {
-            out.multi.push_back(MultiRead{f.read, {}});
+            out.multi.push_back(MultiRead{f.read, {}, {}});
         }
         out.multi.back().pairs.push_back(f.bins);
     }
@@ -956,6 +956,11 @@ EmResult run_em(const std::vector<MultiRead>& reads, const std::vector<BinPairCo
             for (const BinPair& p : r.pairs) {
                 seen.emplace(pair_key_text(p, names), p);
             }
+            for (const std::vector<BinPair>& list : r.extra) {
+                for (const BinPair& p : list) {
+                    seen.emplace(pair_key_text(p, names), p);
+                }
+            }
         }
         distinct.assign(seen.begin(), seen.end());
         std::sort(distinct.begin(), distinct.end(), [](const auto& a, const auto& b) { return a.first < b.first; });
@@ -1022,6 +1027,95 @@ EmResult run_em(const std::vector<MultiRead>& reads, const std::vector<BinPairCo
         }
     }
     result.total_read_number = total_read_number;
+
+    // Reads with further anchors (hicAllocateMultimappers --walks). The weight of a candidate is the product of
+    // the pi of its bin pairs; the responsibility goes to every one of them. With one bin pair per candidate this
+    // is the iteration below.
+    bool has_extra = false;
+    for (const MultiRead& r : reads) {
+        for (const std::vector<BinPair>& list : r.extra) {
+            has_extra = has_extra || !list.empty();
+        }
+    }
+    if (has_extra) {
+        std::vector<std::uint64_t> ex_offset(z_pair.size() + 1, 0);
+        std::vector<std::uint32_t> ex_pair;
+        std::vector<double> multiplicity(z_pair.size(), 1.0);
+        for (std::size_t r = 0; r < n_reads; ++r) {
+            const MultiRead& read = reads[r];
+            for (std::uint64_t k = z_offset[r]; k < z_offset[r + 1]; ++k) {
+                std::size_t rows_of_slot = 0;
+                bool first = true;
+                for (std::size_t j = 0; j < read.pairs.size(); ++j) {
+                    if (pair_index.at(pair_key_text(read.pairs[j], names)) != z_pair[k]) {
+                        continue;
+                    }
+                    ++rows_of_slot;
+                    if (first && j < read.extra.size()) {
+                        for (const BinPair& e : read.extra[j]) {
+                            ex_pair.push_back(pair_index.at(pair_key_text(e, names)));
+                        }
+                    }
+                    first = false;
+                }
+                multiplicity[k] = static_cast<double>(rows_of_slot);
+                ex_offset[k + 1] = ex_pair.size();
+            }
+        }
+        std::vector<double> prob(z_pair.size(), 0.0);
+        std::vector<double> weight(z_pair.size(), 0.0);
+        std::vector<double> next(n_pairs, 0.0);
+        for (int iter = 0; iter < opt.max_iterations; ++iter) {
+            std::int64_t selection_change = 0;
+            std::fill(next.begin(), next.end(), 0.0);
+            for (std::size_t r = 0; r < n_reads; ++r) {
+                double sum = 0.0;
+                for (std::uint64_t k = z_offset[r]; k < z_offset[r + 1]; ++k) {
+                    double w = pi[z_pair[k]];
+                    for (std::uint64_t e = ex_offset[k]; e < ex_offset[k + 1]; ++e) {
+                        w *= pi[ex_pair[e]];
+                    }
+                    weight[k] = w;
+                    sum += w;
+                }
+                for (std::uint64_t k = z_offset[r]; k < z_offset[r + 1]; ++k) {
+                    const double p = weight[k] / sum;
+                    if ((prob[k] - opt.threshold) * (p - opt.threshold) < 0) {
+                        ++selection_change;
+                    }
+                    prob[k] = p;
+                    const double share = p * multiplicity[k];
+                    next[z_pair[k]] += share;
+                    for (std::uint64_t e = ex_offset[k]; e < ex_offset[k + 1]; ++e) {
+                        next[ex_pair[e]] += share;
+                    }
+                }
+            }
+            double diff = 0.0;
+            for (std::size_t i = 0; i < n_pairs; ++i) {
+                const double updated =
+                    next[i] + static_cast<double>(uni_count[i]) + static_cast<double>(total_read_number) * prior_p[i];
+                diff += (pi[i] - updated) * (pi[i] - updated);
+                next[i] = updated;
+            }
+            pi.swap(next);
+            result.iterations = iter + 1;
+            result.last_difference = std::sqrt(diff);
+            result.last_selection_changes = selection_change;
+            if (std::sqrt(diff) < opt.diff_threshold && selection_change < opt.selection_change) {
+                break;
+            }
+        }
+        result.keys.resize(n_reads);
+        result.posterior.resize(n_reads);
+        for (std::size_t r = 0; r < n_reads; ++r) {
+            for (std::uint64_t k = z_offset[r]; k < z_offset[r + 1]; ++k) {
+                result.keys[r].push_back(distinct[z_pair[k]].second);
+                result.posterior[r].push_back(prob[k]);
+            }
+        }
+        return result;
+    }
 
     std::vector<double> align_prob(z_pair.size(), 0.0);
     std::vector<double> sum_pi(n_reads, 0.0);

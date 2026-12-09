@@ -1,0 +1,7 @@
+#format=hicexplorer-walks version=1 source=porec enzyme=NlaIII minMapq=20
+#molecule_id	read_name	seg_index	part	status	chrom	start	end	strand	query_start	query_end	mapq	alt	edge_next	junction_next	seq
+0	p0	0	read	unique	chrA	1000000	1000500	+	0	500	60	.	~	.	.
+0	p0	1	read	multi	chrA	2000000	2000400	-	500	900	3	.	~	.	.
+0	p0	2	read	unique	chrB	3000000	3000500	+	900	1400	60	.	-	.	.
+1	p1	0	read	unique	chrA	1500000	1500500	+	0	500	60	.	~	.	.
+1	p1	1	read	multi	chrC	2500000	2500400	+	500	900	2	.	-	.	.
