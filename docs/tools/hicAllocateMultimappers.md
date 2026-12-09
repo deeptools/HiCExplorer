@@ -1,6 +1,6 @@
 # hicAllocateMultimappers
 
-Adds multimapping Hi-C read pairs to the contact matrix. The pairs have a mate with alternative alignments, as in repeats and segmental duplications; the tool allocates each to one of its candidate positions with the model of mHi-C, on the reference genome or on the rearranged genome of called junctions. It runs before [hicBuildMatrix](hicBuildMatrix.md). New in HiCExplorer 4.2.
+Adds multimapping Hi-C read pairs to the contact matrix. The pairs have a mate with alternative alignments, as in repeats and segmental duplications; the tool allocates each to one of its candidate positions with the model of mHi-C, on the reference genome or on the rearranged genome of called junctions. It runs before [hicBuildMatrix](hicBuildMatrix.md). New in HiCExplorer 4.1.
 
 ```text
 usage: hicAllocateMultimappers --samFiles MATE1 MATE2 --outFilePrefix OUTFILEPREFIX

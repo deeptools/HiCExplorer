@@ -1,6 +1,6 @@
 # hicFindJunctions
 
-Finds genomic junctions, the candidate breakpoints of structural variants, in the split reads of a Hi-C library. New in HiCExplorer 4.2.
+Finds genomic junctions, the candidate breakpoints of structural variants, in the split reads of a Hi-C library. New in HiCExplorer 4.1.
 
 ```text
 usage: hicFindJunctions --bam BAM --reference REFERENCE --outFileName OUTFILENAME
@@ -33,7 +33,7 @@ A Hi-C read that spans a rearrangement is aligned in pieces, the primary alignme
 
 **Clip realignment.** With `--clipWindow N`, soft clips of at least 20 bases of reads with mapping quality of at least 20 are realigned when the clipped part has no confident `SA` piece. Short clips are often not placed by the aligner genome-wide, but they are found within a short distance of the clip point in the case of a deletion, a tandem duplication or an inversion. The clip is searched ungapped on both strands within N bases of the clip point, starting from exact seeds. Up to two mismatches are allowed for clips of up to 40 bases and 5% of the clip length above. The best placement must be unique, with at least two mismatches fewer than the second best, and a seed with more than 64 occurrences in the window (a repeat) abandons the clip. The ligation tests apply to these junctions as well.
 
-**Clustering and support.** Junctions with the same chromosomes and sides whose two positions lie within `--clusterDistance` bases of the first one are one call. PCR duplicates are collapsed: reads with the same outer mapped ends and the same junction count as one molecule. A read pair is one molecule: when both mates read the same junction (overlapping mates), it counts once (`--countMolecules pair`, the default; release 4.2.0 counted the two mates as two molecules, `--countMolecules outerEnds`). Only the `support_dedup` column and the order and filtering that follow from it change; `support_reads`, positions and all other columns are the same. The reported position is the most frequent one of the cluster. Calls with fewer than `--minSupport` molecules are dropped and the others are listed by decreasing support.
+**Clustering and support.** Junctions with the same chromosomes and sides whose two positions lie within `--clusterDistance` bases of the first one are one call. PCR duplicates are collapsed: reads with the same outer mapped ends and the same junction count as one molecule. A read pair is one molecule: when both mates read the same junction (overlapping mates), it counts once (`--countMolecules pair`, the default; the first version of the tool counted the two mates as two molecules, `--countMolecules outerEnds`). Only the `support_dedup` column and the order and filtering that follow from it change; `support_reads`, positions and all other columns are the same. The reported position is the most frequent one of the cluster. Calls with fewer than `--minSupport` molecules are dropped and the others are listed by decreasing support.
 
 ## Output
 
@@ -95,7 +95,7 @@ The columns appear after the columns of the other options. The first line lists 
 | `--keepLigation` | (`microc`) Also write the clusters classified as ligation. |
 | `--nullCurve FILE` | (`microc`) Write the null model per distance bin. |
 | `--assaySummary FILE` | (`microc`) Write the library summary (also printed on standard error). |
-| `--countMolecules {pair,outerEnds}` | (`hic`) `pair` (default): a read pair is one molecule. `outerEnds`: the outer ends of each mate alone, as in release 4.2.0. |
+| `--countMolecules {pair,outerEnds}` | (`hic`) `pair` (default): a read pair is one molecule. `outerEnds`: the outer ends of each mate alone, as in the first version of the tool. |
 | `--polyGMask {auto,on,off}` | Drop junctions with a piece of at least 20 bases of which 80 percent or more are G, or C (the poly-G tail of a two-colour sequencer read, seen on the other strand as poly-C). Such pieces map to G-rich loci and give junctions that recur in unrelated molecules. The count is `junction_polyg` in the first line. `auto` (default): on for `--assay microc`, off for `--assay hic` (so that the hic output is otherwise unchanged). |
 | `--regions REGIONS [REGIONS ...]` | Only reads that overlap these regions (`chr` or `chr:start-end`, 1-based). Default: all reference sequences of the BAM header. |
 | `--clipWindow CLIPWINDOW` | Realign soft clips within this many bases of the clip point; 0 switches the realignment off. (Default: 0). |

@@ -1,7 +1,7 @@
 // hicMoleculeWalks: multi-fragment molecule walks from Hi-C read pairs, long
 // reads or Pore-C fragment tables.
 //
-// New in HiCExplorer 4.2; there is no Python counterpart. The algorithm is
+// New in HiCExplorer 4.1; there is no Python counterpart. The algorithm is
 // caller/molecule_walks.py of the Hi-C discarded reads work (the oracle the
 // output is verified against); it lives in libhicx4core, namespace hicx::sv
 // (hicx/sv/molecule_walks.hpp, hicx/sv/walk.hpp).

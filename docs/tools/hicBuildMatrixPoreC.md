@@ -1,6 +1,6 @@
 # hicBuildMatrixPoreC
 
-Builds a contact matrix from Pore-C, HiPore-C or long-read ligation molecules and keeps the molecules in the same cool file. New in HiCExplorer 4.2.
+Builds a contact matrix from Pore-C, HiPore-C or long-read ligation molecules and keeps the molecules in the same cool file. New in HiCExplorer 4.1.
 
 ```text
 usage: hicBuildMatrixPoreC (--bam BAM | --poreCTable TABLE [TABLE ...] | --hic MATE1 MATE2)

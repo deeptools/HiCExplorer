@@ -1,6 +1,6 @@
 // hicFindSmallVariants: small indels and tandem duplications (ITDs) from Hi-C reads.
 //
-// New in HiCExplorer 4.2; there is no Python counterpart. The algorithm is
+// New in HiCExplorer 4.1; there is no Python counterpart. The algorithm is
 // call_small_indels.py of the Hi-C discarded reads work, the oracle the output is
 // verified against, and lives in libhicx4core, namespace hicx::sv
 // (hicx/sv/small_variants.hpp).
@@ -96,7 +96,7 @@ const char* const kHelp =
     "                        --assay hic: how support counts molecules. 'pair' (default): molecules\n"
     "                        with identical outer ends are PCR duplicates and a read pair whose two\n"
     "                        mates carry the event counts once. 'outerEnds': the outer ends of each\n"
-    "                        mate alone (release 4.2.0 counting). --assay microc counts pairs.\n"
+    "                        mate alone (the counting of the first version of the tool). --assay microc counts pairs.\n"
     "  --regions REGIONS [REGIONS ...]\n"
     "                        Only reads overlapping these regions (chr or\n"
     "                        chr:start-end, 1-based). Default: all reference\n"
@@ -176,7 +176,7 @@ int main(int argc, char** argv) {
     optional.add({"--countMolecules"})
         .choices({"pair", "outerEnds"})
         .default_value("pair")
-        .help("hic: count molecules by read pair (default) or by the outer ends of one mate (release 4.2.0).");
+        .help("hic: count molecules by read pair (default) or by the outer ends of one mate (the counting of the first version of the tool).");
     optional.add({"--regions"}).nargs("+").help("Only reads overlapping these regions.");
     optional.add({"--minLength"}).type("int").default_value(3).help("Smallest event in bp.");
     optional.add({"--minSupport"})

@@ -1,7 +1,7 @@
 // hicStructuralVariantHaplotype: the haplotype that carries a structural variant or small variant,
 // assigned with Hi-C read pairs.
 //
-// New in HiCExplorer 4.2; there is no Python counterpart. The algorithm is
+// New in HiCExplorer 4.1; there is no Python counterpart. The algorithm is
 // event_haplotype.py of the Hi-C discarded reads work, the oracle the output is
 // verified against, and lives in libhicx4core, namespace hicx::sv
 // (hicx/sv/event_haplotype.hpp).

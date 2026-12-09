@@ -118,7 +118,7 @@
                 "tool"
             ],
             "kind": "cpp_only_tool",
-            "reason": "No Python counterpart: new in 4.2, the small indel and tandem duplication caller of the Hi-C discarded reads work (caller/call_small_indels.py there is the oracle; the equivalence script lives in that repository, tests/equiv_cpp_small.py) and the ctest hicFindSmallVariants_cli. tool_specs.py checks the structure of its spec only."
+            "reason": "No Python counterpart: new in 4.1, the small indel and tandem duplication caller of the Hi-C discarded reads work (caller/call_small_indels.py there is the oracle; the equivalence script lives in that repository, tests/equiv_cpp_small.py) and the ctest hicFindSmallVariants_cli. tool_specs.py checks the structure of its spec only."
         }
     ],
     "hicFindInsertions": [
@@ -129,7 +129,7 @@
                 "tool"
             ],
             "kind": "cpp_only_tool",
-            "reason": "No Python counterpart: new in 4.2, the insertion and integration site finder of the Hi-C discarded reads work. Its library search is the k-mer search of scripts/transgene.py there (bbduk, k=25, no mismatches), the oracle of the equivalence script tests/equiv_cpp_insertions.py in that repository; the insertion events are new and are checked on synthetic libraries by the ctest hicFindInsertions_cli (tests/synth_insertions.py there). tool_specs.py checks the structure of its spec only."
+            "reason": "No Python counterpart: new in 4.1, the insertion and integration site finder of the Hi-C discarded reads work. Its library search is the k-mer search of scripts/transgene.py there (bbduk, k=25, no mismatches), the oracle of the equivalence script tests/equiv_cpp_insertions.py in that repository; the insertion events are new and are checked on synthetic libraries by the ctest hicFindInsertions_cli (tests/synth_insertions.py there). tool_specs.py checks the structure of its spec only."
         }
     ],
     "hicPrepareVariantBam": [
@@ -140,7 +140,7 @@
                 "tool"
             ],
             "kind": "cpp_only_tool",
-            "reason": "No Python counterpart: new in 4.2, the pairing, mate fixing, sorting and duplicate marking of the Hi-C as WGS pipeline of the Hi-C discarded reads work (prototype/hic_as_wgs_calls.sh and hic_pairs_for_calling.py there are the oracle, with samtools 1.21; the equivalence script lives in that repository, tests/equiv_cpp_small.py) and the ctest hicPrepareVariantBam_cli. tool_specs.py checks the structure of its spec only."
+            "reason": "No Python counterpart: new in 4.1, the pairing, mate fixing, sorting and duplicate marking of the Hi-C as WGS pipeline of the Hi-C discarded reads work (prototype/hic_as_wgs_calls.sh and hic_pairs_for_calling.py there are the oracle, with samtools 1.21; the equivalence script lives in that repository, tests/equiv_cpp_small.py) and the ctest hicPrepareVariantBam_cli. tool_specs.py checks the structure of its spec only."
         }
     ],
     "hicStructuralVariantHaplotype": [
@@ -151,7 +151,7 @@
                 "tool"
             ],
             "kind": "cpp_only_tool",
-            "reason": "No Python counterpart: new in 4.2, the port of caller/event_haplotype.py of the Hi-C discarded reads work (that script is the oracle; the equivalence script lives in that repository, tests/equiv_cpp_haplo.py) and the ctest hicStructuralVariantHaplotype_cli. tool_specs.py checks the structure of its spec only."
+            "reason": "No Python counterpart: new in 4.1, the port of caller/event_haplotype.py of the Hi-C discarded reads work (that script is the oracle; the equivalence script lives in that repository, tests/equiv_cpp_haplo.py) and the ctest hicStructuralVariantHaplotype_cli. tool_specs.py checks the structure of its spec only."
         }
     ],
     "hicHaplotypeContacts": [
@@ -162,7 +162,7 @@
                 "tool"
             ],
             "kind": "cpp_only_tool",
-            "reason": "No Python counterpart: new in 4.2, the port of caller/hap_contacts.py of the Hi-C discarded reads work (that script is the oracle; the equivalence script lives in that repository, tests/equiv_cpp_haplo.py) and the ctest hicHaplotypeContacts_cli. tool_specs.py checks the structure of its spec only."
+            "reason": "No Python counterpart: new in 4.1, the port of caller/hap_contacts.py of the Hi-C discarded reads work (that script is the oracle; the equivalence script lives in that repository, tests/equiv_cpp_haplo.py) and the ctest hicHaplotypeContacts_cli. tool_specs.py checks the structure of its spec only."
         }
     ],
     "hicAllocateMultimappers": [
@@ -173,7 +173,7 @@
                 "tool"
             ],
             "kind": "cpp_only_tool",
-            "reason": "No Python counterpart: new in 4.2, the C++ implementation of the allocation model of mHi-C (github.com/yezhengSTAT/mHiC, MIT licence), whose steps 4 to 6 are the oracle (ctest hicAllocateMultimappers_cli compares the tables and the posteriors with its output on a synthetic library), plus the extension with the distance along derivative chromosomes. tool_specs.py checks the structure of its spec only."
+            "reason": "No Python counterpart: new in 4.1, the C++ implementation of the allocation model of mHi-C (github.com/yezhengSTAT/mHiC, MIT licence), whose steps 4 to 6 are the oracle (ctest hicAllocateMultimappers_cli compares the tables and the posteriors with its output on a synthetic library), plus the extension with the distance along derivative chromosomes. tool_specs.py checks the structure of its spec only."
         }
     ],
     "hicChainStructuralVariants": [
@@ -184,7 +184,7 @@
                 "tool"
             ],
             "kind": "cpp_only_tool",
-            "reason": "No Python counterpart: new in 4.2, the port of caller/chain_junctions.py of the Hi-C discarded reads work (that script is the oracle; the equivalence script lives in that repository, tests/equiv_cpp_haplo.py) and the ctest hicChainStructuralVariants_cli. tool_specs.py checks the structure of its spec only."
+            "reason": "No Python counterpart: new in 4.1, the port of caller/chain_junctions.py of the Hi-C discarded reads work (that script is the oracle; the equivalence script lives in that repository, tests/equiv_cpp_haplo.py) and the ctest hicChainStructuralVariants_cli. tool_specs.py checks the structure of its spec only."
         }
     ],
     "hicFindJunctions": [
@@ -195,7 +195,7 @@
                 "tool"
             ],
             "kind": "cpp_only_tool",
-            "reason": "No Python counterpart: new in 4.2, the read level junction caller of the Hi-C discarded reads work (caller/call_junctions.py there is the oracle; the equivalence script lives in that repository, tests/equiv_cpp_junctions.py) and the ctest hicFindJunctions_cli. tool_specs.py checks the structure of its spec only."
+            "reason": "No Python counterpart: new in 4.1, the read level junction caller of the Hi-C discarded reads work (caller/call_junctions.py there is the oracle; the equivalence script lives in that repository, tests/equiv_cpp_junctions.py) and the ctest hicFindJunctions_cli. tool_specs.py checks the structure of its spec only."
         }
     ],
     "hicBuildMatrixPoreC": [
@@ -206,7 +206,7 @@
                 "tool"
             ],
             "kind": "cpp_only_tool",
-            "reason": "No Python counterpart: new in 4.2, the contact matrix of the molecule walks of hicMoleculeWalks (ctest hicBuildMatrixPoreC_cli and the unit test test_porec_matrix.cpp, values from fixtures/porec_matrix/oracle.py). tool_specs.py checks the structure of its spec only."
+            "reason": "No Python counterpart: new in 4.1, the contact matrix of the molecule walks of hicMoleculeWalks (ctest hicBuildMatrixPoreC_cli and the unit test test_porec_matrix.cpp, values from fixtures/porec_matrix/oracle.py). tool_specs.py checks the structure of its spec only."
         }
     ],
     "hicMoleculeWalks": [
@@ -217,7 +217,7 @@
                 "tool"
             ],
             "kind": "cpp_only_tool",
-            "reason": "No Python counterpart: new in 4.2, the molecule walks of the Hi-C discarded reads work (caller/molecule_walks.py there is the oracle; the equivalence script lives in that repository, tests/equiv_cpp_walks.py) and the ctest hicMoleculeWalks_cli. tool_specs.py checks the structure of its spec only."
+            "reason": "No Python counterpart: new in 4.1, the molecule walks of the Hi-C discarded reads work (caller/molecule_walks.py there is the oracle; the equivalence script lives in that repository, tests/equiv_cpp_walks.py) and the ctest hicMoleculeWalks_cli. tool_specs.py checks the structure of its spec only."
         }
     ],
     "hicArrowhead": [
@@ -294,7 +294,7 @@
                 "tool"
             ],
             "kind": "cpp_only_tool",
-            "reason": "No Python counterpart: figures and a PDF report of structural variants (HiCExplorer 4.2 candidate), checked by cpp/tests/test_plot_sv.cpp. tool_specs.py checks the structure of its spec only."
+            "reason": "No Python counterpart: figures and a PDF report of structural variants (HiCExplorer 4.1), checked by cpp/tests/test_plot_sv.cpp. tool_specs.py checks the structure of its spec only."
         }
     ],
     "hicCorrectRandomLigation": [

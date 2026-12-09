@@ -91,7 +91,7 @@ single-cell Hi-C data, where it is not guaranteed that reads from all areas of t
 
 ### Multimapping pairs
 
-Pairs with a mate of mapping quality below `--minMappingQuality` are removed, among them the pairs with a mate in a repeat or a segmental duplication. [hicAllocateMultimappers](hicAllocateMultimappers.md) allocates such pairs to one of their candidate positions and gives the allocated mates a mapping quality above the minimum, so that its BAM files can be passed to `--samFiles` of `hicBuildMatrix` and `hicBuildMatrixMicroC` in place of the original ones (New in HiCExplorer 4.2).
+Pairs with a mate of mapping quality below `--minMappingQuality` are removed, among them the pairs with a mate in a repeat or a segmental duplication. [hicAllocateMultimappers](hicAllocateMultimappers.md) allocates such pairs to one of their candidate positions and gives the allocated mates a mapping quality above the minimum, so that its BAM files can be passed to `--samFiles` of `hicBuildMatrix` and `hicBuildMatrixMicroC` in place of the original ones (New in HiCExplorer 4.1).
 
 ### Missing scaffolds or contigs in the Hi-C matrix
 

@@ -1,6 +1,6 @@
 // hicHaplotypeContacts: haplotype resolved Hi-C contacts, one cool per haplotype.
 //
-// New in HiCExplorer 4.2; there is no Python counterpart. The algorithm is
+// New in HiCExplorer 4.1; there is no Python counterpart. The algorithm is
 // hap_contacts.py of the Hi-C discarded reads work, the oracle the output is
 // verified against, and lives in libhicx4core, namespace hicx::sv
 // (hicx/sv/hap_contacts.hpp).

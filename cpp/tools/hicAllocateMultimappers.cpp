@@ -1,7 +1,7 @@
 // hicAllocateMultimappers: allocation of multimapping Hi-C read pairs by the mHi-C model,
 // on the reference genome or on the rearranged genome of called junctions.
 //
-// New in HiCExplorer 4.2; there is no Python counterpart. The model is the one of mHi-C
+// New in HiCExplorer 4.1; there is no Python counterpart. The model is the one of mHi-C
 // (Zheng, Ay, Keles, eLife 2019; github.com/yezhengSTAT/mHiC, MIT licence), reimplemented
 // in libhicx4core (hicx/mhic.hpp, hicx/sv/allocate.hpp). The original is the oracle the
 // posteriors are verified against.

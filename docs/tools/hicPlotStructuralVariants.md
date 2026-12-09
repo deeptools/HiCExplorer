@@ -1,6 +1,6 @@
 # hicPlotStructuralVariants
 
-Figures, an interactive report and complete tables of structural variants and small variants. New in HiCExplorer 4.2 (candidate).
+Figures, an interactive report and complete tables of structural variants and small variants. New in HiCExplorer 4.1.
 
 ```text
 usage: hicPlotStructuralVariants --matrix MATRIX --svs SVS --outFolder OUTFOLDER

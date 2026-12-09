@@ -48,6 +48,12 @@ hicPCA, GM12878 chr1, 100 kb                   11.1 s        4.0 s         2.8x 
 Stripe calling with ``hicDetectStripes`` gives the stripes of Stripenn on 22 GM12878 autosomes at 10 kb in 210 s
 instead of 3,015 s. The benchmarks page of the documentation gives the data, the threads and the CHiCAGO runs.
 
+HiCExplorer 4.1 (December 2026) adds tools for structural variants (``hicFindJunctions``, ``hicFindSmallVariants``,
+``hicFindInsertions``, ``hicMatrixStructuralVariants``, ``hicChainStructuralVariants``,
+``hicStructuralVariantHaplotype``, ``hicHaplotypeContacts``, ``hicPlotStructuralVariants``), for multimapping read
+pairs (``hicAllocateMultimappers``), for ligation molecules (``hicMoleculeWalks``, ``hicBuildMatrixPoreC``) and for
+random ligation (``hicCorrectRandomLigation``). The news page lists the new options.
+
 New in version 4:
 
 - **Capture Hi-C with CHiCAGO**: ``chicChicagoBackgroundModel``, ``chicChicagoScores``,
@@ -109,7 +115,7 @@ HiCExplorer runs on Linux (x86_64 and arm64) and macOS (arm64). We recommend ins
 
 ::
 
-   $ conda create --name hicexplorer -c conda-forge -c bioconda hicexplorer=4.0
+   $ conda create --name hicexplorer -c conda-forge -c bioconda hicexplorer=4.1.0
    $ conda activate hicexplorer
 
 The package contains the command-line tools and the Python API. To learn more about conda environments, see the

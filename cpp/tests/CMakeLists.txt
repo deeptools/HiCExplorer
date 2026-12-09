@@ -467,7 +467,7 @@ target_link_libraries(hicx_roundtrip PRIVATE hicx::core hicx_compile_options)
 add_executable(hicx_argparse_driver argparse_driver.cpp)
 target_link_libraries(hicx_argparse_driver PRIVATE hicx::core hicx_compile_options)
 
-# hicPlotStructuralVariants (no Python counterpart, HiCExplorer 4.2): the rectangle read of the
+# hicPlotStructuralVariants (no Python counterpart, HiCExplorer 4.1): the rectangle read of the
 # matrix layer and an end to end run on a synthetic mcool with weights. The
 # drawing step needs a Python with matplotlib 3.8 (HICX_PLOT_PYTHON).
 add_executable(test_plot_sv test_plot_sv.cpp)

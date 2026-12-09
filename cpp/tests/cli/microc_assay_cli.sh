@@ -67,7 +67,7 @@ expect "--assay hic equals the default" cmp -s "$work/h1.tsv" "$work/h2.tsv"
 expect "--assay hic counts a pair with the junction in both mates once (support_dedup 3)" bash -c \
     "awk -F'\t' '\$1==\"chrA\" && \$2==11999 && \$5==5000 && \$8==3{f=1} END{exit !f}' '$work/h1.tsv'"
 "$fj" -b "$bam" -r "$ref" --enzyme none --minSupport 2 --countMolecules outerEnds -o "$work/h3.tsv" --threads 2 2> "$work/err.txt"
-expect "--countMolecules outerEnds counts it twice (support_dedup 4, release 4.2.0)" bash -c \
+expect "--countMolecules outerEnds counts it twice (support_dedup 4, the counting of the first version of the tool)" bash -c \
     "awk -F'\t' '\$1==\"chrA\" && \$2==11999 && \$5==5000 && \$8==4{f=1} END{exit !f}' '$work/h3.tsv'"
 expect "--matrix needs --assay microc" bash -c "! '$fj' -b '$bam' -r '$ref' --matrix x.cool -o '$work/y2.tsv' 2> /dev/null"
 expect "microc-only options need --assay microc" bash -c "! '$fj' -b '$bam' -r '$ref' --assayFDR 0.05 -o '$work/y.tsv' 2> /dev/null"

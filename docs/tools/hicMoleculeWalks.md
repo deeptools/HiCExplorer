@@ -1,6 +1,6 @@
 # hicMoleculeWalks
 
-Reconstructs the multi-fragment walk of every ligation molecule from Hi-C read pairs, long reads or Pore-C fragment tables, and calls genomic junctions and their contacts from the walks. New in HiCExplorer 4.2.
+Reconstructs the multi-fragment walk of every ligation molecule from Hi-C read pairs, long reads or Pore-C fragment tables, and calls genomic junctions and their contacts from the walks. New in HiCExplorer 4.1.
 
 ```text
 usage: hicMoleculeWalks (--hic MATE1 MATE2 | --bam BAM | --poreCTable TABLE [TABLE ...])

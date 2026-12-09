@@ -1,7 +1,7 @@
 // hicBuildMatrixPoreC: a contact matrix from Pore-C, HiPore-C or long-read
 // ligation molecules, with the molecules kept in the same cool file.
 //
-// New in HiCExplorer 4.2; there is no Python counterpart. The molecules are the
+// New in HiCExplorer 4.1; there is no Python counterpart. The molecules are the
 // walks of hicMoleculeWalks (hicx/sv/molecule_walks.hpp), the matrix and the
 // extension are written by hicx/porec_matrix.hpp.
 

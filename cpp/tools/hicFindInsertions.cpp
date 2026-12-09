@@ -1,6 +1,6 @@
 // hicFindInsertions: non-reference insertions and integration sites from Hi-C reads.
 //
-// New in HiCExplorer 4.2; there is no Python counterpart. The vector search is that
+// New in HiCExplorer 4.1; there is no Python counterpart. The vector search is that
 // of scripts/transgene.py of the Hi-C discarded reads work (the oracle of the k-mer
 // counts, tests/equiv_cpp_insertions.py there); the algorithm lives in libhicx4core,
 // namespace hicx::sv (hicx/sv/insertions.hpp).

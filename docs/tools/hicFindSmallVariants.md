@@ -1,6 +1,6 @@
 # hicFindSmallVariants
 
-Finds small insertions, deletions and tandem duplications (ITDs) of about 3 bp to 1 kb in Hi-C reads. New in HiCExplorer 4.2.
+Finds small insertions, deletions and tandem duplications (ITDs) of about 3 bp to 1 kb in Hi-C reads. New in HiCExplorer 4.1.
 
 ```text
 usage: hicFindSmallVariants --bam BAM --reference REFERENCE --outFileName OUTFILENAME
@@ -23,7 +23,7 @@ Below the size at which the aligner splits a read (`SA` tag), an event is visibl
 
 Soft clips with a ligation motif of the enzyme within 10 bases of the clip point in the read are skipped. With `--enzyme none` (Micro-C, Omni-C) no clip is skipped.
 
-**Support.** Events are keyed by type, 0-based start and length (and the inserted sequence for `INS`). The supporting molecules are collapsed by the mapped read ends, the strand and the length of the read sequence, so PCR duplicates count once. A read pair is one molecule: when both mates carry the event, it counts once (`--countMolecules pair`, the default; release 4.2.0 counted the two mates separately, `--countMolecules outerEnds`). Only the `support` column and the filtering by `--minSupport` and the order that follow from it change. Events with fewer than `--minSupport` molecules are dropped.
+**Support.** Events are keyed by type, 0-based start and length (and the inserted sequence for `INS`). The supporting molecules are collapsed by the mapped read ends, the strand and the length of the read sequence, so PCR duplicates count once. A read pair is one molecule: when both mates carry the event, it counts once (`--countMolecules pair`, the default; the first version of the tool counted the two mates separately, `--countMolecules outerEnds`). Only the `support` column and the filtering by `--minSupport` and the order that follow from it change. Events with fewer than `--minSupport` molecules are dropped.
 
 **Allele fraction.** For each event the 20-mer across the event (10 bases on each side of the junction, `mutant`) and the 20-mer of the reference at the same point (`reference`) are taken from the reference. The reads in 300 bp around the start of the event (all except secondary and supplementary records; for a tandem duplication whose junction, where the reference k-mer lies, no read of that window reaches, also the reads in 300 bp around the junction at start + length) are searched for either k-mer on both strands. The molecules, identified by read name before a `/`, start and strand, that contain the mutant k-mer and those that contain the reference k-mer are counted; `af` is the first number divided by the sum of both (`INS?` has no k-mer and gets 0). For a tandem duplication `ref_reads` is the number of molecules with the reference k-mer minus the number with the mutant k-mer (not below 0), because the duplicated allele has the reference k-mer too, at the end of its second copy, and every molecule that covers the junction has it once; the molecules of the reference allele are the rest. The other events have `ref_reads` as the second number. Before 4.2 a duplication counted all molecules with the reference k-mer, so its `af` was too low (about `m / (w + 2m)` for `m` duplicated and `w` reference molecules).
 

@@ -1,6 +1,6 @@
 # hicFindInsertions
 
-Finds non-reference insertions and integration sites (transposable elements, vectors, viruses, any sequence) in Hi-C reads whose partner sequence does not map to the reference. New in HiCExplorer 4.2.
+Finds non-reference insertions and integration sites (transposable elements, vectors, viruses, any sequence) in Hi-C reads whose partner sequence does not map to the reference. New in HiCExplorer 4.1.
 
 ```text
 usage: hicFindInsertions --bam BAM --reference REFERENCE --outFileName OUTFILENAME

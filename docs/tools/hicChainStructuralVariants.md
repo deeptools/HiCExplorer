@@ -1,6 +1,6 @@
 # hicChainStructuralVariants
 
-Links junction calls into rearrangement chains with Hi-C contacts and ligation molecules as evidence. New in HiCExplorer 4.2.
+Links junction calls into rearrangement chains with Hi-C contacts and ligation molecules as evidence. New in HiCExplorer 4.1.
 
 ```text
 usage: hicChainStructuralVariants --calls CALLS [CALLS ...] --outFilePrefix OUTFILEPREFIX

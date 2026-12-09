@@ -1,6 +1,6 @@
 # hicMatrixStructuralVariants
 
-Contact matrix evidence for structural variants. New in version 4.2; there is no counterpart in version 3.
+Contact matrix evidence for structural variants. New in version 4.1; there is no counterpart in version 3.
 
 ```text
 usage: hicMatrixStructuralVariants --matrix MATRIX [MATRIX ...] --outFileName OUTFILENAME

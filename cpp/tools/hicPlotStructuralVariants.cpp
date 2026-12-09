@@ -1,5 +1,5 @@
 // hicPlotStructuralVariants: figures and a PDF report for structural variants (HiCExplorer
-// 4.2 candidate, no Python counterpart).
+// 4.1, no Python counterpart).
 //
 // Input: the table of hicMatrixStructuralVariants (--svs), an mcool (--matrix) and optionally
 // the small variant table of call_small_indels.py (--smallVariants). The C++

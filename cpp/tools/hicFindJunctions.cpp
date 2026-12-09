@@ -1,6 +1,6 @@
 // hicFindJunctions: de novo genomic junctions from Hi-C split reads.
 //
-// New in HiCExplorer 4.2; there is no Python counterpart. The algorithm is the
+// New in HiCExplorer 4.1; there is no Python counterpart. The algorithm is the
 // read level junction caller of the Hi-C discarded reads work (call_junctions.py
 // of that repository, the oracle the output is verified against) and lives in
 // libhicx4core, namespace hicx::sv, where the other read level SV tools reuse it
@@ -140,8 +140,8 @@ const char* const kHelp =
     "  --countMolecules {pair,outerEnds}\n"
     "                        --assay hic: how support_dedup counts molecules. 'pair' (default): a\n"
     "                        read pair is one molecule, so a junction read by both mates counts\n"
-    "                        once. 'outerEnds': the outer mapped ends of each mate alone (release\n"
-    "                        4.2.0 counting, a pair with the junction in both mates counts twice).\n"
+    "                        once. 'outerEnds': the outer mapped ends of each mate alone (the counting of the first\n"
+    "                        version of the tool, a pair with the junction in both mates counts twice).\n"
     "                        --assay microc always counts pairs.\n"
     "  --polyGMask {auto,on,off}\n"
     "                        Drop junctions with a piece of at least 20 bases of which 80 percent or\n"
@@ -319,7 +319,7 @@ int main(int argc, char** argv) {
     optional.add({"--countMolecules"})
         .choices({"pair", "outerEnds"})
         .default_value("pair")
-        .help("hic: count molecules by read pair (default) or by the outer ends of one mate (release 4.2.0).");
+        .help("hic: count molecules by read pair (default) or by the outer ends of one mate (the counting of the first version of the tool).");
     optional.add({"--polyGMask"})
         .choices({"auto", "on", "off"})
         .default_value("auto")

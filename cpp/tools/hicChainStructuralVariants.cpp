@@ -1,7 +1,7 @@
 // hicChainStructuralVariants: rearrangement chains (derivative chromosome paths) from junction calls,
 // with Hi-C contacts between the outer breakends as evidence.
 //
-// New in HiCExplorer 4.2; there is no Python counterpart. The algorithm is
+// New in HiCExplorer 4.1; there is no Python counterpart. The algorithm is
 // chain_junctions.py of the Hi-C discarded reads work, the oracle the output is
 // verified against, and lives in libhicx4core, namespace hicx::sv (hicx/sv/chain.hpp).
 

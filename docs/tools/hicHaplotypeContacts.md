@@ -1,6 +1,6 @@
 # hicHaplotypeContacts
 
-Haplotype resolved Hi-C contacts, one cool file per haplotype. New in HiCExplorer 4.2.
+Haplotype resolved Hi-C contacts, one cool file per haplotype. New in HiCExplorer 4.1.
 
 ```text
 usage: hicHaplotypeContacts --bam BAM --phasedVcf PHASEDVCF --outFilePrefix OUTFILEPREFIX

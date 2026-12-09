@@ -1,6 +1,6 @@
 # hicPrepareVariantBam
 
-Pairs, fixes, sorts and duplicate-marks the per-mate BAM files of a Hi-C library for variant calling. New in HiCExplorer 4.2.
+Pairs, fixes, sorts and duplicate-marks the per-mate BAM files of a Hi-C library for variant calling. New in HiCExplorer 4.1.
 
 ```text
 usage: hicPrepareVariantBam --mate1 MATE1 --mate2 MATE2 --outFileName OUTFILENAME

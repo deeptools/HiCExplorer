@@ -50,7 +50,7 @@ struct JunctionCallOptions {
     // assay_class.
     std::string assay = "hic";
     // --assay hic: count molecules by read pair (a pair whose two mates read one junction counts once).
-    // false: the outer ends of one mate only (the counting of release 4.2.0).
+    // false: the outer ends of one mate only (the counting of the first version of the tool).
     bool pair_count = true;
     // Junctions with a piece that is mostly G (or C on the other strand) are dropped: the two-colour
     // chemistry of NovaSeq calls G for a dark cycle, so poly-G tails of reads map to G-rich loci and

@@ -2,7 +2,7 @@
 // marked BAM from the two per-mate BAM files of a Hi-C library, with the bases
 // next to soft clips masked, for variant calling.
 //
-// New in HiCExplorer 4.2; there is no Python counterpart. The steps are those of
+// New in HiCExplorer 4.1; there is no Python counterpart. The steps are those of
 // prototype/hic_as_wgs_calls.sh of the Hi-C discarded reads work (hic_pairs_for_calling.py,
 // samtools fixmate -m, sort, markdup -s), the oracle the output is verified against
 // (hicx/sv/variant_bam.hpp). The variant calling itself stays with bcftools or other callers.

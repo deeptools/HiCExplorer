@@ -1,6 +1,6 @@
 # hicStructuralVariantHaplotype
 
-Assigns structural variants and small variants to a haplotype with Hi-C read pairs. New in HiCExplorer 4.2.
+Assigns structural variants and small variants to a haplotype with Hi-C read pairs. New in HiCExplorer 4.1.
 
 ```text
 usage: hicStructuralVariantHaplotype --bam BAM --phasedVcf PHASEDVCF --outFileName OUTFILENAME
