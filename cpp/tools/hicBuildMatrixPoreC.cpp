@@ -83,7 +83,7 @@ const char* const kHelp =
     "                        Balance count with the iterative correction (ICE) of\n"
     "                        hicCorrectMatrix and store the factors as the bin column\n"
     "                        weight of every resolution, so that tools that need a\n"
-    "                        balanced matrix (hicMatrixSV) read the file as it is.\n"
+    "                        balanced matrix (hicMatrixStructuralVariants) read the file as it is.\n"
     "                        (Default: none).\n"
     "  --iterNum ITERNUM     Maximum number of ICE iterations. (Default: 500).\n"
     "  --filterThreshold LOWER UPPER\n"

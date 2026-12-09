@@ -99,7 +99,7 @@ The input is the one of hicMoleculeWalks: `--bam` (every primary record is a mol
 
 ## Balancing
 
-`--correctionMethod ICE` balances `count` of every resolution with the iterative correction of [hicCorrectMatrix](hicCorrectMatrix.md) after the file is written: the bins without contacts and the bins whose coverage has a modified z-score outside `--filterThreshold` (default -1.5 5) are removed, ICE runs on the rest, and the reciprocals of the factors are stored as the bin column `weight`. The weights equal those of `hicCorrectMatrix correct --correctionMethod ICE --filterThreshold -1.5 5` on the same matrix. A file with weights can be used by tools that need a balanced matrix, such as [hicMatrixSV](hicMatrixSV.md). The Knight-Ruiz method is not offered; `hicBuildMatrix` does not balance either.
+`--correctionMethod ICE` balances `count` of every resolution with the iterative correction of [hicCorrectMatrix](hicCorrectMatrix.md) after the file is written: the bins without contacts and the bins whose coverage has a modified z-score outside `--filterThreshold` (default -1.5 5) are removed, ICE runs on the rest, and the reciprocals of the factors are stored as the bin column `weight`. The weights equal those of `hicCorrectMatrix correct --correctionMethod ICE --filterThreshold -1.5 5` on the same matrix. A file with weights can be used by tools that need a balanced matrix, such as [hicMatrixStructuralVariants](hicMatrixStructuralVariants.md). The Knight-Ruiz method is not offered; `hicBuildMatrix` does not balance either.
 
 ## Memory, time and threads
 
