@@ -51,6 +51,71 @@ $ hicCorrectRandomLigation -m microc.mcool::/resolutions/100000 -o microc_correc
 $ hicCorrectRandomLigation -m microc.cool --reference hic.cool -o microc_corrected.cool
 ```
 
+## Usage examples
+
+The examples use a matrix that `hicBuildMatrix` made from the two test BAM files `small_test_R1_unsorted.bam` and `small_test_R2_unsorted.bam` of the repository, at 50 kb. A real library needs many more contacts.
+
+**Check the estimate first.** Run the tool without `-o`. It prints the estimate and writes nothing else, apart from the optional JSON report.
+
+```bash
+hicCorrectRandomLigation -m matrix.cool --report rl.json
+```
+
+```text
+method	trans_intercept
+random-ligation fraction (phi)	0.1610
+upper bound from trans share	0.1841
+trans share (balanced)	0.1476
+floor per balanced pixel (c)	6.79427e-05
+valid bins	2369
+```
+
+phi is the fraction of the contacts that random ligation made. It cannot exceed the upper bound, which is the trans share divided by the probability that two random bins lie on different chromosomes. A phi close to the bound means that nearly all trans contacts are random. The tool prints a warning when phi is above the bound. The JSON report also holds `balancing_converged`, which should be true.
+
+**Correct a matrix.** Give `-o` to write the corrected, balanced cool file.
+
+```bash
+hicCorrectRandomLigation -m matrix.cool -o matrix_corrected.cool
+```
+
+**Correct one resolution of an mcool file.** Name the resolution after the file name.
+
+```bash
+hicCorrectRandomLigation -m matrix.mcool::/resolutions/100000 -o matrix_100kb_corrected.cool
+```
+
+The estimate needs bins of 100 kb to 1 Mb. For finer matrices, estimate phi at a coarser resolution of the same file and pass it with `--phi` to the finer one.
+
+**Set phi yourself.** `--phi` skips the estimate. The tool then only applies the correction.
+
+```bash
+hicCorrectRandomLigation -m matrix.cool --phi 0.1 -o matrix_phi01.cool
+```
+
+**Use a reference library.** With `--reference` the tool takes a library of the same cell type with the same bins, and phi is the excess over that library. Both files must have enough contacts. The toy matrices of the test data are too sparse for this option.
+
+```bash
+hicCorrectRandomLigation -m microc.cool --reference hic.cool -o microc_corrected.cool
+```
+
+**Restrict the estimate.** `--chromosomes` limits the chromosomes of the estimate, and `--estimationBinSize` sets the coarse bin size in bp. At least three usable pairs of chromosomes are needed.
+
+```bash
+hicCorrectRandomLigation -m matrix.mcool::/resolutions/100000 --estimationBinSize 5000000 --report rl.json
+```
+
+**Use the corrected matrix.** The output is a balanced cool file, so the tools that read balanced matrices take it as it is.
+
+```bash
+hicPCA -m matrix_corrected.cool -o pca1.bw pca2.bw --format bigwig --chromosomes chr2L chr3L
+hicFindTADs -m matrix_corrected.cool --outPrefix tads --correctForMultipleTesting fdr \
+    --minDepth 150000 --maxDepth 500000 --step 50000 --numberOfProcessors 2
+hicDetectLoops -m matrix_corrected.cool -o loops.bedpe --maxLoopDistance 2000000 \
+    --windowSize 5 --peakWidth 2 --pValuePreselection 0.05 --pValue 0.05
+```
+
+The correction scales each diagonal by one factor. Observed over expected values and compartment eigenvectors therefore stay the same, so `hicPCA` gives the same compartments. `hicFindTADs` and `hicDetectLoops` read the corrected values, which have the random-ligation floor removed. On the toy matrix `hicDetectLoops` finds no loops. See [Random-ligation QC and correction](../example-usage/random-ligation.md) for the whole workflow.
+
 ## Estimation
 
 **Without a reference** (trans intercept). The balanced matrix is averaged into coarse bins of

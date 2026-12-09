@@ -501,3 +501,33 @@ The tandem segments that `--segmentsFromJunctions` derives from the junction tab
 The tables of step 4 (unique bin pair counts, multi read bin pairs), the prior of step 5 and the posteriors of step 6 are identical to those of mHi-C, byte for byte (ctest `hicAllocateMultimappers_cli`; the original was run with Python 3.10 and SciPy 1.11). The smoothing spline of step 5 is the FITPACK fit that SciPy's `UnivariateSpline` runs for mHi-C, translated to C++ with the order of its floating point operations, including the two calls that `UnivariateSpline` makes (a first one with at most max(m / 2, 8) knots, a second one that goes on from those knots when they are too few; the schedule of the added knots restarts in the second call, which changes the final knots). Knots and values equal those of SciPy bit for bit on the 13 cases of the unit test (decaying contact curves with noise, polynomial and interpolating fits, a budget that cannot be reached) and on the posteriors of the synthetic library of the command line test. `--priorFile` reads the prior of the original.
 
 Other differences: the normalisation of the unique contacts by ICE or KR of mHi-C is not part of the tool (`--biasFile` takes the biases for the outlier test of the prior); the restriction fragment filters of step 3 are not applied (see above); chromosome names must not be used in the `chr_bin_chr_bin` keys of mHi-C, which here are structured values, so names with underscores work.
+
+## Usage examples
+
+The test files are in `cpp/tests/fixtures/sv_multimap` and `cpp/tests/fixtures/sv_segments`.
+
+**Allocate with a walk table.** `--walks` takes the table of `hicMoleculeWalks --outWalks`. The unique segments of a molecule anchor its multimapping segments.
+
+```bash
+hicAllocateMultimappers -s lib.mate1.bam lib.mate2.bam -o alloc_walks --binSize 20000 \
+    --splineBins 60 --walks lib.walks.tsv.gz --threads 2
+```
+
+The file `alloc_walks.walk_allocations.tsv` lists the segments that were allocated, with their candidates and posteriors. The file `alloc_walks.walk_pair_anchors.tsv` lists the read pairs that have further anchors. Use `--walkAnchors adjacent` to take only the nearest unique segment on each side.
+
+**Allocate the pairs of a duplicated segment.** The table `seg.segments.tsv` gives the segment `SEG` at chrA:1,000,000-1,200,000 and two further copies.
+
+```bash
+hicAllocateMultimappers -s seg.mate1.sam seg.mate2.sam -o alloc_seg --binSize 20000 \
+    --priorFile seg.prior.tsv --segments seg.segments.tsv --noBam
+```
+
+The file `alloc_seg.segmentShares.tsv` has one row for each copy with its weight, the estimated number of copies, and the call of the presence test (`present` for the copy C1 here). The pairs of the segment are listed in `alloc_seg.segmentPairs.tsv`.
+
+**Derive the segments from junctions.** With `--segmentsFromJunctions` the segments come from junction tables of `hicFindJunctions`. They are written to `alloc_segj.segments.tsv`.
+
+```bash
+hicAllocateMultimappers -s seg.mate1.sam seg.mate2.sam -o alloc_segj --binSize 20000 \
+    --priorFile seg.prior.tsv --junctions seg.junctions.tsv --segmentsFromJunctions \
+    --minSupport 3 --noBam
+```

@@ -62,6 +62,45 @@ $ hicMatrixQC --matrices sample1.mcool sample2.mcool --labels control treated --
     --outFileName qc.html --tableFileName qc.tsv
 ```
 
+## Usage examples
+
+**The random-ligation panel.** The panel is part of the default report. Name the protocol of the library to compare it with public libraries of that protocol.
+
+```bash
+hicMatrixQC --matrices matrix.cool --outFileName qc.html --tableFileName qc.tsv --protocol arima
+```
+
+The table `qc.tsv` has one row for each statistic. The rows of the panel start with `random_ligation.`.
+
+```text
+random_ligation.protocol	arima
+random_ligation.trans_pct	16.2394
+random_ligation.trans_pct_status	pass
+random_ligation.phi	0.212766
+random_ligation.phi_status	pass
+random_ligation.phi_upper_bound	0.230456
+random_ligation.short_of_cis_pct	26.7036
+random_ligation.outward_pct	29.5621
+random_ligation.overall	pass
+random_ligation.notes	phi is estimated from 36.7k contacts; below 5.00M contacts the estimate is biased upward.
+```
+
+How to read the rows:
+
+- `phi` is the fraction of the contacts that comes from random ligation. It passes below 0.3, warns from 0.3, and fails from 0.5. The note names the number of contacts, because a small library gives a phi that is too high.
+- `phi_upper_bound` is the largest phi that the trans share allows. A phi far below the bound means that most trans contacts have structure.
+- `trans_pct` is the inter-chromosomal share of the contacts. The status compares it with the 90th percentile of public libraries of the protocol.
+- `short_of_cis_pct` is the share of the cis contacts closer than 20 kb. It is compared with the 10th percentile of the protocol.
+- `overall` is the worst status of the panel.
+
+The phi of this table differs from the one of `hicCorrectRandomLigation` for the same file. The panel reads the matrix at the coarsest resolution that divides `--randomLigationBinSize`, while the tool uses the bin size of the file. Different bin sizes give different estimates.
+
+**Leave the panel out.**
+
+```bash
+hicMatrixQC --matrices matrix.cool --outFileName qc.html --noRandomLigation
+```
+
 ## Statistics
 
 Counts are the counts of the stored pixels (raw, not balanced). The distance of a pixel is the distance between the

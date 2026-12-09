@@ -69,3 +69,28 @@ Reading the molecule evidence is sequential and is done before the contacts are 
 ## Differences to the prototype
 
 The prototype collects candidate links in a hash set and receives the scored groups unordered. Links of equal enrichment are therefore processed in an order that changes from run to run. The tool uses the generation order described above. The results agree with the prototype wherever the choice is not a tie; with the set and the pool made ordered, the prototype gives the same files.
+
+## Usage examples
+
+The test files are in `cpp/tests/fixtures/sv_walks_chain`. They hold four junction calls on three chromosomes.
+
+**Molecules only.** Without a BAM file the tool links junctions that lie on the same molecules. Give the junction pairs of `hicMoleculeWalks` or its walk table.
+
+```bash
+hicChainStructuralVariants --calls mol.calls.tsv --junctionPairs mol.junction_pairs.tsv -o chain
+hicChainStructuralVariants --calls mol.calls.tsv --walks mol.walks.tsv -o chain_walks
+```
+
+```text
+junctions 4, candidate links 4, links 2, chains 1
+links by evidence: contacts 0, molecules 2, both 0, uninformative 0
+```
+
+The file `chain.chains.tsv` has one chain of three junctions. The file `chain.links.tsv` has the columns `evidence`, `molecules` and `median_bp_between` after `expected`. The contact columns are `NA` without `--contactBam`. The tool also reads the junction table of `hicMoleculeWalks` that belongs to the input, here `mol.junctions.tsv`. It finds the table from the file name, and `--moleculeJunctions` names it when the name differs.
+
+**Contacts and molecules.** With `--contactBam` a link may rest on either kind of evidence. The column `evidence` says which (`contacts`, `molecules`, `both`).
+
+```bash
+hicChainStructuralVariants --contactBam chain1.bam --calls chain1.calls.tsv \
+    --junctionPairs bam.junction_pairs.tsv -o chain_both
+```

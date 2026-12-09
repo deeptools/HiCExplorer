@@ -158,3 +158,15 @@ hicBuildMatrixPoreC --poreCTable run1.csv.gz run2.csv.gz -o sample.mcool \
 hicBuildMatrixPoreC --bam porec.bam -r hg38.fa --enzyme nlaiii --readMotif \
     -o sample.cool --resolutions 25000 --decomposition all --outPairs sample.pairs.gz
 ```
+
+### Usage examples with the test table
+
+The repository has a small synthetic HiPore-C table, `cpp/tests/fixtures/porec_matrix/synthetic_porec.csv`, with its chromosome sizes. This command builds an mcool file at two resolutions and a sorted pairs file.
+
+```bash
+hicBuildMatrixPoreC --poreCTable synthetic_porec.csv -cs synthetic_porec.sizes \
+    --resolutions 20000 50000 -o sample.mcool --threads 2 --outPairs sample.pairs.gz
+hicInfo -m sample.mcool::/resolutions/20000
+```
+
+The output ends with the number of pixels at each resolution (15 at 20 kb, 4 at 50 kb for this table). The default decomposition counts adjacent pairs of fragments of a molecule. Use `--decomposition all` to count all pairs. The molecules stay in the file, so the multi-way contacts can be read later. The option `--correctionMethod ICE` balances the matrices. It fails on this toy table, because most bins have too few counts.

@@ -117,3 +117,22 @@ The BAM must be coordinate sorted and indexed and contain the unmapped reads. Th
 ## Differences to the feasibility test
 
 The tool reads one BAM with all mates, `scripts/transgene.py` reads one BAM per mate; the hit reads of the two mates are reported together. The masking of the vector against the reference (minibwa tiles) is not part of the tool: a library with N in the shared regions is used as it is. The coverage table counts the first k-mer match of a read on the library sequence in bins of 500 bp, the script counted the alignment start of `bwa mem` in the same bins.
+
+## Usage examples
+
+The test files are in `cpp/tests/fixtures/sv_insert`. The BAM file `synthetic.bam` holds reads around a lentiviral vector and a LINE element. The file `library.fa` holds their sequences. The file `walks_insert.walks.tsv` is a walk table.
+
+**Reads only.**
+
+```bash
+hicFindInsertions -b synthetic.bam -r ref.fa -o insertions.tsv --library library.fa
+```
+
+**With walk evidence.** `--walks` adds the unplaced stretches of the walk table of `hicMoleculeWalks --outWalks`. A stretch between two unique segments of one locus gives both junctions, and a stretch next to one segment gives one junction.
+
+```bash
+hicFindInsertions -b synthetic.bam -r ref.fa -o insertions_walks.tsv --library library.fa \
+    --walks walks_insert.walks.tsv
+```
+
+The standard error stream reports the events: 13 confident events in this example. The table `insertions_walks.tsv` has the three extra columns `walk_full_span`, `walk_partial` and `walk_seq_len_max`. The walk table can be gzip compressed.

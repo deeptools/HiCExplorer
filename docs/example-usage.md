@@ -12,6 +12,8 @@ tutorials have their own pages:
   through `chicPlotViewpoint`) on a real capture Hi-C dataset.
 - [New in version 4: examples](example-usage/new-in-version-4.md): stripes, differential TADs with replicates,
   two matrices in one heatmap, the faster PCA solver, `.hic` conversion and CHiCAGO scoring.
+- [Random-ligation QC and correction](example-usage/random-ligation.md): `hicQuickQC` and `hicMatrixQC` panels,
+  `hicCorrectRandomLigation` and the use of the corrected matrix.
 - [CHiCAGO analysis](example-usage/chicago-tutorial.md): CHiCAGO scoring, viewpoint plots and genome
   tracks with the `chicChicago*` tools.
 

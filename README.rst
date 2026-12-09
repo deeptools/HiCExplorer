@@ -54,6 +54,10 @@ HiCExplorer 4.1 (December 2026) adds tools for structural variants (``hicFindJun
 pairs (``hicAllocateMultimappers``), for ligation molecules (``hicMoleculeWalks``, ``hicBuildMatrixPoreC``) and for
 random ligation (``hicCorrectRandomLigation``). The news page lists the new options.
 
+To estimate the fraction of random-ligation contacts of a matrix and write the corrected matrix::
+
+   $ hicCorrectRandomLigation -m matrix.cool --report rl.json -o matrix_corrected.cool
+
 New in version 4:
 
 - **Capture Hi-C with CHiCAGO**: ``chicChicagoBackgroundModel``, ``chicChicagoScores``,

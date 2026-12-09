@@ -262,3 +262,38 @@ All matrix panels are 80 x 80 bins of log10 balanced contacts with one colour sc
 ## Version string
 
 The title page and the header of `report.html` print `hicPlotStructuralVariants` followed by `hicx::kVersion`. CMake writes it into `hicx/version.hpp` at configure time from `hicexplorer/_version.py` (`core/CMakeLists.txt`, the variable `HICX_PYTHON_VERSION`), so the C++ tools report what the Python package reports. The value changes with `__version__` in `hicexplorer/_version.py` and a new CMake configure of the build directory.
+
+## Usage examples
+
+The example uses the synthetic generator `sv_fixture_gen` of the test suite, which writes balanced cool files with a few inserted rearrangements. The table of structural variants comes from `hicMatrixStructuralVariants`.
+
+```bash
+sv_fixture_gen ev events 7
+hicMatrixStructuralVariants -m ev.50000.cool ev.250000.cool -o svs.tsv
+hicPlotStructuralVariants --matrix ev.50000.cool --svs svs.tsv --outFolder plot_out --sampleName example
+```
+
+The folder `plot_out` holds the three kinds of output of this tool:
+
+```text
+report.pdf   summary.pdf   genome_circos.pdf   genome_matrix.pdf   karyogram.pdf   events/
+report.html
+events.tsv   events.bedpe
+```
+
+Open `report.html` in a browser. It is one file without network access. It has a sortable table of every event, a genome browser, and the evidence text of each event. The PDF report shows at most `--genomeMaxEvents` events, while the tables and the HTML page list all of them.
+
+**Leave the HTML page out.**
+
+```bash
+hicPlotStructuralVariants --matrix ev.50000.cool --svs svs.tsv --outFolder plot_out --noHtml
+```
+
+**Add small variants and genes.** `--smallVariants` takes the table of `hicFindSmallVariants`. `--genes` takes a GTF or BED file. The folder then also holds `small_variants.tsv` and `small_variants.vcf`. The gene columns of the tables are filled.
+
+```bash
+hicPlotStructuralVariants --matrix sample.mcool --svs svs.tsv --smallVariants small.tsv \
+    --genes genes.gtf --outFolder plot_out --sampleName sample
+```
+
+Matplotlib prints warnings on the synthetic matrix, because its chromosomes are short. The warnings do not affect the output.

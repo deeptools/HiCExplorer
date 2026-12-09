@@ -168,3 +168,18 @@ hicMoleculeWalks --bam porec.bam -r hg38.fa -o sample --enzyme nlaiii --readMoti
 # HiPore-C fragment tables
 hicMoleculeWalks --poreCTable reads_alignment.csv.gz -o sample --minSupport 2
 ```
+
+### Usage example: the walk table
+
+The test files `walks_m1.bam` and `walks_m2.bam` in `cpp/tests/fixtures/sv_walks_out` hold 11 Hi-C molecules. This command writes the usual tables with the prefix `walks` and the walk table `walks.table.tsv`.
+
+```bash
+hicMoleculeWalks --hic walks_m1.bam walks_m2.bam --enzyme mboi --minSupport 1 \
+    -o walks --outWalks walks.table.tsv
+```
+
+```text
+hicMoleculeWalks: walk table walks.table.tsv: edge==11 edge^=1 edges_with_called_junction=8 edge|=11 edge~=1 molecules=11 molecules_with_2plus_junctions=4 segments_multi=1 segments_unique=32 segments_unplaced=2
+```
+
+Each row of `walks.table.tsv` is one segment. The columns `status`, `edge_next` and `junction_next` give the kind of the segment (unique, multi or unplaced), the edge that follows it, the called junction (`J1`, `J2`, ...) on that edge. A name that ends in `.gz` gives a gzip file. The other outputs do not change when `--outWalks` is given. The table is the input of `hicFindInsertions --walks`, `hicAllocateMultimappers --walks` and `hicChainStructuralVariants --walks`.
