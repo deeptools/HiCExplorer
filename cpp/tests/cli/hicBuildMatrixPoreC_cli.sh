@@ -9,7 +9,8 @@
 #     resolution have the exact values; count is the chosen decomposition.
 #  3. The datasets of the matrix and of the molecule extension are identical for
 #     --threads 1 and 8, for a batch of one molecule, and for a sort that spills
-#     every run to disk.
+#     every run to disk, and for two runs at once into outputs of the same name
+#     with one --tmpDir.
 #  3b. --correctionMethod ICE adds the bin column weight to every resolution.
 #  4. hicInfo reads the file; the molecules group has the format attributes.
 #  5. The 4DN pairs file has the header, 23 pairs, walk_distance 1 for the 15
@@ -76,7 +77,14 @@ if [ -n "$h5dump" ]; then
     "$tool" "${args[@]}" -o "$work/b.mcool" --threads 8 > /dev/null 2>&1
     "$tool" "${args[@]}" -o "$work/c.mcool" --threads 4 --batchSize 1 > /dev/null 2>&1
     "$tool" "${args[@]}" -o "$work/d.mcool" --threads 3 --batchSize 2 --memoryGB 0 > /dev/null 2>&1
-    for variant in b c d; do
+    # two runs at once, outputs of the same name, one --tmpDir, every run spilled: own sort files
+    mkdir -p "$work/sA" "$work/sB" "$work/sharedtmp"
+    "$tool" "${args[@]}" -o "$work/sA/m.mcool" --threads 2 --batchSize 1 --memoryGB 0 --tmpDir "$work/sharedtmp" > /dev/null 2>&1 &
+    "$tool" "${args[@]}" -o "$work/sB/m.mcool" --threads 2 --batchSize 1 --memoryGB 0 --tmpDir "$work/sharedtmp" > /dev/null 2>&1 &
+    wait
+    cp "$work/sA/m.mcool" "$work/e.mcool"; cp "$work/sB/m.mcool" "$work/f.mcool"
+    expect "the shared --tmpDir is empty afterwards" test -z "$(ls -A "$work/sharedtmp")"
+    for variant in b c d e f; do
         same=1
         for res in 20000 50000; do
             for name in pixels/bin1_id pixels/bin2_id pixels/count pixels/count_all pixels/count_adjacent pixels/n_molecules \

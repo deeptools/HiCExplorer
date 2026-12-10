@@ -1,5 +1,7 @@
 #include "hicx/porec_matrix.hpp"
 
+#include <chrono>
+#include <unistd.h>
 #include <algorithm>
 #include <array>
 #include <cctype>
@@ -993,7 +995,12 @@ MatrixResult build_porec_matrix(const MatrixOptions& options) {
     if (tmp_dir.empty()) {
         tmp_dir = std::filesystem::absolute(o.out_file).parent_path().string();
     }
-    const std::string sort_prefix = tmp_dir + "/." + std::filesystem::path(o.out_file).filename().string() + ".sort";
+    // unique per invocation: two runs writing outputs of the same name (sampleA/matrix.cool,
+    // sampleB/matrix.cool) with one --tmpDir must not share run files
+    const std::string sort_prefix =
+        tmp_dir + "/." + std::filesystem::path(o.out_file).filename().string() + "." +
+        std::to_string(static_cast<long long>(::getpid())) + "." +
+        std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()) + ".sort";
 
     std::vector<multiway::StoreGroup> groups;
     for (const Resolution& r : resolutions) {
