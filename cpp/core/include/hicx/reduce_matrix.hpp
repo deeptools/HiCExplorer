@@ -154,6 +154,20 @@ using ChromosomeLengths = std::vector<std::pair<std::string, std::int64_t>>;
 [[nodiscard]] MatrixData merge_bins_for_resolution(const MatrixData& input,
                                                    std::int64_t num_bins);
 
+// The same with the chromosome lengths of a chromosome sizes file instead of
+// those of the bin table: the bins follow the genome, in the order of the
+// file, whatever bins the matrix has. A chromosome of the file the matrix
+// does not have, or bins it lacks at a chromosome end, become empty bins, so
+// every matrix of one genome gets the same bins at every resolution
+// (num_bins 1 lays out the input resolution itself). Throws
+// std::invalid_argument for a restriction-fragment matrix, for a chromosome
+// of the matrix that is not in the file and for a chromosome the matrix
+// shows as longer than the file, or with a short last bin that does not end
+// at the length of the file.
+[[nodiscard]] MatrixData merge_bins_for_resolution(const MatrixData& input,
+                                                   std::int64_t num_bins,
+                                                   const ChromosomeLengths& chromosome_lengths);
+
 }  // namespace hicx
 
 #endif  // HICX_REDUCE_MATRIX_HPP

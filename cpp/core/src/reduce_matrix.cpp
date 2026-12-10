@@ -665,17 +665,23 @@ MatrixData merge_bins_genome(const MatrixData& input, std::int64_t num_bins,
     return merged;
 }
 
-MatrixData merge_bins_for_resolution(const MatrixData& input, std::int64_t num_bins) {
-    const std::vector<CutInterval>& bins = input.cut_intervals;
-    if (bins.empty() || num_bins < 1) {
-        return merge_bins(input, num_bins);
-    }
-    const std::int64_t size = bins[0].end - bins[0].start;
-    // A tiling from 0 in steps of `size`, each chromosome in one block, only
-    // its last bin shorter: anything else keeps the plan of merge_bins.
+namespace {
+
+// The chromosome lengths of a bin table that tiles each chromosome from 0 in
+// steps of its first bin's size, each chromosome in one block and only its
+// last bin shorter. Empty for any other table (restriction fragments).
+ChromosomeLengths fixed_size_tiling(const std::vector<CutInterval>& bins,
+                                    std::int64_t& size) {
     ChromosomeLengths lengths;
-    bool tiled = size > 0;
-    for (std::size_t i = 0; tiled && i < bins.size(); ++i) {
+    if (bins.empty()) {
+        return lengths;
+    }
+    size = bins[0].end - bins[0].start;
+    if (size <= 0) {
+        return {};
+    }
+    std::unordered_map<std::string, bool> seen;
+    for (std::size_t i = 0; i < bins.size(); ++i) {
         const CutInterval& bin = bins[i];
         const bool first = i == 0 || bins[i - 1].chrom != bin.chrom;
         const bool last = i + 1 == bins.size() || bins[i + 1].chrom != bin.chrom;
@@ -683,23 +689,61 @@ MatrixData merge_bins_for_resolution(const MatrixData& input, std::int64_t num_b
         const std::int64_t width = bin.end - bin.start;
         if (bin.start != expected_start || width <= 0 || width > size ||
             (!last && width != size)) {
-            tiled = false;
-            break;
+            return {};
         }
         if (first) {
-            for (const auto& entry : lengths) {
-                if (entry.first == bin.chrom) {
-                    tiled = false;  // the chromosome appears in two blocks
-                }
+            if (!seen.emplace(bin.chrom, true).second) {
+                return {};  // the chromosome appears in two blocks
             }
             lengths.emplace_back(bin.chrom, 0);
         }
         lengths.back().second = bin.end;
     }
-    if (!tiled) {
+    return lengths;
+}
+
+}  // namespace
+
+MatrixData merge_bins_for_resolution(const MatrixData& input, std::int64_t num_bins) {
+    std::int64_t size = 0;
+    const ChromosomeLengths lengths = fixed_size_tiling(input.cut_intervals, size);
+    if (lengths.empty() || num_bins < 1) {
         return merge_bins(input, num_bins);
     }
     return merge_bins_genome(input, num_bins, lengths, size);
+}
+
+MatrixData merge_bins_for_resolution(const MatrixData& input, std::int64_t num_bins,
+                                     const ChromosomeLengths& chromosome_lengths) {
+    std::int64_t size = 0;
+    const ChromosomeLengths lengths = fixed_size_tiling(input.cut_intervals, size);
+    if (lengths.empty()) {
+        throw std::invalid_argument(
+            "a chromosome sizes file can only be used for a matrix of fixed-size bins, "
+            "not for one binned by restriction fragments");
+    }
+    std::unordered_map<std::string, std::int64_t> genome;
+    for (const auto& [chrom, length] : chromosome_lengths) {
+        genome.emplace(chrom, length);
+    }
+    for (const auto& [chrom, end] : lengths) {
+        const auto it = genome.find(chrom);
+        if (it == genome.end()) {
+            throw std::invalid_argument("chromosome '" + chrom +
+                                        "' of the matrix is not in the chromosome sizes file");
+        }
+        // The matrix may stop early (no bins at the end of a chromosome), but
+        // its last bin cannot reach past the chromosome, and a last bin cut
+        // short must end at the chromosome length.
+        const bool full_last_bin = end % size == 0;
+        if (end > it->second || (!full_last_bin && end != it->second)) {
+            throw std::invalid_argument(
+                "chromosome '" + chrom + "' ends at " + std::to_string(end) +
+                " in the matrix but has the length " + std::to_string(it->second) +
+                " in the chromosome sizes file; are they of the same genome assembly?");
+        }
+    }
+    return merge_bins_genome(input, num_bins, chromosome_lengths, size);
 }
 
 }  // namespace hicx

@@ -861,3 +861,42 @@ def test_hic_input_version_7_without_resolutions_writes_an_mcool_file():
     with h5py.File(os.path.join(directory, 'matrix.mcool'), 'r') as handle:
         nnz = {int(r): int(handle['resolutions'][r].attrs['nnz']) for r in handle['resolutions'].keys()}
     assert nnz == {250000: 39771, 500000: 10525, 1000000: 2775, 2500000: 528}
+
+
+def test_cool_to_mcool_chromosome_sizes_fix_the_bins(tmp_path):
+    """--chromosomeSizes lays out every mcool resolution on the genome (4.1).
+
+    The sizes file has the chromosomes of the matrix and one more; every
+    resolution gets its bins, the contact sum stays that of the input, and a
+    sizes file of another assembly is rejected.
+    """
+    import h5py
+    source = hm.hiCMatrix(SMALL_50KB_COOL)
+    lengths = {}
+    for chrom, start, end, _ in source.cut_intervals:
+        lengths[chrom] = max(lengths.get(chrom, 0), end)
+    sizes = tmp_path / 'sizes.txt'
+    sizes.write_text(''.join('{}\t{}\n'.format(c, n) for c, n in lengths.items()) +
+                     'extra\t250000\n')
+    out = str(tmp_path / 'out.mcool')
+    hicConvertFormat.main(("--matrices " + SMALL_50KB_COOL + " --outFileName " + out +
+                           " --inputFormat cool --outputFormat mcool"
+                           " -r 50000 100000 200000 -cs " + str(sizes)).split())
+    total = None
+    with h5py.File(out, 'r') as handle:
+        for resolution in (50000, 100000, 200000):
+            group = handle['resolutions/{}'.format(resolution)]
+            names = [x.decode() if isinstance(x, bytes) else x for x in group['chroms/name'][:]]
+            assert names[-1] == 'extra'
+            expected = sum(-(-n // resolution) for n in lengths.values()) + -(-250000 // resolution)
+            assert group['bins/start'].shape[0] == expected
+            count = int(group['pixels/count'][:].sum())
+            total = count if total is None else total
+            assert count == total
+
+    wrong = tmp_path / 'wrong.txt'
+    wrong.write_text(''.join('{}\t{}\n'.format(c, 1000) for c in lengths))
+    with pytest.raises(SystemExit):
+        hicConvertFormat.main(("--matrices " + SMALL_50KB_COOL + " --outFileName " +
+                               str(tmp_path / 'wrong.mcool') + " --inputFormat cool"
+                               " --outputFormat mcool -r 50000 100000 -cs " + str(wrong)).split())

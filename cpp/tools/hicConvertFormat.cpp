@@ -160,7 +160,9 @@ const char* const kHelp =
     "                        List of resolutions that should be added.\n"
     "  --help, -h            show this help message and exit.\n"
     "  --chromosomeSizes txt file, -cs txt file\n"
-    "                        For the input format `2D-text` only.\n"
+    "                        Chromosome sizes, required for the input format\n"
+    "                        `2D-text`. With --outputFormat mcool and --resolutions\n"
+    "                        the bins of every resolution follow these lengths.\n"
     "  --version             show program's version number and exit\n"
     "  --bedFileHicpro BEDFILEHICPRO [BEDFILEHICPRO ...], -bf BEDFILEHICPRO "
     "[BEDFILEHICPRO ...]\n"
@@ -294,7 +296,14 @@ Arguments parse_arguments(int argc, char** argv) {
         .file_type("r")
         .metavar("txt file")
         .input({"txt"})
-        .help("File with the chromosome sizes, for the input format `2D-text` only.");
+        .help("File with the chromosome sizes, a plain name<TAB>length text file. Required "
+              "for the input format `2D-text`. With --outputFormat mcool and --resolutions "
+              "the bins of every resolution, the input resolution too, follow these "
+              "lengths in the order of the file: the last bin of a chromosome is shorter, "
+              "and chromosomes or chromosome ends the matrix has no bins for become empty "
+              "bins, so that matrices of one genome have the same bins at every resolution. "
+              "The matrix must have fixed-size bins and every chromosome of the matrix must "
+              "be in the file.");
     optional.add({"--version"}).version(std::string("%(prog)s ") + hicx::kVersion);
     optional.add({"--bedFileHicpro", "-bf"})
         .nargs("+")
@@ -815,14 +824,23 @@ int run(const Arguments& args) {
                 // dictionary shared by the resolutions, so only the first
                 // resolution carried them. Each resolution gets the full set.
                 const std::map<std::string, std::string>& metadata = loaded.metadata;
+                // --chromosomeSizes: every resolution, the input one too, is laid
+                // out on the chromosome lengths of the file (new in 4.1).
+                hicx::ChromosomeLengths genome_sizes;
+                if (!args.chromosome_sizes.empty()) {
+                    genome_sizes = hicx::read_chromosome_sizes(args.chromosome_sizes);
+                }
 
                 for (std::size_t j = 0; j < args.resolutions.size(); ++j) {
                     const std::int64_t resolution = std::stoll(args.resolutions[j]);
                     const std::int64_t merge_factor =
                         bin_size == 0 ? 0 : resolution / bin_size;
                     hicx::MatrixData merged =
-                        resolution != bin_size ? hicx::merge_bins_for_resolution(base, merge_factor)
-                                               : base;
+                        !genome_sizes.empty()
+                            ? hicx::merge_bins_for_resolution(base, merge_factor, genome_sizes)
+                        : resolution != bin_size
+                            ? hicx::merge_bins_for_resolution(base, merge_factor)
+                            : base;
                     hicx::CoolSaveOptions options = cool_options(
                         args, loaded, format_was_h5, args.enforce_integer, j > 0,
                         metadata, loaded.has_metadata);
