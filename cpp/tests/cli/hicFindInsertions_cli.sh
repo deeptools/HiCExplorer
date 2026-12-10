@@ -99,7 +99,7 @@ expect "all four simulated insertions are found with element and orientation" \
 
 "$tool" -b "$fixtures/control.bam" -r "$ref" -o "$work/control.tsv" --library "$lib" --threads 2 2> "$work/err.txt"
 expect "the control library has no event" \
-    bash -c "[ \$(grep -vc '^#\\|^chrom' '$work/control.tsv') -eq 0 ]"
+    bash -c "[ \$(grep -vcE '^#|^chrom' '$work/control.tsv') -eq 0 ]"
 
 for threads in 1 4; do
     "$tool" -b "$fixtures/kmer.bam" -r "$fixtures/kmer_ref.fa" -o "$work/k.tsv" --library "$fixtures/kmer_lib.fa" \

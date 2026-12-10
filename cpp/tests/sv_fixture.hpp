@@ -18,6 +18,7 @@
 #include <vector>
 
 #include "hicx/cool_adapter.hpp"
+#include "portable_random.hpp"
 
 namespace svfixture {
 
@@ -149,9 +150,8 @@ inline void write_pair(const std::string& prefix, bool with_events, std::uint64_
             n += bins_of.back();
         }
         std::mt19937_64 rng(seed + static_cast<std::uint64_t>(res));
-        std::normal_distribution<double> norm(0.0, 0.25);
         std::vector<double> bias(static_cast<std::size_t>(n));
-        for (double& b : bias) b = std::exp(norm(rng));
+        for (double& b : bias) b = std::exp(hicx_test::normal(rng, 0.0, 0.25));
         std::vector<char> masked(static_cast<std::size_t>(n), 0);
         for (std::int64_t b = 0; b < n; ++b) {
             for (std::int64_t k = 0; k < f; ++k) {
@@ -187,8 +187,7 @@ inline void write_pair(const std::string& prefix, bool with_events, std::uint64_
                 }
                 if (i == j) m = m / 2 + 0;  // symmetric double count on the diagonal bin
                 m *= bias[static_cast<std::size_t>(i)] * bias[static_cast<std::size_t>(j)];
-                std::poisson_distribution<int> poisson(m);
-                const int count = poisson(rng);
+                const auto count = static_cast<int>(hicx_test::poisson(rng, m));
                 if (count > 0) {
                     row.push_back(static_cast<std::int32_t>(i));
                     col.push_back(static_cast<std::int32_t>(j));

@@ -93,8 +93,8 @@ expect "small variants --countMolecules outerEnds counts it twice (support 5)" b
 wk=$bin/hicMoleculeWalks
 "$wk" --bam "$bam" --assay microc --junctions "$m" -o "$work/w" --threads 2 2> "$work/err.txt"
 expect "walks: only the 9 reads of the two called junctions have a genomic edge" bash -c \
-    "[ \$(zcat '$work/w.walks.tsv.gz' | awk '\$3 ~ /=/' | wc -l) -eq 9 ]"
-expect "walks: a scattered ligation is a ligation edge" bash -c "zcat '$work/w.walks.tsv.gz' | grep -q '^LIG_1.*~'"
+    "[ \$(gzip -dc '$work/w.walks.tsv.gz' | awk '\$3 ~ /=/' | wc -l) -eq 9 ]"
+expect "walks: a scattered ligation is a ligation edge" bash -c "gzip -dc '$work/w.walks.tsv.gz' | grep -q '^LIG_1.*~'"
 expect "walks: --assay microc needs --junctions" bash -c "! '$wk' --bam '$bam' --assay microc -o '$work/w2' 2> /dev/null"
 
 # insertions: the option exists and the motif tests are off

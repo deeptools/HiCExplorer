@@ -18,6 +18,7 @@
 #include <cmath>
 #include <random>
 
+#include "portable_random.hpp"
 #include "hicx/matrix_cnv.hpp"
 #include "hicx/matrix_sv.hpp"
 #include "hicx/sv/resources.hpp"
@@ -470,7 +471,7 @@ TEST_CASE("the coverage segmentation finds a loss, a gain and a gained chromosom
     // chrom 1: 400 bins, loss (one copy of two) in bins 100 to 159, gain (three copies) in bins 250 to 329, bins 200 to 203 masked;
     // chrom 2: 200 bins, all gained
     std::mt19937_64 rng(5);
-    std::normal_distribution<double> noise(0.0, 0.1);
+    auto noise = [](std::mt19937_64& r) { return hicx_test::normal(r, 0.0, 0.1); };
     std::vector<double> cov;
     for (int b = 0; b < 400; ++b) {
         double level = 0.0;
