@@ -570,3 +570,11 @@ TEST_CASE("sv: a cluster takes the library label that most members have at a bre
     CHECK(plain[0].label1 == -1);
     CHECK(plain[0].label2_reads == 0);
 }
+
+TEST_CASE("sv: a clip shorter than one seed is not placed and does not throw") {
+    const std::string ref = random_dna(11, 4000);
+    for (std::size_t n = 1; n < 8; ++n) {
+        CHECK_NOTHROW(CHECK(!realign_clip(ref, 0, ref.substr(1500, n))));
+    }
+    CHECK(realign_clip(ref, 0, ref.substr(1500, 40)));  // a normal clip still places
+}

@@ -77,6 +77,10 @@ std::optional<ClipHit> realign_clip(const SeedIndex& index, std::size_t wlo, std
     const int allowed = max_mismatches(length);
     const std::size_t k = std::min<std::size_t>(
         kSeedLength, std::max<std::size_t>(8, length / (static_cast<std::size_t>(allowed) + 1)));
+    if (length < k) {
+        // shorter than one seed (--minClip below 8): no seed fits, so the clip cannot be placed
+        return std::nullopt;
+    }
     // seed offsets: 0, k, 2k, ... and the last possible one, sorted, distinct
     std::vector<std::size_t> offsets;
     for (std::size_t off = 0; off + k <= length; off += k) {
