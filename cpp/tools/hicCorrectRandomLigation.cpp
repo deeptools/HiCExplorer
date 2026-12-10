@@ -6,6 +6,7 @@
 #include <cstdlib>
 #include <fstream>
 #include <optional>
+#include <cmath>
 #include <sstream>
 #include <string>
 #include <vector>
@@ -145,13 +146,25 @@ hicx::MatrixData load_raw(const std::string& uri) {
     return data;
 }
 
-std::string json_report(const rl::Estimate& e, const rl::Balancing& b) {
+// A JSON number, or null for a value that is not finite (a statistic that the
+// selected bins cannot identify, such as phi_cap without trans pairs).
+std::string json_number(double v) {
+    if (!std::isfinite(v)) {
+        return "null";
+    }
     std::ostringstream s;
     s.precision(10);
-    s << "{\"method\": \"" << e.method << "\", \"phi\": " << e.phi << ", \"c\": " << e.c
-      << ", \"phi_cap\": " << e.phi_cap << ", \"trans_share\": " << e.trans_share
-      << ", \"random_trans_probability\": " << e.random_trans_probability
-      << ", \"alpha\": " << e.alpha << ", \"valid_bins\": " << e.n_valid
+    s << v;
+    return s.str();
+}
+
+std::string json_report(const rl::Estimate& e, const rl::Balancing& b) {
+    std::ostringstream s;
+    s << "{\"method\": \"" << e.method << "\", \"phi\": " << json_number(e.phi)
+      << ", \"c\": " << json_number(e.c) << ", \"phi_cap\": " << json_number(e.phi_cap)
+      << ", \"trans_share\": " << json_number(e.trans_share)
+      << ", \"random_trans_probability\": " << json_number(e.random_trans_probability)
+      << ", \"alpha\": " << json_number(e.alpha) << ", \"valid_bins\": " << e.n_valid
       << ", \"coarse_bins\": " << e.coarse_bins
       << ", \"chromosome_pairs\": " << e.chromosome_pairs
       << ", \"balancing_iterations\": " << b.iterations

@@ -10,6 +10,7 @@
 #     and the JSON report holds the same numbers.
 #  3. -o writes a cool file with the estimate in its metadata; with --phi 0
 #     the floor is zero.
+#  3b. --phi on one chromosome writes valid JSON (undefined statistics as null).
 #  4. A missing file and matrices with different bins exit non-zero.
 #
 # Usage: hicCorrectRandomLigation_cli.sh <hicCorrectRandomLigation> <hicBuildMatrix> <test_data directory>
@@ -67,6 +68,11 @@ expect "the corrected file stores the estimate" bash -c "h5dump -a /info/metadat
 "$tool" -m built.cool --phi 0 --report zero.json -o zero.cool > /dev/null 2> zero.err
 expect "--phi 0 gives a zero floor" awk -v c="$(json c zero.json)" 'BEGIN { exit !(c == 0) }'
 expect "--phi 0 reports the given method" [ "$(json method zero.json)" = "given" ]
+# one chromosome has no trans pairs: phi_cap is not defined and must be JSON null, not nan
+"$tool" -m built.cool --phi 0.1 --chromosomes chr2L --report one.json > /dev/null 2> one.err
+expect "--phi on one chromosome runs" [ $? -eq 0 ]
+expect "the report has no nan" bash -c "! grep -qi nan one.json"
+expect "the report is valid JSON" python3 -c 'import json, sys; json.load(open(sys.argv[1]))' one.json
 
 # 4
 # The reference estimator needs an independent library: a matrix against
