@@ -9,9 +9,10 @@
 #  1. --help-json succeeds and looks like a tool spec.
 #  2. pixels and links tables equal the prototype's at --threads 1 and 4 and for
 #     several task sizes (byte identical).
-#  2b. Labels of pairs whose votes come from two chromosomes name the chromosome
-#      (chr1:1111:1|chr2:3333:1); the prototype keyed phase sets by number alone, so the
-#      expected tables differ from it in those two trans rows only.
+#  2b. Every label names the chromosome of its phase block (chr1:1111:1,
+#      chr1:1111:1|chr2:3333:1), because phase-set numbers belong to one chromosome; the
+#      prototype labelled by number alone (1111:1), so the expected tables differ from its
+#      tables in the labels only (and so in the row order), not in any pixel or count.
 #  3. The cool files are those of the prototype (one per label with enough pairs).
 #  4. Unknown chromosome, bad region and missing index fail.
 #
@@ -60,7 +61,7 @@ done
 expect "overlapping regions give the same pixels" cmp -s "$work/ov.pixels.tsv" "$fixtures/expected_s1_hapc.pixels.tsv"
 expect "eight cool files, one per label with >= 15 pairs" \
     bash -c "[ \$(ls '$work'/t1_c4000000.*.cool | wc -l) -eq 8 ]"
-expect "cool file names (':' -> '_')" bash -c "ls '$work'/t1_c4000000.1111_1.cool '$work'/t1_c4000000.5555_2.cool > /dev/null"
+expect "cool file names (':' -> '_')" bash -c "ls '$work'/t1_c4000000.chr1_1111_1.cool '$work'/t1_c4000000.chr3_5555_2.cool > /dev/null"
 expect "standard output lists the labels" grep -q "^pairs per label: {'" "$work/out.txt"
 
 cp "$bam" "$work/noindex.bam"

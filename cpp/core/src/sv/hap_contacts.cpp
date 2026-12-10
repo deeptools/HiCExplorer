@@ -48,40 +48,25 @@ bool inside_one(const PlainRegion& r, const std::string& chrom, std::int64_t pos
     return r.chrom == chrom && r.start <= pos && pos < r.end;
 }
 
-// "PS:h" parts joined by "|" in order of phase set, or "NA". Phase-set numbers
-// belong to one chromosome, so votes are counted per (chromosome, PS); when the
-// votes of a pair come from two chromosomes the parts are "chrom:PS:h", in
-// order of chromosome and phase set (the label of a pair on one chromosome is
-// unchanged).
+// "chrom:PS:h" parts joined by "|" in order of chromosome name and phase set, or
+// "NA". Phase-set numbers belong to one chromosome, so votes are counted per
+// (chromosome, PS), and every label names the chromosome: pairs of chr1 PS 1 and
+// of chr2 PS 1 are different blocks.
 std::string label_of(const std::vector<std::tuple<std::int32_t, std::int64_t, int>>& votes,
                      const std::vector<std::string>& references) {
-    std::map<std::pair<std::int32_t, std::int64_t>, std::pair<std::int64_t, std::int64_t>> by;
+    std::map<std::pair<std::string, std::int64_t>, std::pair<std::int64_t, std::int64_t>> by;
     for (const auto& [tid, ps, h] : votes) {
-        auto& c = by[{tid, ps}];
+        auto& c = by[{references[static_cast<std::size_t>(tid)], ps}];
         (h == 1 ? c.first : c.second) += 1;
     }
-    bool two_chromosomes = false;
-    for (const auto& [key, c] : by) {
-        two_chromosomes = two_chromosomes || key.first != by.begin()->first.first;
-    }
-    std::vector<std::pair<std::string, std::string>> parts;  // sort key, text
+    std::string label;
     for (const auto& [key, c] : by) {
         if (c.first != c.second) {
-            const std::string chrom = references[static_cast<std::size_t>(key.first)];
-            const std::string text = (two_chromosomes ? chrom + ':' : std::string()) + std::to_string(key.second) +
-                                     ':' + (c.first > c.second ? '1' : '2');
-            parts.emplace_back(two_chromosomes ? chrom : std::string(), text);
+            if (!label.empty()) {
+                label += '|';
+            }
+            label += key.first + ':' + std::to_string(key.second) + ':' + (c.first > c.second ? '1' : '2');
         }
-    }
-    // one chromosome: the order of phase sets, as before; two: by chromosome name, then phase set
-    std::stable_sort(parts.begin(), parts.end(),
-                     [](const auto& a, const auto& b) { return a.first < b.first; });
-    std::string label;
-    for (const auto& [key, text] : parts) {
-        if (!label.empty()) {
-            label += '|';
-        }
-        label += text;
     }
     return label.empty() ? "NA" : label;
 }
