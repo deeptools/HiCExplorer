@@ -571,6 +571,9 @@ InsertionResult find_insertions(const InsertionOptions& options) {
             throw std::runtime_error("the library FASTA files have no sequence");
         }
     }
+    if (options.library_tables && !library) {
+        throw std::runtime_error("--libraryTables needs a sequence library (--library or a sequence resource)");
+    }
     std::unique_ptr<SequenceClassifier> classifier;
     if (!selected.classification.empty()) {
         classifier = std::make_unique<SequenceClassifier>(options.kmer, selected.species);

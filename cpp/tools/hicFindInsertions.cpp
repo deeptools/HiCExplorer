@@ -371,8 +371,10 @@ int main(int argc, char** argv) {
     const std::string prefix = ns.given("libraryTables") ? ns.str("libraryTables") : std::string();
     options.library_tables = !prefix.empty();
     options.detail_tables = options.library_tables && ns.flag("detailTables");
-    if (options.library_tables && options.libraries.empty()) {
-        std::fprintf(stderr, "hicFindInsertions: --libraryTables needs --library\n");
+    // --libraryTables needs a sequence library, from --library or a sequence resource of
+    // --resources; it is checked once the resources are resolved (find_insertions).
+    if (options.library_tables && options.libraries.empty() && options.selection.resources.empty()) {
+        std::fprintf(stderr, "hicFindInsertions: --libraryTables needs --library or a sequence resource\n");
         return 2;
     }
     if (options.kmer < 5 || options.kmer > 31 || options.kmer % 2 == 0) {

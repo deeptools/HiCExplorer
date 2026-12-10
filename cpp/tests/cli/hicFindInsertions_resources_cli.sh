@@ -202,6 +202,11 @@ expect "the resource folder is found by HICX_SV_RESOURCES" bash -c "
 expect "--resourceDir wins over the environment variable" bash -c "
     HICX_SV_RESOURCES='$work/nowhere' '$tool' -b '$bam' -r '$ref' -o '$work/env2.tsv' --resourceDir '$res' --resources hg19:alu_hot,te 2> /dev/null &&
     cmp -s '$work/env2.tsv' '$work/res_both.tsv'"
+run res_tables --resourceDir "$res" --resources te --libraryTables "$work/res_tables"
+expect "--libraryTables works with a sequence resource instead of --library" \
+    bash -c "[ -s '$work/res_tables.library.tsv' ] && [ \$(wc -l < '$work/res_tables.library.tsv') -eq \$(wc -l < '$work/plain.library.tsv') ]"
+expect "--libraryTables with only a region resource is refused" \
+    bash -c "! '$tool' -b '$bam' -r '$ref' -o '$work/x.tsv' --resourceDir '$res' --resources hg19:alu_hot --libraryTables '$work/xt' 2> '$work/xt.err' && grep -q 'needs a sequence library' '$work/xt.err'"
 run res_classify --library "$lib" --resourceDir "$res" --classify te --species human
 expect "--classify takes a sequence resource" \
     bash -c "[ \"\$(awk -F'\t' '\$2==8001{print \$22}' '$work/res_classify.tsv')\" = transposon ]"
