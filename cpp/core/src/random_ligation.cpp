@@ -152,8 +152,10 @@ std::vector<char> valid_bins(const CsrMatrix& matrix, const std::vector<CutInter
     for (std::size_t i = 0; i < s.size(); ++i) {
         if (on_chrom[i] && s[i] > 0.0) {
             const double l = std::log(s[i]);
-            valid[i] = (l > med - options.mad_threshold * mad &&
-                        l < med + options.mad_threshold * mad)
+            // bounds included: with zero MAD (equal coverage everywhere) both
+            // bounds are the median, and strict bounds would reject every bin
+            valid[i] = (l >= med - options.mad_threshold * mad &&
+                        l <= med + options.mad_threshold * mad)
                            ? 1
                            : 0;
         }

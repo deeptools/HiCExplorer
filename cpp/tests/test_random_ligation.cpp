@@ -234,3 +234,23 @@ TEST_CASE("random_ligation: correct restores every diagonal and trans block") {
     }
     CHECK(worst < 1e-8);
 }
+
+TEST_CASE("random_ligation: equal coverage everywhere keeps every bin (zero MAD)") {
+    // A constant matrix: every row sum is the same, the MAD is 0, and both
+    // bounds of the window are the median; the bins on the bounds stay valid.
+    const auto bins = make_bins();
+    std::vector<std::int32_t> r, c;
+    std::vector<double> v;
+    for (std::int64_t i = 0; i < kN; ++i) {
+        for (std::int64_t j = 0; j < kN; ++j) {
+            r.push_back(static_cast<std::int32_t>(i));
+            c.push_back(static_cast<std::int32_t>(j));
+            v.push_back(1.0);
+        }
+    }
+    const hicx::CsrMatrix m = hicx::CsrMatrix::from_coo(kN, kN, r, c, std::move(v), "float64");
+    const auto valid = rl::valid_bins(m, bins, {}, test_options());
+    std::int64_t n = 0;
+    for (const char x : valid) { n += x ? 1 : 0; }
+    CHECK(n == kN);
+}
