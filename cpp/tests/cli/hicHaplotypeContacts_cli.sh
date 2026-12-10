@@ -9,6 +9,9 @@
 #  1. --help-json succeeds and looks like a tool spec.
 #  2. pixels and links tables equal the prototype's at --threads 1 and 4 and for
 #     several task sizes (byte identical).
+#  2b. Labels of pairs whose votes come from two chromosomes name the chromosome
+#      (chr1:1111:1|chr2:3333:1); the prototype keyed phase sets by number alone, so the
+#      expected tables differ from it in those two trans rows only.
 #  3. The cool files are those of the prototype (one per label with enough pairs).
 #  4. Unknown chromosome, bad region and missing index fail.
 #
@@ -51,6 +54,10 @@ for threads in 1 4; do
             cmp -s "$p.links.tsv" "$fixtures/expected_s1_hapc.links.tsv"
     done
 done
+# overlapping and repeated regions: a read is collected once, for the first region holding its start
+"$tool" --bam "$bam" --phasedVcf "$vcf" -o "$work/ov" --regions $regions chr1:0-100000 chr1:20000-45000 \
+    --resolution 5000 --minCoolPairs 15 > /dev/null 2> "$work/ov.err"
+expect "overlapping regions give the same pixels" cmp -s "$work/ov.pixels.tsv" "$fixtures/expected_s1_hapc.pixels.tsv"
 expect "eight cool files, one per label with >= 15 pairs" \
     bash -c "[ \$(ls '$work'/t1_c4000000.*.cool | wc -l) -eq 8 ]"
 expect "cool file names (':' -> '_')" bash -c "ls '$work'/t1_c4000000.1111_1.cool '$work'/t1_c4000000.5555_2.cool > /dev/null"

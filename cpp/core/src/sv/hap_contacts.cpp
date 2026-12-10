@@ -32,7 +32,7 @@ struct Mate {
     std::string name;
     std::int32_t tid;
     std::int64_t pos;
-    std::vector<std::pair<std::int64_t, int>> votes;  // (ps, hap)
+    std::vector<std::tuple<std::int32_t, std::int64_t, int>> votes;  // (tid, ps, hap)
 };
 
 bool inside(const std::vector<PlainRegion>& regions, const std::string& chrom, std::int64_t pos) {
@@ -48,21 +48,40 @@ bool inside_one(const PlainRegion& r, const std::string& chrom, std::int64_t pos
     return r.chrom == chrom && r.start <= pos && pos < r.end;
 }
 
-// "PS:h" parts joined by "|" in order of phase set, or "NA".
-std::string label_of(const std::vector<std::pair<std::int64_t, int>>& votes) {
-    std::map<std::int64_t, std::pair<std::int64_t, std::int64_t>> by;
-    for (const auto& [ps, h] : votes) {
-        auto& c = by[ps];
+// "PS:h" parts joined by "|" in order of phase set, or "NA". Phase-set numbers
+// belong to one chromosome, so votes are counted per (chromosome, PS); when the
+// votes of a pair come from two chromosomes the parts are "chrom:PS:h", in
+// order of chromosome and phase set (the label of a pair on one chromosome is
+// unchanged).
+std::string label_of(const std::vector<std::tuple<std::int32_t, std::int64_t, int>>& votes,
+                     const std::vector<std::string>& references) {
+    std::map<std::pair<std::int32_t, std::int64_t>, std::pair<std::int64_t, std::int64_t>> by;
+    for (const auto& [tid, ps, h] : votes) {
+        auto& c = by[{tid, ps}];
         (h == 1 ? c.first : c.second) += 1;
     }
-    std::string label;
-    for (const auto& [ps, c] : by) {
+    bool two_chromosomes = false;
+    for (const auto& [key, c] : by) {
+        two_chromosomes = two_chromosomes || key.first != by.begin()->first.first;
+    }
+    std::vector<std::pair<std::string, std::string>> parts;  // sort key, text
+    for (const auto& [key, c] : by) {
         if (c.first != c.second) {
-            if (!label.empty()) {
-                label += '|';
-            }
-            label += std::to_string(ps) + ':' + (c.first > c.second ? '1' : '2');
+            const std::string chrom = references[static_cast<std::size_t>(key.first)];
+            const std::string text = (two_chromosomes ? chrom + ':' : std::string()) + std::to_string(key.second) +
+                                     ':' + (c.first > c.second ? '1' : '2');
+            parts.emplace_back(two_chromosomes ? chrom : std::string(), text);
         }
+    }
+    // one chromosome: the order of phase sets, as before; two: by chromosome name, then phase set
+    std::stable_sort(parts.begin(), parts.end(),
+                     [](const auto& a, const auto& b) { return a.first < b.first; });
+    std::string label;
+    for (const auto& [key, text] : parts) {
+        if (!label.empty()) {
+            label += '|';
+        }
+        label += text;
     }
     return label.empty() ? "NA" : label;
 }
@@ -129,6 +148,14 @@ HapContactsResult hap_contacts(const HapContactsOptions& options) {
             if (!(task.beg <= start && start < task.end)) {
                 continue;
             }
+            // overlapping or repeated --regions: a read belongs to the first region that holds its start
+            bool earlier = false;
+            for (std::size_t r = 0; r < task.region && !earlier; ++r) {
+                earlier = regions[r].tid == record.tid() && regions[r].start <= start && start < regions[r].end;
+            }
+            if (earlier) {
+                continue;
+            }
             if (record.mate_tid() < 0 ||
                 !inside(plain, references[static_cast<std::size_t>(record.mate_tid())], record.mate_pos())) {
                 continue;
@@ -141,7 +168,7 @@ HapContactsResult hap_contacts(const HapContactsOptions& options) {
             read.decode(record);
             read_votes(read, sites[static_cast<std::size_t>(read.tid)], options.min_bq, votes);
             for (const SiteVote& v : votes) {
-                mate.votes.emplace_back(v.ps, v.hap);
+                mate.votes.emplace_back(record.tid(), v.ps, v.hap);
             }
             found[i].push_back(std::move(mate));
         }
@@ -151,7 +178,7 @@ HapContactsResult hap_contacts(const HapContactsOptions& options) {
     // Reads grouped by name in order of first appearance.
     struct Pair {
         std::vector<std::pair<std::string, std::int64_t>> positions;
-        std::vector<std::pair<std::int64_t, int>> votes;
+        std::vector<std::tuple<std::int32_t, std::int64_t, int>> votes;
     };
     std::vector<Pair> pairs;
     std::unordered_map<std::string, std::size_t> index;
@@ -183,7 +210,7 @@ HapContactsResult hap_contacts(const HapContactsOptions& options) {
         if (p.positions.size() != 2) {
             continue;
         }
-        const std::string lab = label_of(p.votes);
+        const std::string lab = label_of(p.votes, references);
         std::sort(p.positions.begin(), p.positions.end());
         const auto& [c1, p1] = p.positions[0];
         const auto& [c2, p2] = p.positions[1];
