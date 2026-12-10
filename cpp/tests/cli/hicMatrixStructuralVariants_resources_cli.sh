@@ -35,7 +35,7 @@ colnum() { grep -v '^#' "$1" | head -1 | tr '\t' '\n' | grep -n -x "$2" | cut -d
 count_where() { # file, column name, value: rows (without the header) whose column has the value
     local n
     n=$(colnum "$1" "$2")
-    grep -v '^#' "$1" | awk -F'\t' -v n="$n" -v v="$3" 'NR>1 && $n==v' | wc -l
+    grep -v '^#' "$1" | awk -F'\t' -v n="$n" -v v="$3" 'NR>1 && $n==v' | wc -l | tr -d ' '
 }
 rows() { grep -vc '^#' "$1"; }
 
@@ -69,7 +69,7 @@ run relax --regionsFile "$work/hot.bed" --regionsMode relax
 expect "relax keeps all rows" test "$(rows "$work/relax.tsv")" -eq "$(rows "$work/plain.tsv")"
 expect "relax changes no other column" bash -c "
     cmp -s <(grep -v '^#' '$work/relax.tsv' | rev | cut -f2- | rev) <(grep -v '^#' '$work/plain.tsv')"
-expect "relax flags exactly the two events of the interval" bash -c "[ \"\$(grep -v '^#' '$work/relax.tsv' | awk -F'\t' 'NR>1 && \$NF==1' | wc -l)\" = 2 ]"
+expect "relax flags exactly the two events of the interval" bash -c "[ \"\$(grep -v '^#' '$work/relax.tsv' | awk -F'\t' 'NR>1 && \$NF==1' | wc -l)\" -eq 2 ]"
 expect "the stderr names the files" bash -c "grep -q 'hot.bed' '$work/restrict.err'"
 
 res=$work/res
@@ -117,7 +117,7 @@ run relax --regionsFile "$work/hot.bed" --regionsMode relax
 expect "relax keeps all rows" test "$(rows "$work/relax.tsv")" -eq "$(rows "$work/plain.tsv")"
 expect "relax changes no other column" bash -c "
     cmp -s <(grep -v '^#' '$work/relax.tsv' | rev | cut -f2- | rev) <(grep -v '^#' '$work/plain.tsv')"
-expect "relax flags exactly the two events of the interval" bash -c "[ \"\$(grep -v '^#' '$work/relax.tsv' | awk -F'\t' 'NR>1 && \$NF==1' | wc -l)\" = 2 ]"
+expect "relax flags exactly the two events of the interval" bash -c "[ \"\$(grep -v '^#' '$work/relax.tsv' | awk -F'\t' 'NR>1 && \$NF==1' | wc -l)\" -eq 2 ]"
 expect "the stderr names the files" bash -c "grep -q 'hot.bed' '$work/restrict.err'"
 
 res=$work/res
@@ -148,7 +148,7 @@ run problem_res --junctions "$work/j.tsv" --resourceDir "$res" --resources hg19:
 expect "a resource of the role problem is a problem region" bash -c "cmp -s <(grep -v '^#' '$work/problem_res.tsv') <(grep -v '^#' '$work/problem.tsv')"
 run dropped --junctions "$work/j.tsv" --problemFile "$res/hg19/bad.bed" --dropProblemRegions
 expect "--dropProblemRegions removes the events" bash -c "
-    [ \"\$(grep -v '^#' '$work/dropped.tsv' | awk -F'\t' 'NR>1 && \$NF==1' | wc -l)\" = 0 ] &&
+    [ \"\$(grep -v '^#' '$work/dropped.tsv' | awk -F'\t' 'NR>1 && \$NF==1' | wc -l)\" -eq 0 ] &&
     [ \$(( \$(grep -vc '^#' '$work/dropped.tsv') )) -lt \$(( \$(grep -vc '^#' '$work/problem.tsv') )) ]"
 printf 'chrA\t1000000\t1000001\tchrC\t1000000\t1000001\tother\t1\t.\t.\n' > "$work/excl.bedpe"
 run addmode --junctions "$work/j.tsv" --problemFile "$res/hg19/bad.bed" --excludeJunctions "$work/excl.bedpe"
