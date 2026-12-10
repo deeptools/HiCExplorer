@@ -69,16 +69,32 @@ double cast_to_dtype(double value, const std::string& dtype) {
 
 }  // namespace
 
+namespace {
+CsrMatrix reduce_matrix_always(const CsrMatrix& matrix,
+                               const std::vector<std::vector<std::int64_t>>& bins_to_merge,
+                               bool use_triu, bool diagonal);
+}  // namespace
+
 CsrMatrix reduce_matrix(const CsrMatrix& matrix,
                         const std::vector<std::vector<std::int64_t>>& bins_to_merge,
                         bool use_triu, bool diagonal) {
-    const std::int64_t rows = matrix.rows();
-    const std::int64_t groups = static_cast<std::int64_t>(bins_to_merge.size());
-    if (groups == rows) {
+    if (static_cast<std::int64_t>(bins_to_merge.size()) == matrix.rows()) {
         // reduceMatrix.py:154-155 short circuits here and hands back the input
         // itself, neither triangle selected nor symmetrised.
         return matrix;
     }
+    return reduce_matrix_always(matrix, bins_to_merge, use_triu, diagonal);
+}
+
+namespace {
+// reduce_matrix without the short circuit: also a plan with one row per group
+// that reorders or leaves out rows is applied (merge_bins_genome with a
+// chromosome sizes file in another order).
+CsrMatrix reduce_matrix_always(const CsrMatrix& matrix,
+                               const std::vector<std::vector<std::int64_t>>& bins_to_merge,
+                               bool use_triu, bool diagonal) {
+    const std::int64_t rows = matrix.rows();
+    const std::int64_t groups = static_cast<std::int64_t>(bins_to_merge.size());
 
     // map_ in the Python: the group every input index belongs to, -1 for the
     // indices that are dropped.
@@ -269,6 +285,7 @@ CsrMatrix reduce_matrix(const CsrMatrix& matrix,
     symmetric.eliminate_zeros();
     return symmetric;
 }
+}  // namespace
 
 BinMergePlan plan_bin_merge(const std::vector<CutInterval>& intervals,
                             std::int64_t num_bins) {
@@ -646,8 +663,17 @@ MatrixData merge_bins_genome(const MatrixData& input, std::int64_t num_bins,
     BinMergePlan plan =
         plan_bin_merge_genome(input.cut_intervals, num_bins, chromosome_lengths, resolution);
 
+    // The short circuit of reduce_matrix (as many groups as rows) is only right
+    // for the identity plan; a genome layout in another chromosome order, or
+    // one that adds and leaves out bins in equal number, must move the rows.
+    bool identity = static_cast<std::int64_t>(plan.bins_to_merge.size()) == input.matrix.rows();
+    for (std::size_t k = 0; identity && k < plan.bins_to_merge.size(); ++k) {
+        identity = plan.bins_to_merge[k].size() == 1 &&
+                   plan.bins_to_merge[k][0] == static_cast<std::int64_t>(k);
+    }
     MatrixData merged;
-    merged.matrix = reduce_matrix(input.matrix, plan.bins_to_merge, true, true);
+    merged.matrix = identity ? reduce_matrix(input.matrix, plan.bins_to_merge, true, true)
+                             : reduce_matrix_always(input.matrix, plan.bins_to_merge, true, true);
     merged.matrix.eliminate_zeros();
     merged.cut_intervals = std::move(plan.intervals);
     // The correction factors and distance counts of the input belong to the
@@ -676,7 +702,12 @@ ChromosomeLengths fixed_size_tiling(const std::vector<CutInterval>& bins,
     if (bins.empty()) {
         return lengths;
     }
-    size = bins[0].end - bins[0].start;
+    // The widest bin is the bin size: the first bin may be the short last bin
+    // of a chromosome shorter than one bin (chrM first in the table).
+    size = 0;
+    for (const CutInterval& bin : bins) {
+        size = std::max(size, bin.end - bin.start);
+    }
     if (size <= 0) {
         return {};
     }
