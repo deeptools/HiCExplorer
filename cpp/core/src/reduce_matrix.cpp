@@ -665,4 +665,41 @@ MatrixData merge_bins_genome(const MatrixData& input, std::int64_t num_bins,
     return merged;
 }
 
+MatrixData merge_bins_for_resolution(const MatrixData& input, std::int64_t num_bins) {
+    const std::vector<CutInterval>& bins = input.cut_intervals;
+    if (bins.empty() || num_bins < 1) {
+        return merge_bins(input, num_bins);
+    }
+    const std::int64_t size = bins[0].end - bins[0].start;
+    // A tiling from 0 in steps of `size`, each chromosome in one block, only
+    // its last bin shorter: anything else keeps the plan of merge_bins.
+    ChromosomeLengths lengths;
+    bool tiled = size > 0;
+    for (std::size_t i = 0; tiled && i < bins.size(); ++i) {
+        const CutInterval& bin = bins[i];
+        const bool first = i == 0 || bins[i - 1].chrom != bin.chrom;
+        const bool last = i + 1 == bins.size() || bins[i + 1].chrom != bin.chrom;
+        const std::int64_t expected_start = first ? 0 : bins[i - 1].end;
+        const std::int64_t width = bin.end - bin.start;
+        if (bin.start != expected_start || width <= 0 || width > size ||
+            (!last && width != size)) {
+            tiled = false;
+            break;
+        }
+        if (first) {
+            for (const auto& entry : lengths) {
+                if (entry.first == bin.chrom) {
+                    tiled = false;  // the chromosome appears in two blocks
+                }
+            }
+            lengths.emplace_back(bin.chrom, 0);
+        }
+        lengths.back().second = bin.end;
+    }
+    if (!tiled) {
+        return merge_bins(input, num_bins);
+    }
+    return merge_bins_genome(input, num_bins, lengths, size);
+}
+
 }  // namespace hicx

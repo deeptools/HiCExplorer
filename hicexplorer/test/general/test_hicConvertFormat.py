@@ -527,7 +527,7 @@ def test_mcool_with_resolutions_and_several_matrices_exits_before_writing(tmp_pa
 
 
 def test_cool_to_mcool_merges_bins_exactly():
-    """--outputFormat mcool with -r drives hicMergeMatrixBins.merge_bins.
+    """--outputFormat mcool with -r merges the bins of the source resolution.
 
     Three resolutions are written under /resolutions/<res>. The 50 kb one is
     the source resolution and is copied unchanged; the other two are block
@@ -555,8 +555,11 @@ def test_cool_to_mcool_merges_bins_exactly():
     assert len(source.nan_bins) == 664
     upper = triu_module(source.matrix, k=0, format='coo')
 
-    expected_shapes = {50000: 3383, 100000: 1697, 200000: 846}
-    expected_grouped = {50000: 3383, 100000: 3383, 200000: 3377}
+    # HiCExplorer 4.1 keeps the short last group of every chromosome, so all
+    # 3383 source bins reach every resolution (4.0 and 3.7.6 dropped six at
+    # 200 kb, a 200 kb level of 846 bins).
+    expected_shapes = {50000: 3383, 100000: 1697, 200000: 852}
+    expected_grouped = {50000: 3383, 100000: 3383, 200000: 3383}
     for resolution in (50000, 100000, 200000):
         new = hm.hiCMatrix(outfile.name + '::/resolutions/' + str(resolution))
         assert new.matrix.shape == (expected_shapes[resolution],

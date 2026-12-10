@@ -821,7 +821,7 @@ int run(const Arguments& args) {
                     const std::int64_t merge_factor =
                         bin_size == 0 ? 0 : resolution / bin_size;
                     hicx::MatrixData merged =
-                        resolution != bin_size ? hicx::merge_bins(base, merge_factor)
+                        resolution != bin_size ? hicx::merge_bins_for_resolution(base, merge_factor)
                                                : base;
                     hicx::CoolSaveOptions options = cool_options(
                         args, loaded, format_was_h5, args.enforce_integer, j > 0,

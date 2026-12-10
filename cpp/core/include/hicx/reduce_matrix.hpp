@@ -140,6 +140,20 @@ using ChromosomeLengths = std::vector<std::pair<std::string, std::int64_t>>;
                                            const ChromosomeLengths& chromosome_lengths,
                                            std::int64_t resolution);
 
+// Merge into a coarser resolution for an mcool level (hicConvertFormat
+// --outputFormat mcool --resolutions, hicBuildMatrix with several bin sizes).
+// Fixed in HiCExplorer 4.1: merge_bins drops a trailing group of fewer than
+// num_bins/2 bins at each chromosome end, so a coarser level lost the last
+// partial bin of every chromosome and every chromosome shorter than half the
+// new bin size (chrM at 50 kb from 5 kb bins) together with all its contacts.
+// For a fixed-size bin table, the chromosome lengths are taken from the bin
+// table (end of the last bin) and the groups follow merge_bins_genome, which
+// keeps every group; a merged bin at a chromosome end is shorter, as in
+// cooler. A bin table that is not a fixed-size tiling from position 0
+// (restriction fragments) still goes through merge_bins.
+[[nodiscard]] MatrixData merge_bins_for_resolution(const MatrixData& input,
+                                                   std::int64_t num_bins);
+
 }  // namespace hicx
 
 #endif  // HICX_REDUCE_MATRIX_HPP
