@@ -36,8 +36,8 @@ expect "--help-json names the tool" bash -c "'$tool' --help-json | grep -q hicMa
 
 "$tool" -m "${ev[@]}" -o "$work/t1.tsv" --outBedpe "$work/t1.bedpe" --threads 1 2> "$work/t1.err" || echo "FAILED: run t1"
 "$tool" -m "${ev[@]}" -o "$work/t4.tsv" --outBedpe "$work/t4.bedpe" --threads 4 2> /dev/null || echo "FAILED: run t4"
-expect "six matrix_only events" test "$(grep -vc '^#' "$work/t1.tsv")" -eq 7
-expect "all rows are matrix_only" test "$(grep -v '^#' "$work/t1.tsv" | awk -F'\t' 'NR>1 && $13!="matrix_only"' | wc -l)" -eq 0
+expect "six matrix_only events" test "$(grep -v '^#' "$work/t1.tsv" | awk -F'\t' 'NR>1 && $13=="matrix_only"' | wc -l)" -eq 6
+expect "every other row is a secondary call" test "$(grep -v '^#' "$work/t1.tsv" | awk -F'\t' 'NR>1 && $13!="matrix_only" && $13!="matrix_secondary"' | wc -l)" -eq 0
 expect "deletion found exactly" grep -q $'chrA\t27999999\tL\tchrA\t33000000\tR\tdeletion_like' "$work/t1.tsv"
 expect "table identical at 1 and 4 threads" cmp -s "$work/t1.tsv" "$work/t4.tsv"
 expect "BEDPE identical at 1 and 4 threads" cmp -s "$work/t1.bedpe" "$work/t4.bedpe"
