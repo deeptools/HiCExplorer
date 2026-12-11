@@ -327,6 +327,13 @@ add_test(NAME hicPrepareQCreport_prettyReport_cli
          COMMAND ${HICX_BASH} "${CMAKE_CURRENT_SOURCE_DIR}/cli/hicPrepareQCreport_prettyReport_cli.sh"
                  $<TARGET_FILE:hicPrepareQCreport> "${HICX_TEST_DATA}")
 
+# The reference-based QC report (--prettyReport, --qcProtocol, --qcGenome,
+# --qcCellType) of the four QC tools: C++ only, checked here.
+add_test(NAME hicQC_referenceReport_cli
+         COMMAND ${HICX_BASH} "${CMAKE_CURRENT_SOURCE_DIR}/cli/hicQC_referenceReport_cli.sh"
+                 $<TARGET_FILE:hicPrepareQCreport> $<TARGET_FILE:hicBuildMatrix>
+                 $<TARGET_FILE:hicBuildMatrixMicroC> $<TARGET_FILE:hicQuickQC> "${HICX_TEST_DATA}")
+
 # hicPlotMatrix --matrix2 (cpp/PLAN.md tier 9): a v4-only upper/lower triangle
 # comparison heatmap with no Python counterpart, checked here element-wise
 # rather than through cpp/scripts/equiv.py.

@@ -29,6 +29,7 @@
 
 #include "build_matrix_impl.hpp"
 #include "hicx/argparse.hpp"
+#include "qc_report_options.hpp"
 
 namespace {
 
@@ -45,7 +46,9 @@ const char* const kUsage =
     "                            [--inputBufferSize INPUTBUFFERSIZE] [--doTestRun]\n"
     "                            [--doTestRunLines DOTESTRUNLINES]\n"
     "                            [--skipDuplicationCheck]\n"
-    "                            [--chromosomeSizes txt file] [--help] [--version]\n";
+    "                            [--chromosomeSizes txt file] [--prettyReport]\n"
+    "                            [--qcProtocol PROTOCOL] [--qcGenome GENOME]\n"
+    "                            [--qcCellType NAME] [--help] [--version]\n";
 
 const char* const kHelp =
     "\n"
@@ -86,6 +89,7 @@ const char* const kHelp =
     "                        Skip the identification of duplicated read pairs.\n"
     "  --chromosomeSizes txt file, -cs txt file\n"
     "                        File with the chromosome sizes for your genome.\n"
+    HICX_QC_REPORT_HELP("micro-c")
     "  --help, -h            show this help message and exit\n"
     "  --version             show program's version number and exit\n";
 
@@ -164,6 +168,7 @@ Arguments parse_micro_c_arguments(int argc, char** argv) {
         .metavar("txt file")
         .input({"txt"})
         .help("File with the chromosome sizes for your genome.");
+    add_qc_report_options(optional, "micro-c");
     optional.add({"--help", "-h"}).action(cli::Action::Help).help("show this help message and exit");
     optional.add({"--version"}).version(std::string("%(prog)s ") + hicx::kVersion);
 
@@ -188,6 +193,7 @@ Arguments parse_micro_c_arguments(int argc, char** argv) {
     args.do_test_run_lines = ns.integer("doTestRunLines");
     args.skip_duplication_check = ns.flag("skipDuplicationCheck");
     args.chromosome_sizes = ns.opt_str("chromosomeSizes").value_or("");
+    g_qc_report = read_qc_report_options(ns);
     return args;
 }
 

@@ -74,6 +74,7 @@
 #include "hicx/argparse.hpp"
 #include "hicx/bam_file.hpp"
 #include "hicx/random_ligation_qc.hpp"
+#include "qc_report_options.hpp"
 #include "quick_qc_impl.hpp"
 
 namespace {
@@ -84,7 +85,8 @@ const char* const kUsage =
     "                  --restrictionSequence RESTRICTIONSEQUENCE\n"
     "                  [RESTRICTIONSEQUENCE ...] --danglingSequence DANGLINGSEQUENCE\n"
     "                  [DANGLINGSEQUENCE ...] [--lines LINES] [--protocol PROTOCOL]\n"
-    "                  [--help] [--version]\n";
+    "                  [--prettyReport] [--qcProtocol PROTOCOL] [--qcGenome GENOME]\n"
+    "                  [--qcCellType NAME] [--help] [--version]\n";
 
 const char* const kHelp =
     "\n"
@@ -113,6 +115,7 @@ const char* const kHelp =
     "                        the cis pairs and the read orientations with public\n"
     "                        libraries of this protocol: any, arima, microc, omnic,\n"
     "                        hic_4cutter, hic_6cutter, dnase_hic. (Default: any).\n"
+    HICX_QC_REPORT_HELP("hic-unspecified")
     "  --help, -h            show this help message and exit\n"
     "  --version             show program's version number and exit\n";
 
@@ -194,6 +197,7 @@ Arguments parse_arguments(int argc, char** argv) {
         .choices({"any", "arima", "microc", "omnic", "hic_4cutter", "hic_6cutter", "dnase_hic"})
         .cpp_only("new in 4.1: the random-ligation panel")
         .help("The protocol of the library, for the random-ligation panel.");
+    add_qc_report_options(optional, "hic-unspecified");
     optional.add({"--help", "-h"}).action(cli::Action::Help).help("show this help message and exit");
     optional.add({"--version"}).version(std::string("%(prog)s ") + hicx::kVersion);
 
@@ -206,6 +210,7 @@ Arguments parse_arguments(int argc, char** argv) {
     args.dangling_sequences = ns.strs("danglingSequence");
     args.do_test_run_lines = ns.integer("lines");
     g_protocol = ns.str("protocol");
+    g_qc_report = read_qc_report_options(ns);
 
     // hicQuickQC.py:101-123, the fixed part of the hicBuildMatrix command line.
     args.do_test_run = true;
