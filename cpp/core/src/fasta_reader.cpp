@@ -218,11 +218,13 @@ std::string reverse_complement(const std::string& text) {
     return result;
 }
 
-void read_fasta(const std::string& path, bool gzipped,
-                const std::function<void(const std::string&, const std::string&)>& visit) {
+void read_fasta_headers(const std::string& path, bool gzipped,
+                        const std::function<void(const std::string&, const std::string&,
+                                                 const std::string&)>& visit) {
     LineReader reader(path, gzipped);
     std::string line;
     std::string name;
+    std::string description;
     std::string sequence;
     bool in_record = false;
     std::size_t line_number = 0;
@@ -238,10 +240,14 @@ void read_fasta(const std::string& path, bool gzipped,
         }
         if (!line.empty() && line[0] == '>') {
             if (in_record) {
-                visit(name, sequence);
+                visit(name, description, sequence);
             }
             // record.name is the header up to the first whitespace.
             std::string header = line.substr(1);
+            while (!header.empty() && (header.back() == '\r' || header.back() == '\n')) {
+                header.pop_back();
+            }
+            description = header;
             const std::size_t space = header.find_first_of(" \t\r\n");
             name = space == std::string::npos ? header : header.substr(0, space);
             while (!name.empty() &&
@@ -262,7 +268,15 @@ void read_fasta(const std::string& path, bool gzipped,
                                  "' is not a FASTA file: no line starts with '>'"
                                  " (a FASTA record begins with a '>name' header line)");
     }
-    visit(name, sequence);
+    visit(name, description, sequence);
+}
+
+void read_fasta(const std::string& path, bool gzipped,
+                const std::function<void(const std::string&, const std::string&)>& visit) {
+    read_fasta_headers(path, gzipped,
+                       [&](const std::string& name, const std::string&, const std::string& sequence) {
+                           visit(name, sequence);
+                       });
 }
 
 std::vector<RestrictionSite> find_restriction_sites(const std::vector<std::string>& patterns,

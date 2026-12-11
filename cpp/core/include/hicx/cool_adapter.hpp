@@ -203,6 +203,49 @@ void for_each_corrected_pixel_chunk(const CoolFile& cool, std::int64_t row_first
                                     std::int64_t col_last, const CoolLoadOptions& options,
                                     const std::function<void(const PixelChunk&)>& visit);
 
+// One chunk of stored pixels with both values of every pixel: the raw stored
+// count and the corrected (balanced) value the load would give it.
+struct RawBalancedChunk {
+    std::vector<std::int64_t> bin1;
+    std::vector<std::int64_t> bin2;
+    std::vector<double> raw;
+    std::vector<double> balanced;
+};
+
+// The pixels of rows [row_first, row_last) with a column in [col_first,
+// col_last), as for_each_corrected_pixel_chunk delivers them (a pixel whose
+// corrected value is NaN or 0 is dropped), but each with its raw count next to
+// the corrected value, for statistics that need the counting noise of a
+// balanced pixel (a Poisson z-score on raw counts). `correction` is the
+// result of cool_correction, read once by the caller instead of once per call,
+// which matters for many small rectangles; nullopt delivers raw = balanced.
+// Any rectangle is allowed, so the inter-chromosomal block between two
+// chromosomes (rows of the first, columns of the second) is one call; a cool
+// stores the upper triangle, so rows must belong to the lower bin numbers.
+void for_each_balanced_raw_pixel_chunk(const CoolFile& cool,
+                                       const std::optional<CoolCorrection>& correction,
+                                       std::int64_t row_first, std::int64_t row_last,
+                                       std::int64_t col_first, std::int64_t col_last,
+                                       const std::function<void(const RawBalancedChunk&)>& visit);
+
+// A dense rectangle of balanced values: rows [row_first, row_last) by columns
+// [col_first, col_last) of the whole symmetric matrix (global bin ids), row
+// major. The file stores the upper triangle only, so a rectangle that crosses
+// the diagonal is assembled from both orientations. An entry is NaN when the
+// correction of its row or column bin is NaN or not positive (a masked bin);
+// a valid pair without a stored pixel is 0. Without a weight column the
+// values are the stored counts and no bin is masked. The correction is the
+// one of cool_correction() and may be passed in, to read many rectangles of
+// one file without reading the weights each time.
+[[nodiscard]] std::vector<double> read_cool_block(const CoolFile& cool,
+                                                  const std::optional<CoolCorrection>& correction,
+                                                  std::int64_t row_first, std::int64_t row_last,
+                                                  std::int64_t col_first, std::int64_t col_last);
+[[nodiscard]] std::vector<double> read_cool_block(const CoolFile& cool, std::int64_t row_first,
+                                                  std::int64_t row_last, std::int64_t col_first,
+                                                  std::int64_t col_last,
+                                                  const CoolLoadOptions& options = CoolLoadOptions());
+
 // hicmatrix.lib.Cool.load.
 [[nodiscard]] CoolLoadResult read_cool(const std::string& uri,
                                        const CoolLoadOptions& options = CoolLoadOptions());
@@ -255,6 +298,47 @@ struct CoolSaveOptions {
 // `data` is modified in place exactly where the Python modifies it.
 void write_cool(const std::string& path, MatrixData& data,
                 const CoolSaveOptions& options = CoolSaveOptions());
+
+// A cool from a bin table and integer pixels: write_cool of the upper triangle
+// matrix built from (bin1, bin2, count) triplets with bin1 <= bin2. Duplicate
+// pairs are summed. Counts are stored as int32 (as hicBuildMatrix does).
+struct CountPixel {
+    std::int32_t bin1 = 0;
+    std::int32_t bin2 = 0;
+    std::int64_t count = 0;
+};
+void write_count_cool(const std::string& path, const std::vector<CutInterval>& bins,
+                      const std::vector<CountPixel>& pixels);
+
+// A pixel value column of write_cool_pixels: the name and the dtype of the file
+// ("int32", "int64", "float32" or "float64").
+struct PixelColumnSpec {
+    std::string name;
+    std::string dtype;
+};
+
+// A block of pixels in storage order: upper triangle, ascending bin1 and, within
+// bin1, ascending bin2; values[k] is the column columns[k] of the call.
+struct PixelColumnChunk {
+    std::vector<std::int32_t> bin1;
+    std::vector<std::int32_t> bin2;
+    std::vector<std::vector<double>> values;
+};
+
+// A cool whose pixel table has more value columns than "count" (cooler's
+// create_cooler with `columns`): the standard groups (chroms, bins, pixels,
+// indexes) are the ones every cooler tool reads, the further columns are
+// ordinary pixel columns. `next` fills the next block and returns false at the
+// end; the first column is the one called "count" by the readers of the matrix
+// layer. `weights` (one per bin) is written as the bin column "weight" when
+// given. mode "w" creates the file, "a" adds the cooler (a group of an mcool, or
+// the root) to an existing file and keeps what else it holds. Provenance as in
+// write_cool.
+void write_cool_pixels(const std::string& uri, const std::vector<CutInterval>& bins,
+                       const std::vector<PixelColumnSpec>& columns,
+                       const std::function<bool(PixelColumnChunk&)>& next,
+                       const CoolSaveOptions& options = CoolSaveOptions(), const std::string& mode = "w",
+                       const std::vector<double>* weights = nullptr);
 
 }  // namespace hicx
 

@@ -48,6 +48,16 @@ hicPCA, GM12878 chr1, 100 kb                   11.1 s        4.0 s         2.8x 
 Stripe calling with ``hicDetectStripes`` gives the stripes of Stripenn on 22 GM12878 autosomes at 10 kb in 210 s
 instead of 3,015 s. The benchmarks page of the documentation gives the data, the threads and the CHiCAGO runs.
 
+HiCExplorer 4.1 (December 2026) adds tools for structural variants (``hicFindJunctions``, ``hicFindSmallVariants``,
+``hicFindInsertions``, ``hicMatrixStructuralVariants``, ``hicChainStructuralVariants``,
+``hicStructuralVariantHaplotype``, ``hicHaplotypeContacts``, ``hicPlotStructuralVariants``), for multimapping read
+pairs (``hicAllocateMultimappers``), for ligation molecules (``hicMoleculeWalks``, ``hicBuildMatrixPoreC``) and for
+random ligation (``hicCorrectRandomLigation``). The news page lists the new options.
+
+To estimate the fraction of random-ligation contacts of a matrix and write the corrected matrix::
+
+   $ hicCorrectRandomLigation -m matrix.cool --report rl.json -o matrix_corrected.cool
+
 New in version 4:
 
 - **Capture Hi-C with CHiCAGO**: ``chicChicagoBackgroundModel``, ``chicChicagoScores``,
@@ -60,6 +70,8 @@ New in version 4:
   with replicates.
 - **Quality control**: ``hicMatrixQC`` reports on finished cool and mcool matrices, and ``hicCorrelate`` computes
   the reproducibility measures SCC, GenomeDISCO, HiC-Spector, QuASAR-Rep and ENT3C.
+- **Random ligation** (4.1): ``hicCorrectRandomLigation`` estimates the fraction of contacts from random ligation
+  and removes it, and ``hicMatrixQC`` and ``hicQuickQC`` compare it with public libraries of the same protocol.
 - **Formats**: ``hicConvertFormat`` reads .hic files of versions 6 to 9 and writes versions 8 and 9, and
   ``hicBuildMatrix`` reads the 4DN .pairs format.
 
@@ -107,7 +119,7 @@ HiCExplorer runs on Linux (x86_64 and arm64) and macOS (arm64). We recommend ins
 
 ::
 
-   $ conda create --name hicexplorer -c conda-forge -c bioconda hicexplorer=4.0
+   $ conda create --name hicexplorer -c conda-forge -c bioconda hicexplorer=4.1.0
    $ conda activate hicexplorer
 
 The package contains the command-line tools and the Python API. To learn more about conda environments, see the

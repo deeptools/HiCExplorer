@@ -1,4 +1,4 @@
-# Created with HiCExplorer's hicInterIntraTAD version 4.0.0
+# Created with HiCExplorer's hicInterIntraTAD version 4.1.0
 # Chromosome	start	end	name	score	strand	inter_left_sum	inter_right_sum	inter_left_density	inter_right_density	inter_left_number_of_contacts	inter_right_number_of_contacts	inter_left_number_of_contacts_nnz	inter_right_number_of_contacts_nnz	intra_sum	intra_number_of_contacts	intra_number_of_contacts_nnz	intra_density	inter_left_intra_ratio	inter_right_intra_ratio	inter_left_inter_right_intra_ratio
 chr1	4400000	6200000	ID_0.01_1	-0.5630275	.	0	1.092486764559424	0	1.0	0	198	0	198	7.085914765871746	324	324	1.0	0.0	0.15417723761245675	0.15417723761245675
 chr1	6200000	7300000	ID_0.01_2	-0.235798	.	1.092486764559424	1.2137088259999487	1.0	1.0	198	242	198	242	3.4378741299231907	121	121	1.0	0.3177797450611819	0.3530405070493565	0.6708202521105384

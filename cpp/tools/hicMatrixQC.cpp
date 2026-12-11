@@ -30,7 +30,11 @@ const char* const kUsage =
     "                   [--shortRangeCutoff BP] [--decayRange LOW HIGH]\n"
     "                   [--mapResolutionContacts N] [--mapResolutionFraction F]\n"
     "                   [--madThreshold LOWER UPPER] [--transThreshold X]\n"
-    "                   [--maxChromosomes N] [--weightColumn NAME] [--threads INT]\n"
+    "                   [--maxChromosomes N] [--weightColumn NAME]\n"
+    "                   [--protocol PROTOCOL] [--randomLigationBinSize BP]\n"
+    "                   [--randomLigationEstimationBinSize BP]\n"
+    "                   [--randomLigationChromosomes NAME [NAME ...]]\n"
+    "                   [--noRandomLigation] [--threads INT]\n"
     "                   [--help] [--version]\n";
 
 const char* const kHelp =
@@ -46,7 +50,11 @@ const char* const kHelp =
     "  - the coverage per bin and the bins hicCorrectMatrix' MAD filter removes,\n"
     "  - the state of the balancing weights,\n"
     "  - observed over expected trans contacts per chromosome pair,\n"
-    "  - X over autosome coverage, chromosome Y and chromosome M.\n"
+    "  - X over autosome coverage, chromosome Y and chromosome M,\n"
+    "  - the random-ligation panel: the fraction phi of contacts from random\n"
+    "    ligation, the trans share, the short-range share of the cis contacts\n"
+    "    and the read orientations, compared with public libraries of the same\n"
+    "    protocol.\n"
     "\n"
     "Every matrix is read once, in chunks, so that memory use depends on the\n"
     "number of bins and not on the number of contacts. The report is an HTML\n"
@@ -103,6 +111,21 @@ const char* const kHelp =
     "                        statistics use all chromosomes. (Default: 30).\n"
     "  --weightColumn NAME   The bin column of the balancing weights. (Default:\n"
     "                        weight).\n"
+    "  --protocol PROTOCOL   The protocol of the library, for the comparison with\n"
+    "                        public libraries: any, arima, microc, omnic,\n"
+    "                        hic_4cutter, hic_6cutter, dnase_hic. (Default: any).\n"
+    "  --randomLigationBinSize BP\n"
+    "                        phi is estimated from the pixels summed into bins of\n"
+    "                        this size, read at the coarsest resolution of the file\n"
+    "                        that divides it. (Default: 1000000).\n"
+    "  --randomLigationEstimationBinSize BP\n"
+    "                        Coarse bin size of the trans cells of the estimate\n"
+    "                        (hicCorrectRandomLigation --estimationBinSize).\n"
+    "                        (Default: 5000000).\n"
+    "  --randomLigationChromosomes NAME [NAME ...]\n"
+    "                        Chromosomes of the estimate. (Default: the autosomes\n"
+    "                        and X).\n"
+    "  --noRandomLigation    Leave out the random-ligation panel.\n"
     "  --threads INT, -p INT\n"
     "                        Number of threads. Each thread holds two vectors with\n"
     "                        one value per bin. (Default: 4).\n"
@@ -182,6 +205,24 @@ Arguments parse_arguments(int argc, char** argv) {
     optional.add({"--weightColumn"})
         .default_value(hicx::json::Value::string("weight"))
         .help("The bin column of the balancing weights.");
+    optional.add({"--protocol"})
+        .default_value(hicx::json::Value::string("any"))
+        .choices({"any", "arima", "microc", "omnic", "hic_4cutter", "hic_6cutter", "dnase_hic"})
+        .help("The protocol of the library, for the comparison with public libraries.");
+    optional.add({"--randomLigationBinSize"})
+        .type("int")
+        .default_value(std::int64_t{1000000})
+        .help("Bin size (bp) of the matrix the random-ligation fraction is estimated from.");
+    optional.add({"--randomLigationEstimationBinSize"})
+        .type("int")
+        .default_value(std::int64_t{5000000})
+        .help("Coarse bin size (bp) of the trans cells of the estimate.");
+    optional.add({"--randomLigationChromosomes"})
+        .nargs("+")
+        .help("Chromosomes of the estimate. Default: the autosomes and X.");
+    optional.add({"--noRandomLigation"})
+        .action(cli::Action::StoreTrue)
+        .help("Leave out the random-ligation panel.");
     optional.add({"--threads", "-p"})
         .type("int")
         .metavar("INT")
@@ -244,6 +285,17 @@ Arguments parse_arguments(int argc, char** argv) {
     }
     o.max_chromosomes = static_cast<std::size_t>(chromosomes);
     o.weight_column = ns.str("weightColumn");
+    o.random_ligation = !ns.flag("noRandomLigation");
+    o.protocol = ns.str("protocol");
+    o.rl_bin_size = ns.integer("randomLigationBinSize");
+    o.rl_estimation_bin_size = ns.integer("randomLigationEstimationBinSize");
+    if (o.rl_bin_size <= 0 || o.rl_estimation_bin_size < o.rl_bin_size) {
+        fail("argument --randomLigationEstimationBinSize: needs 0 < --randomLigationBinSize <= "
+             "--randomLigationEstimationBinSize");
+    }
+    if (ns.given("randomLigationChromosomes")) {
+        o.rl_chromosomes = ns.strs("randomLigationChromosomes");
+    }
     const std::int64_t threads = ns.integer("threads");
     if (threads < 1) {
         fail("argument --threads: must be at least 1");

@@ -1864,7 +1864,7 @@ std::string qc_now_iso() {
 
 void write_qc_pretty_report(const std::string& folder, const std::vector<std::string>& log_texts,
                             const std::optional<std::vector<std::string>>& labels,
-                            const QcThresholds& thresholds) {
+                            const QcThresholds& thresholds, const QcReportOptions& report) {
     const QcFrame frame = build_qc_frame(log_texts, labels);
     const double margin = thresholds.warn_margin_fraction;
     const std::size_t n = frame.index.size();
@@ -2235,8 +2235,64 @@ void write_qc_pretty_report(const std::string& folder, const std::vector<std::st
         qc_write_download(full.body, "QC_table.txt");
     }
 
-    const std::vector<QcSection*> sections = {&overview,    &sequenced_section, &unmappable, &discarded,
-                                              &distance,    &orientation,       &full};
+    // --- The comparison with the reference libraries -------------------------
+    // The counts of each sample from the QC log; a line the log lacks stays NaN.
+    std::vector<qc_reference::SampleCounts> reference_samples(n);
+    for (std::size_t row = 0; row < n; ++row) {
+        auto count = [&](const std::string& name) {
+            return frame.has(name) ? frame.number(name, row) : qc_reference::kNaN;
+        };
+        qc_reference::SampleCounts& c = reference_samples[row];
+        c.label = frame.index[row];
+        c.sequenced = count("Sequenced reads");
+        c.mappable = count("Pairs mappable, unique and high quality");
+        c.contacts = count("Hi-C contacts");
+        c.unmapped = count("One mate unmapped");
+        c.not_unique = count("One mate not unique");
+        c.low_mapq = count("Low mapping quality");
+        c.same_fragment = count("same fragment");
+        c.duplicated = count("duplicated pairs");
+        c.inter = count("inter chromosomal");
+        c.intra_short = count("Intra short range (< 20kb)");
+        c.intra_long = count("Intra long range (>= 20kb)");
+        c.inward = count("Read pair type: inward pairs");
+        c.outward = count("Read pair type: outward pairs");
+        c.left = count("Read pair type: left pairs");
+        c.right = count("Read pair type: right pairs");
+    }
+    const qc_reference::Rendered reference = qc_reference::render(reference_samples, report);
+    QcSection reference_section, library_section, diagnosis_section;
+    reference_section.id = "reference";
+    reference_section.title = "Reference comparison";
+    reference_section.help_page = "hicPrepareQCreport.html";
+    reference_section.description =
+        "Each metric of each sample compared with 4,998 public libraries that were processed in one way. "
+        "The verdict is relative to that reference.";
+    reference_section.status = reference.reference_verdict == qc_reference::Verdict::Poor         ? QcStatus::Fail
+                               : reference.reference_verdict == qc_reference::Verdict::Borderline ? QcStatus::Warn
+                               : reference.reference_verdict == qc_reference::Verdict::Good       ? QcStatus::Pass
+                                                                                                  : QcStatus::Unknown;
+    reference_section.body << reference.reference_body;
+    library_section.id = "library";
+    library_section.title = "Library model";
+    library_section.help_page = "hicPrepareQCreport.html";
+    library_section.description =
+        "A lower bound of the random-ligation share and the library complexity, estimated from the counts of "
+        "the QC log.";
+    library_section.body << reference.library_body;
+    diagnosis_section.id = "diagnosis";
+    diagnosis_section.title = "Diagnosis";
+    diagnosis_section.help_page = "hicPrepareQCreport.html";
+    diagnosis_section.description =
+        "Likely wet-lab causes of the metrics that are poor against the reference, with the actions and the "
+        "published sources behind them.";
+    diagnosis_section.status = reference.any_diagnosis ? QcStatus::Warn : QcStatus::Pass;
+    diagnosis_section.body << reference.diagnosis_body;
+
+    const std::vector<QcSection*> sections = {&overview,           &reference_section, &library_section,
+                                              &diagnosis_section,  &sequenced_section, &unmappable,
+                                              &discarded,          &distance,          &orientation,
+                                              &full};
 
     std::ofstream out(folder + "/hicQC_report.html", std::ios::binary);
     if (!out) {
@@ -2467,6 +2523,9 @@ body.nav-collapsed div.main { margin-left:max(0px, calc((100% - 1180px) / 2)); }
   button.hx-btn, select.palette-select { display:none !important; }
 }
 --></style>
+<style><!--
+)HTML" << reference.css << R"HTML(
+--></style>
 </head>
 <body>
 <div class="header">
@@ -2593,7 +2652,7 @@ body.nav-collapsed div.main { margin-left:max(0px, calc((100% - 1180px) / 2)); }
 
 })();
 //--></script>
-</body>
+)HTML" << reference.script << R"HTML(</body>
 </html>
 )HTML";
 

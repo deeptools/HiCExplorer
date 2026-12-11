@@ -89,6 +89,10 @@ Hi-C protocols that use multiple restriction cut enzymes benefit from this and g
 Version 3.5 adds also the support for a chromosome size file which can help to get interaction matrices with a predefined size. Capture Hi-C or 
 single-cell Hi-C data, where it is not guaranteed that reads from all areas of the chromosome are present benefit from this latest improvement.
 
+### Multimapping pairs
+
+Pairs with a mate of mapping quality below `--minMappingQuality` are removed, among them the pairs with a mate in a repeat or a segmental duplication. [hicAllocateMultimappers](hicAllocateMultimappers.md) allocates such pairs to one of their candidate positions and gives the allocated mates a mapping quality above the minimum, so that its BAM files can be passed to `--samFiles` of `hicBuildMatrix` and `hicBuildMatrixMicroC` in place of the original ones (New in HiCExplorer 4.1).
+
 ### Missing scaffolds or contigs in the Hi-C matrix
 
 Restriction enzymes cut the DNA at their specific restriction cut site sequences. It can occur for scaffolds or contigs (less likely it happens for chromosomes) that it does not contain any of these cut sites.

@@ -46,6 +46,17 @@
 //     run leaves an empty tmp*.h5 behind.
 //
 // ---------------------------------------------------------------------------
+// Added in 4.1
+// ---------------------------------------------------------------------------
+//  A1 QCfolder/random_ligation_qc.tsv, the random-ligation panel
+//     (hicx/random_ligation_qc.hpp) from the counts of QC.log, compared with
+//     public libraries of the protocol given by --protocol (C++ only). phi
+//     needs a matrix; the panel gives its upper bound, the trans share
+//     divided by the probability that a random pair of positions of the BAM
+//     header's chromosomes lies on two chromosomes. QC.log and the tables are
+//     unchanged.
+//
+// ---------------------------------------------------------------------------
 // Not produced
 // ---------------------------------------------------------------------------
 // As for hicBuildMatrix: QC.log and the five tables are written, and after a
@@ -56,8 +67,14 @@
 
 #include <cstdio>
 
+#include <fstream>
+#include <sstream>
+
 #include "build_matrix_impl.hpp"
 #include "hicx/argparse.hpp"
+#include "hicx/bam_file.hpp"
+#include "hicx/random_ligation_qc.hpp"
+#include "qc_report_options.hpp"
 #include "quick_qc_impl.hpp"
 
 namespace {
@@ -67,7 +84,9 @@ const char* const kUsage =
     "                  --restrictionCutFile BED file [BED file ...]\n"
     "                  --restrictionSequence RESTRICTIONSEQUENCE\n"
     "                  [RESTRICTIONSEQUENCE ...] --danglingSequence DANGLINGSEQUENCE\n"
-    "                  [DANGLINGSEQUENCE ...] [--lines LINES] [--help] [--version]\n";
+    "                  [DANGLINGSEQUENCE ...] [--lines LINES] [--protocol PROTOCOL]\n"
+    "                  [--prettyReport] [--qcProtocol PROTOCOL] [--qcGenome GENOME]\n"
+    "                  [--qcCellType NAME] [--help] [--version]\n";
 
 const char* const kHelp =
     "\n"
@@ -90,8 +109,41 @@ const char* const kHelp =
     "Optional arguments:\n"
     "  --lines LINES         Number of lines to consider for the QC test run (Default:\n"
     "                        1000000).\n"
+    "  --protocol PROTOCOL   The protocol of the library, for the random-ligation\n"
+    "                        panel (QCfolder/random_ligation_qc.tsv), which compares\n"
+    "                        the inter-chromosomal share, the short-range share of\n"
+    "                        the cis pairs and the read orientations with public\n"
+    "                        libraries of this protocol: any, arima, microc, omnic,\n"
+    "                        hic_4cutter, hic_6cutter, dnase_hic. (Default: any).\n"
+    HICX_QC_REPORT_HELP("hic-unspecified")
     "  --help, -h            show this help message and exit\n"
     "  --version             show program's version number and exit\n";
+
+std::string g_protocol = "any";
+
+// A1: the random-ligation panel next to QC.log.
+void write_random_ligation_panel(const Arguments& args) {
+    namespace rl = hicx::random_ligation;
+    std::ifstream log_file(args.qc_folder + "/QC.log", std::ios::binary);
+    std::ostringstream log_text;
+    log_text << log_file.rdbuf();
+    rl::QcInput input = rl::qc_input_from_log(log_text.str());
+    std::vector<double> sizes;
+    const hicx::BamReader reader(args.sam_files.front());
+    for (const auto& [name, length] : hicx::chrom_sizes_of(reader)) {
+        sizes.push_back(static_cast<double>(length));
+    }
+    const double q = rl::random_trans_probability(sizes);
+    if (q > 0 && input.contacts > 0) {
+        input.phi_cap = (input.trans / input.contacts) / q;
+    }
+    const rl::QcPanel panel = rl::assess(input, *rl::find_protocol(g_protocol), {});
+    std::ofstream out(args.qc_folder + "/random_ligation_qc.tsv", std::ios::binary);
+    out << rl::panel_table(panel);
+    if (!out) {
+        throw std::runtime_error("could not write " + args.qc_folder + "/random_ligation_qc.tsv");
+    }
+}
 
 // hicQuickQC.py parse_arguments.
 Arguments parse_arguments(int argc, char** argv) {
@@ -140,6 +192,12 @@ Arguments parse_arguments(int argc, char** argv) {
         .default_value(1000000)
         .type("int")
         .help("Number of lines to consider for the QC test run.");
+    optional.add({"--protocol"})
+        .default_value(hicx::json::Value::string("any"))
+        .choices({"any", "arima", "microc", "omnic", "hic_4cutter", "hic_6cutter", "dnase_hic"})
+        .cpp_only("new in 4.1: the random-ligation panel")
+        .help("The protocol of the library, for the random-ligation panel.");
+    add_qc_report_options(optional, "hic-unspecified");
     optional.add({"--help", "-h"}).action(cli::Action::Help).help("show this help message and exit");
     optional.add({"--version"}).version(std::string("%(prog)s ") + hicx::kVersion);
 
@@ -151,6 +209,8 @@ Arguments parse_arguments(int argc, char** argv) {
     args.restriction_sequences = ns.strs("restrictionSequence");
     args.dangling_sequences = ns.strs("danglingSequence");
     args.do_test_run_lines = ns.integer("lines");
+    g_protocol = ns.str("protocol");
+    g_qc_report = read_qc_report_options(ns);
 
     // hicQuickQC.py:101-123, the fixed part of the hicBuildMatrix command line.
     args.do_test_run = true;
@@ -184,5 +244,14 @@ int main(int argc, char** argv) {
     args.out_file_name = temporary;
     const int status = run_build_matrix(args);
     std::filesystem::remove(temporary, ec);  // D2
-    return status != 0 ? status : draw_qc_report(args.qc_folder);
+    if (status != 0) {
+        return status;
+    }
+    try {
+        write_random_ligation_panel(args);  // A1
+    } catch (const std::exception& error) {
+        std::fprintf(stderr, "hicQuickQC: %s\n", error.what());
+        return 1;
+    }
+    return draw_qc_report(args.qc_folder);
 }

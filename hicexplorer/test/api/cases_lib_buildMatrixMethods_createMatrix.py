@@ -334,7 +334,7 @@ def _provenance(value, found):
 def _plain(record, resolutions, assembly=None):
     found = _provenance(record['return'][1][6], [])
     versions = [v for kind, key, v in found if key == 'matrix-generated-by']
-    if len(versions) < resolutions or any(v != 'HiCExplorer-4.0.0' for v in versions):
+    if len(versions) < resolutions or any(v != 'HiCExplorer-4.1.0' for v in versions):
         return 'matrix-generated-by is not a plain string on every resolution: {}'.format(versions)
     urls = [v for kind, key, v in found if key == 'matrix-generated-by-url']
     if any(v != 'https://github.com/deeptools/HiCExplorer' for v in urls):

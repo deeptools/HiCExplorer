@@ -134,9 +134,15 @@ def assert_bedgraph_equal(actual_path, expected_rows, pAllowSignFlip=True,
     for name, start, end in _blocks_by_chromosome(actual):
         got_block = got_values[start:end]
         want_block = want_values[start:end]
-        if pAllowSignFlip:
-            got_block = got_block * _canonical_sign(got_block)
-            want_block = want_block * _canonical_sign(want_block)
+        # The sign is taken from the comparison itself, not from the largest
+        # magnitude entry: when two entries of opposite sign have the same
+        # magnitude up to the last bit (chrXHet of small_test_matrix.h5,
+        # dist_norm), the largest one depends on the platform's BLAS (ARM64).
+        if pAllowSignFlip and np.allclose(got_block, -want_block,
+                                          rtol=pRelTolerance,
+                                          atol=ABSOLUTE_TOLERANCE,
+                                          equal_nan=True):
+            want_block = -want_block
         nt.assert_allclose(got_block, want_block, rtol=pRelTolerance,
                            atol=ABSOLUTE_TOLERANCE,
                            err_msg='chromosome {}'.format(name))

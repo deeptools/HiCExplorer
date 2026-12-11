@@ -7,11 +7,14 @@ Tools grouped by task, each with its command-line reference.
 | Tool | Description |
 |---|---|
 | [hicFindRestSite](hicFindRestSite.md) | Identifies the genomic locations of restriction sites. |
+| [hicAllocateMultimappers](hicAllocateMultimappers.md) | Adds multimapping Hi-C read pairs (repeats, segmental duplications) to the contact matrix: allocates them with the mHi-C model before hicBuildMatrix, on the reference or the rearranged genome. New in HiCExplorer 4.1. |
 | [hicBuildMatrix](hicBuildMatrix.md) | Creates a Hi-C matrix from the aligned BAM/SAM files (or a .pairs file) of the Hi-C sequencing reads. |
 | [hicBuildMatrixMicroC](hicBuildMatrixMicroC.md) | Creates a Hi-C matrix from Micro-C data (hicBuildMatrix without the restriction-site machinery). |
+| [hicBuildMatrixPoreC](hicBuildMatrixPoreC.md) | Builds a contact matrix from Pore-C, HiPore-C or long-read ligation molecules and keeps the molecules in the same cool file. New in HiCExplorer 4.1. |
 | [hicSumMatrices](hicSumMatrices.md) | Adds Hi-C matrices of the same size. |
 | [hicMergeMatrixBins](hicMergeMatrixBins.md) | Merges consecutive bins on a Hi-C matrix to reduce resolution. |
 | [hicCorrectMatrix](hicCorrectMatrix.md) | Uses iterative correction (ICE) or Knight-Ruiz to remove biases from a Hi-C matrix. |
+| [hicCorrectRandomLigation](hicCorrectRandomLigation.md) | Estimates the fraction of contacts from random ligation and removes it. New in v4.1. |
 | [hicNormalize](hicNormalize.md) | Normalizes matrices to a 0-1 range or to the smallest total read count. |
 
 ## Quality control
@@ -21,7 +24,7 @@ Tools grouped by task, each with its command-line reference.
 | [hicQuickQC](hicQuickQC.md) | Estimates the quality of a Hi-C dataset from a sample of read pairs. |
 | [hicQC](hicQC.md) | Plots QC measures from the log files produced by hicBuildMatrix. |
 | [hicPrepareQCreport](hicPrepareQCreport.md) | Tabulates and plots QC measures from multiple hicBuildMatrix log files into one HTML report. |
-| [hicMatrixQC](hicMatrixQC.md) | Quality-control report for cool and mcool matrices: contacts, P(s), map resolution, coverage, balancing, trans enrichment. New in v4. |
+| [hicMatrixQC](hicMatrixQC.md) | Quality-control report for cool and mcool matrices: contacts, P(s), map resolution, coverage, balancing, trans enrichment, random ligation. New in v4. |
 | [hicCorrelate](hicCorrelate.md) | Computes and visualizes the correlation of Hi-C matrices. |
 | [hicPlotDistVsCounts](hicPlotDistVsCounts.md) | Plots the decay in interaction frequency with genomic distance. |
 | [hicInfo](hicInfo.md) | Prints information about one or more Hi-C matrices (bins, bin size, sum, min, max, and so on). |
@@ -35,7 +38,16 @@ Tools grouped by task, each with its command-line reference.
 | [hicTransform](hicTransform.md) | Computes an observed/expected matrix (Lieberman-Aiden 2009), a Pearson correlation matrix and/or a covariance matrix. |
 | [hicAverageRegions](hicAverageRegions.md) | Averages a set of given locations across one or more matrices, usually TAD regions. |
 | [hicDetectLoops](hicDetectLoops.md) | Detects enriched interaction regions (peaks/loops). |
+| [hicMatrixStructuralVariants](hicMatrixStructuralVariants.md) | Contact matrix evidence for structural variants: scores read-level junctions and detects matrix-only candidates. New in v4.1. |
 | [hicDetectStripes](hicDetectStripes.md) | Detects architectural stripes, Stripenn's detection method. New in HiCExplorer 4. |
+| [hicFindJunctions](hicFindJunctions.md) | Finds genomic junctions (candidate structural variant breakpoints) in Hi-C split reads. New in HiCExplorer 4.1. |
+| [hicFindSmallVariants](hicFindSmallVariants.md) | Finds small insertions, deletions and tandem duplications (ITDs) in Hi-C reads. New in HiCExplorer 4.1. |
+| [hicFindInsertions](hicFindInsertions.md) | Finds non-reference insertions and integration sites (transposable elements, vectors, viruses) in Hi-C reads. New in HiCExplorer 4.1. |
+| [hicPrepareVariantBam](hicPrepareVariantBam.md) | Pairs, fixes, sorts and duplicate-marks the per-mate BAM files of a Hi-C library for variant calling. New in HiCExplorer 4.1. |
+| [hicMoleculeWalks](hicMoleculeWalks.md) | Reconstructs multi-fragment molecule walks from Hi-C pairs, long reads or Pore-C tables. New in HiCExplorer 4.1. |
+| [hicStructuralVariantHaplotype](hicStructuralVariantHaplotype.md) | Assigns structural variants and small variants to a haplotype with Hi-C read pairs. New in HiCExplorer 4.1. |
+| [hicHaplotypeContacts](hicHaplotypeContacts.md) | Haplotype resolved Hi-C contacts, one cool file per haplotype. New in HiCExplorer 4.1. |
+| [hicChainStructuralVariants](hicChainStructuralVariants.md) | Links junction calls into rearrangement chains with Hi-C contacts and molecule evidence. New in HiCExplorer 4.1. |
 | [hicValidateLocations](hicValidateLocations.md) | Compares called loops with known protein peak positions. |
 | [hicMergeLoops](hicMergeLoops.md) | Merges loop calls made at different resolutions. |
 | [hicHyperoptDetectLoops](hicHyperoptDetectLoops.md) | Searches for the best hicDetectLoops parameter setting for a given dataset. |
@@ -59,6 +71,7 @@ Tools grouped by task, each with its command-line reference.
 | Tool | Description |
 |---|---|
 | [hicPlotMatrix](hicPlotMatrix.md) | Plots a Hi-C matrix as a heatmap. |
+| [hicPlotStructuralVariants](hicPlotStructuralVariants.md) | Figures, a PDF overview, an interactive HTML report and complete tables (TSV, BEDPE, VCF) of structural variants and small variants. New in HiCExplorer 4.1. |
 | [hicPlotViewpoint](hicPlotViewpoint.md) | Plots the interactions around a reference point or region. |
 | [hicAggregateContacts](hicAggregateContacts.md) | Plots aggregated Hi-C sub-matrices for a list of positions. |
 | [hicPlotAverageRegions](hicPlotAverageRegions.md) | Visualizes the output of hicAverageRegions. |

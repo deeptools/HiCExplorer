@@ -26,6 +26,20 @@ string(REGEX REPLACE "([0-9a-f][0-9a-f])" "0x\\1," _qc_template_bytes "${_qc_tem
 file(CONFIGURE OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/generated/qc_template_html.inc"
      CONTENT "// Generated from hicexplorer/qc_template.html by cpp/core/CMakeLists.txt.\nconst unsigned char kQcTemplateHtml[] = {${_qc_template_bytes}};\n")
 
+# The reference of the reference-based QC report (hicQC_report.html) and the
+# diagnosis texts, compiled in the same way: hicexplorer/qc_reference.tsv holds
+# the QC values of the public libraries, hicexplorer/qc_diagnosis.json the likely
+# wet-lab causes of poor values with their sources.
+foreach(_qc_data qc_reference.tsv qc_diagnosis.json)
+    set(_qc_data_path "${CMAKE_CURRENT_SOURCE_DIR}/../../hicexplorer/${_qc_data}")
+    set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${_qc_data_path}")
+    file(READ "${_qc_data_path}" _qc_data_hex HEX)
+    string(REGEX REPLACE "([0-9a-f][0-9a-f])" "0x\\1," _qc_data_bytes "${_qc_data_hex}")
+    string(MAKE_C_IDENTIFIER "${_qc_data}" _qc_data_id)
+    file(CONFIGURE OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/generated/${_qc_data_id}.inc"
+         CONTENT "// Generated from hicexplorer/${_qc_data} by cpp/core/CMakeLists.txt.\nconst unsigned char k_${_qc_data_id}[] = {${_qc_data_bytes}};\n")
+endforeach()
+
 # coolercpp (BSD-3-Clause, see cpp/THIRD_PARTY_NOTICES.md): cooler compatible
 # cool and mcool access, vendored from the commit named there. Its public
 # headers keep the include path coolercpp/<header>.
@@ -82,6 +96,8 @@ add_library(hicx4core
     src/clustering.cpp
     src/cnb.cpp
     src/compartmentalization.cpp
+    src/random_ligation.cpp
+    src/random_ligation_qc.cpp
     src/correct_ops.cpp
     src/detect_loops.cpp
     src/dist_vs_counts.cpp
@@ -92,8 +108,11 @@ add_library(hicx4core
     src/chic_viewpoint.cpp
     src/chicago.cpp
     src/cool_adapter.cpp
+    src/multiway.cpp
+    src/porec_matrix.cpp
     src/correlate_api.cpp
     src/fasta_reader.cpp
+    src/gz_text.cpp
     src/find_tads.cpp
     src/h5_file.cpp
     src/hdf5_util.cpp
@@ -119,8 +138,11 @@ add_library(hicx4core
     src/pca_tracks.cpp
     src/pairs_file.cpp
     src/qc_html.cpp
+    src/qc_reference_report.cpp
     src/matrix_qc.cpp
     src/matrix_qc_report.cpp
+    src/matrix_cnv.cpp
+    src/matrix_sv.cpp
     src/qc_report_api.cpp
     src/plot_bridge.cpp
     src/plot_tiles.cpp
@@ -151,6 +173,35 @@ add_library(hicx4core
     src/dgeev_selected.cpp
     src/sparse_pca.cpp
     src/svl.cpp
+    src/sv/alignment.cpp
+    src/sv/chrom_table.cpp
+    src/sv/clip_realign.cpp
+    src/sv/enzyme.cpp
+    src/sv/junction.cpp
+    src/sv/junction_caller.cpp
+    src/sv/junction_annotation.cpp
+    src/sv/microc.cpp
+    src/sv/reference.cpp
+    src/sv/small_variants.cpp
+    src/sv/library_index.cpp
+    src/sv/resources.cpp
+    src/sv/resource_options.cpp
+    src/sv/consensus.cpp
+    src/sv/insertions.cpp
+    src/sv/walk_evidence.cpp
+    src/sv/phase.cpp
+    src/sv/event_haplotype.cpp
+    src/sv/hap_contacts.cpp
+    src/sv/chain.cpp
+    src/vcf_file.cpp
+    src/sv/variant_bam.cpp
+    src/sv/walk.cpp
+    src/mhic.cpp
+    src/sv/allocate.cpp
+    src/sv/segments.cpp
+    src/math/smoothing_spline.cpp
+    src/sv/walk_table.cpp
+    src/sv/molecule_walks.cpp
     ${HICX_COOLERCPP_SOURCES}
     ${HICX_HICFILECPP_SOURCES}
     ${HICX_HIC2COOL_SOURCES})

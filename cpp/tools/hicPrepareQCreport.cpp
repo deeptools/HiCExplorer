@@ -32,6 +32,7 @@
 #include "hicx/plot_bridge.hpp"
 #include "hicx/resource_usage.hpp"
 #include "hicx/version.hpp"
+#include "qc_report_options.hpp"
 
 #ifndef HICX_QC_PROG
 #define HICX_QC_PROG "hicPrepareQCreport"
@@ -72,18 +73,16 @@ const char* const kHelp =
     "HiCExplorer 4) writes the tables, hicQC.html and the data of the figures to\n"
     "FILE instead of drawing them.\n"
     "\n"
-    "  --prettyReport        New in HiCExplorer 4. Also write OUTPUTFOLDER/hicQC_report.html, a\n"
-    "                        self-contained, card-based report, independent of\n"
-    "                        hicQC.html, that judges five metrics per sample as\n"
-    "                        PASS, WARN or FAIL. Two cutoffs (valid pairs, inter-\n"
-    "                        chromosomal contacts) follow HiCExplorer's own usage\n"
-    "                        guidance; the rest (duplicated pairs, dangling ends,\n"
-    "                        self-ligation) are conservative defaults with no\n"
-    "                        published HiCExplorer standard behind them. Every\n"
-    "                        cutoff below is a command line option. A metric on\n"
-    "                        the right side of its cutoff, or exactly on it, is\n"
-    "                        PASS; one past the cutoff by at most 20 % of the\n"
-    "                        cutoff is WARN; one further past it is FAIL.\n"
+    HICX_QC_REPORT_HELP("hic-unspecified")
+    "\n"
+    "The overview card of hicQC_report.html also judges five metrics per sample\n"
+    "as PASS, WARN or FAIL against fixed cutoffs. Two cutoffs (valid pairs,\n"
+    "inter-chromosomal contacts) follow HiCExplorer's own usage guidance; the\n"
+    "rest (duplicated pairs, dangling ends, self-ligation) are conservative\n"
+    "defaults with no published HiCExplorer standard behind them. Every cutoff\n"
+    "below is a command line option. A metric on the right side of its cutoff, or\n"
+    "exactly on it, is PASS; one past the cutoff by at most 20 % of the cutoff is\n"
+    "WARN; one further past it is FAIL.\n"
     "  --minValidPairsPercent PCT\n"
     "                        New in HiCExplorer 4. Valid (Hi-C contact) pairs, as a percentage\n"
     "                        of sequenced reads. PASS at or above PCT, WARN below\n"
@@ -162,12 +161,7 @@ int main(int argc, char** argv) {
                   "the tables and hicQC.html are written as always.")
         .help("Write the data the figures are drawn from as JSON to this file and do not draw "
               "them.");
-    optional.add({"--prettyReport"})
-        .action(cli::Action::StoreTrue)
-        .cpp_only("A second, card-based HTML report with PASS/WARN/FAIL badges per metric, "
-                  "written alongside the unchanged hicQC.html.")
-        .help("Also write OUTPUTFOLDER/hicQC_report.html, judging five metrics per sample as "
-              "PASS, WARN or FAIL.");
+    add_qc_report_options(optional, "hic-unspecified");
     optional.add({"--minValidPairsPercent"})
         .type("float")
         .default_value(25.0)
@@ -228,7 +222,7 @@ int main(int argc, char** argv) {
             thresholds.max_duplicated_pairs_percent = ns.real("maxDuplicatedPairsPercent");
             thresholds.max_dangling_end_percent = ns.real("maxDanglingEndPercent");
             thresholds.max_self_ligation_percent = ns.real("maxSelfLigationPercent");
-            hicx::write_qc_pretty_report(folder, logs, labels, thresholds);
+            hicx::write_qc_pretty_report(folder, logs, labels, thresholds, read_qc_report_options(ns));
         }
     } catch (const std::exception& error) {
         std::fprintf(stderr, "%s: %s\n", kProg, error.what());

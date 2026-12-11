@@ -41,6 +41,8 @@ add_executable(hicx_tests
     test_tad_contacts.cpp
     test_find_tads.cpp
     test_compartmentalization.cpp
+    test_random_ligation.cpp
+    test_random_ligation_qc.cpp
     test_quick_qc.cpp
     test_chic.cpp
     test_chicago.cpp
@@ -60,6 +62,13 @@ add_executable(hicx_tests
     test_quasar.cpp
     test_ent3c.cpp
     test_arrowhead.cpp
+    test_sv.cpp
+    test_sv_resources.cpp
+    test_mhic.cpp
+    test_sv_region_search.cpp
+    test_sv_modes.cpp
+    test_segments.cpp
+    test_porec_matrix.cpp
     test_python_api_core.cpp
     test_api_aggregate.cpp
     test_api_loops_correct.cpp
@@ -68,6 +77,8 @@ add_executable(hicx_tests
     test_qc_report_api.cpp
     test_matrix_qc.cpp
     test_matrix_qc_report.cpp
+    test_cool_balanced_raw.cpp
+    test_matrix_sv.cpp
     test_tool_list.cpp
     test_cpython_oracles.cpp
     # The computational cores of hicDifferentialAnalysis, of hicDetectStripes
@@ -85,10 +96,15 @@ target_link_libraries(hicx_tests PRIVATE hicx::core doctest_header hicx_compile_
 set_source_files_properties(../tools/stripes_impl.cpp ../tools/stripes_numpy.cpp
                             PROPERTIES COMPILE_OPTIONS "-ffp-contract=off")
 target_compile_definitions(hicx_tests PRIVATE
+    HICX_SV_WALKS_FIXTURE_DIR="${CMAKE_CURRENT_SOURCE_DIR}/fixtures/sv_walks"
+    HICX_SV_HAPLO_FIXTURE_DIR="${CMAKE_CURRENT_SOURCE_DIR}/fixtures/sv_haplo"
+    HICX_SV_RESOURCES_SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}/../../data/sv_resources"
     HICX_STRIPES_FIXTURE_DIR="${CMAKE_CURRENT_SOURCE_DIR}/fixtures/stripenn"
     HICX_NUMPY_ORACLE_DIR="${CMAKE_CURRENT_SOURCE_DIR}/fixtures/numpy_oracle"
     HICX_SKLEARN_FIXTURE_DIR="${CMAKE_CURRENT_SOURCE_DIR}/fixtures/sklearn"
-    HICX_CPYTHON_FIXTURE_DIR="${CMAKE_CURRENT_SOURCE_DIR}/fixtures/cpython")
+    HICX_CPYTHON_FIXTURE_DIR="${CMAKE_CURRENT_SOURCE_DIR}/fixtures/cpython"
+    HICX_MULTIMAP_FIXTURE_DIR="${CMAKE_CURRENT_SOURCE_DIR}/fixtures/sv_multimap"
+    HICX_POREC_FIXTURE_DIR="${CMAKE_CURRENT_SOURCE_DIR}/fixtures/porec_matrix")
 
 # Real matrices from the Python test suite, used by the reader tests.
 target_compile_definitions(hicx_tests PRIVATE
@@ -144,12 +160,148 @@ add_test(NAME hicDetectStripes_cli
          COMMAND ${HICX_BASH} "${CMAKE_CURRENT_SOURCE_DIR}/cli/hicDetectStripes_cli.sh"
                  $<TARGET_FILE:hicDetectStripes> "${HICX_TEST_DATA}")
 
+# hicFindJunctions (no Python counterpart): its output equals the tables the
+# prototype call_junctions.py wrote for the same synthetic library.
+# --assay microc of the read level SV tools (Micro-C, Omni-C): recurrence test on a synthetic library
+add_test(NAME microc_assay_cli
+         COMMAND ${HICX_BASH} "${CMAKE_CURRENT_SOURCE_DIR}/cli/microc_assay_cli.sh"
+                 "$<TARGET_FILE_DIR:hicFindJunctions>" "${CMAKE_CURRENT_SOURCE_DIR}/fixtures/sv_microc")
+add_test(NAME hicFindJunctions_cli
+         COMMAND ${HICX_BASH} "${CMAKE_CURRENT_SOURCE_DIR}/cli/hicFindJunctions_cli.sh"
+                 $<TARGET_FILE:hicFindJunctions> "${CMAKE_CURRENT_SOURCE_DIR}/fixtures/sv_junctions")
+# hicFindJunctions search modes (docs/sv_resources_spec.md): intervals, lowered thresholds, problem regions.
+add_test(NAME hicFindJunctions_resources_cli
+         COMMAND ${HICX_BASH} "${CMAKE_CURRENT_SOURCE_DIR}/cli/hicFindJunctions_resources_cli.sh"
+                 $<TARGET_FILE:hicFindJunctions> "${CMAKE_CURRENT_SOURCE_DIR}/fixtures/sv_junctions")
+
+# hicMoleculeWalks (no Python counterpart): its four outputs equal the tables
+# the prototype molecule_walks.py wrote for the same synthetic libraries.
+add_test(NAME hicMoleculeWalks_cli
+         COMMAND ${HICX_BASH} "${CMAKE_CURRENT_SOURCE_DIR}/cli/hicMoleculeWalks_cli.sh"
+                 $<TARGET_FILE:hicMoleculeWalks> "${CMAKE_CURRENT_SOURCE_DIR}/fixtures/sv_walks")
+
+# hicMoleculeWalks --outWalks: the full walk table (multi and unplaced segments).
+add_test(NAME hicMoleculeWalks_walks_cli
+         COMMAND ${HICX_BASH} "${CMAKE_CURRENT_SOURCE_DIR}/cli/hicMoleculeWalks_walks_cli.sh"
+                 $<TARGET_FILE:hicMoleculeWalks> "${CMAKE_CURRENT_SOURCE_DIR}/fixtures")
+
+# hicBuildMatrixPoreC (no Python counterpart): the pixel columns and the multi-way
+# extension of a synthetic HiPore-C table equal the values of fixtures/porec_matrix/oracle.py,
+# the output does not depend on the threads, and the pairs file is sorted.
+add_test(NAME hicBuildMatrixPoreC_cli
+         COMMAND ${HICX_BASH} "${CMAKE_CURRENT_SOURCE_DIR}/cli/hicBuildMatrixPoreC_cli.sh"
+                 $<TARGET_FILE:hicBuildMatrixPoreC> "${CMAKE_CURRENT_SOURCE_DIR}/fixtures/porec_matrix"
+                 "${HICX_DEPS_ROOT}")
+set_tests_properties(hicBuildMatrixPoreC_cli PROPERTIES DEPENDS hicInfo)
+
+# hicFindSmallVariants (no Python counterpart): its output equals the tables the
+# prototype call_small_indels.py wrote for the same synthetic library.
+add_test(NAME hicFindSmallVariants_cli
+         COMMAND ${HICX_BASH} "${CMAKE_CURRENT_SOURCE_DIR}/cli/hicFindSmallVariants_cli.sh"
+                 $<TARGET_FILE:hicFindSmallVariants> "${CMAKE_CURRENT_SOURCE_DIR}/fixtures/sv_small")
+# hicFindSmallVariants: junction k-mers of a duplication longer than the 300 bp read window.
+add_test(NAME hicFindSmallVariants_longdup_cli
+         COMMAND ${HICX_BASH} "${CMAKE_CURRENT_SOURCE_DIR}/cli/hicFindSmallVariants_longdup_cli.sh"
+                 $<TARGET_FILE:hicFindSmallVariants> "${CMAKE_CURRENT_SOURCE_DIR}/fixtures/sv_longdup")
+# hicFindSmallVariants search modes (docs/sv_resources_spec.md): intervals, lowered threshold, problem regions.
+add_test(NAME hicFindSmallVariants_resources_cli
+         COMMAND ${HICX_BASH} "${CMAKE_CURRENT_SOURCE_DIR}/cli/hicFindSmallVariants_resources_cli.sh"
+                 $<TARGET_FILE:hicFindSmallVariants> "${CMAKE_CURRENT_SOURCE_DIR}/fixtures/sv_small")
+
+# hicFindInsertions (no Python counterpart): the k-mer hits equal bbduk's (the search of
+# scripts/transgene.py), the insertions of a synthetic Hi-C library are found, the control has none.
+add_test(NAME hicFindInsertions_cli
+         COMMAND ${HICX_BASH} "${CMAKE_CURRENT_SOURCE_DIR}/cli/hicFindInsertions_cli.sh"
+                 $<TARGET_FILE:hicFindInsertions> "${CMAKE_CURRENT_SOURCE_DIR}/fixtures/sv_insert")
+# hicFindInsertions search modes and resources (docs/sv_resources_spec.md): use ranges, classes,
+# classification, intervals and the resource manifest, on the same synthetic library.
+add_test(NAME hicFindInsertions_resources_cli
+         COMMAND ${HICX_BASH} "${CMAKE_CURRENT_SOURCE_DIR}/cli/hicFindInsertions_resources_cli.sh"
+                 $<TARGET_FILE:hicFindInsertions> "${CMAKE_CURRENT_SOURCE_DIR}/fixtures/sv_insert")
+
+# hicMoleculeWalks search modes and resources (docs/sv_resources_spec.md section 6): intervals in
+# restrict and relax mode, problem regions, --regionMinSupport and the sequence library, on the
+# synthetic Hi-C library of fixtures/sv_walks.
+add_test(NAME hicMoleculeWalks_resources_cli
+         COMMAND ${HICX_BASH} "${CMAKE_CURRENT_SOURCE_DIR}/cli/hicMoleculeWalks_resources_cli.sh"
+                 $<TARGET_FILE:hicMoleculeWalks> "${CMAKE_CURRENT_SOURCE_DIR}/fixtures/sv_walks")
+
+# hicPrepareVariantBam (no Python counterpart): the records equal those of the
+# prototype pipeline (pairing, samtools fixmate -m, sort, markdup -s) when samtools is available.
+add_test(NAME hicPrepareVariantBam_cli
+         COMMAND ${HICX_BASH} "${CMAKE_CURRENT_SOURCE_DIR}/cli/hicPrepareVariantBam_cli.sh"
+                 $<TARGET_FILE:hicPrepareVariantBam> "${CMAKE_CURRENT_SOURCE_DIR}/fixtures/sv_prepare")
+# hicPrepareVariantBam search modes (docs/sv_resources_spec.md): the subset of the intervals, problem regions as mask.
+add_test(NAME hicPrepareVariantBam_resources_cli
+         COMMAND ${HICX_BASH} "${CMAKE_CURRENT_SOURCE_DIR}/cli/hicPrepareVariantBam_resources_cli.sh"
+                 $<TARGET_FILE:hicPrepareVariantBam> "${CMAKE_CURRENT_SOURCE_DIR}/fixtures/sv_prepare")
+
+# hicStructuralVariantHaplotype (no Python counterpart): its tables equal the ones the prototype wrote for the
+# same synthetic library (fixtures/sv_haplo).
+add_test(NAME hicStructuralVariantHaplotype_cli
+         COMMAND ${HICX_BASH} "${CMAKE_CURRENT_SOURCE_DIR}/cli/hicStructuralVariantHaplotype_cli.sh"
+                 $<TARGET_FILE:hicStructuralVariantHaplotype> "${CMAKE_CURRENT_SOURCE_DIR}/fixtures/sv_haplo")
+
+# hicStructuralVariantHaplotype search modes and resources (docs/sv_resources_spec.md section 6): intervals in
+# restrict and relax mode, problem regions and --regionMinSupport on fixtures/sv_haplo.
+add_test(NAME hicStructuralVariantHaplotype_resources_cli
+         COMMAND ${HICX_BASH} "${CMAKE_CURRENT_SOURCE_DIR}/cli/hicStructuralVariantHaplotype_resources_cli.sh"
+                 $<TARGET_FILE:hicStructuralVariantHaplotype> "${CMAKE_CURRENT_SOURCE_DIR}/fixtures/sv_haplo")
+
+# hicHaplotypeContacts (no Python counterpart): its tables equal the ones the prototype wrote for the
+# same synthetic library (fixtures/sv_haplo).
+add_test(NAME hicHaplotypeContacts_cli
+         COMMAND ${HICX_BASH} "${CMAKE_CURRENT_SOURCE_DIR}/cli/hicHaplotypeContacts_cli.sh"
+                 $<TARGET_FILE:hicHaplotypeContacts> "${CMAKE_CURRENT_SOURCE_DIR}/fixtures/sv_haplo")
+
+# hicChainStructuralVariants (no Python counterpart): its tables equal the ones the prototype wrote for the
+# same synthetic library (fixtures/sv_haplo).
+add_test(NAME hicChainStructuralVariants_cli
+         COMMAND ${HICX_BASH} "${CMAKE_CURRENT_SOURCE_DIR}/cli/hicChainStructuralVariants_cli.sh"
+                 $<TARGET_FILE:hicChainStructuralVariants> "${CMAKE_CURRENT_SOURCE_DIR}/fixtures/sv_haplo")
+
+# hicAllocateMultimappers (no Python counterpart): the model of mHi-C (github.com/yezhengSTAT/mHiC) is the
+# oracle; the expected files in fixtures/sv_multimap were written by its steps 4 to 6.
+add_test(NAME hicAllocateMultimappers_cli
+         COMMAND ${HICX_BASH} "${CMAKE_CURRENT_SOURCE_DIR}/cli/hicAllocateMultimappers_cli.sh"
+                 $<TARGET_FILE:hicAllocateMultimappers> "${CMAKE_CURRENT_SOURCE_DIR}/fixtures/sv_multimap"
+                 $<TARGET_FILE:hicBuildMatrix>)
+# hicAllocateMultimappers search modes and resources (docs/sv_resources_spec.md, section 6): intervals,
+# problem regions and --regionMinSupport on the same synthetic library.
+add_test(NAME hicAllocateMultimappers_resources_cli
+         COMMAND ${HICX_BASH} "${CMAKE_CURRENT_SOURCE_DIR}/cli/hicAllocateMultimappers_resources_cli.sh"
+                 $<TARGET_FILE:hicAllocateMultimappers> "${CMAKE_CURRENT_SOURCE_DIR}/fixtures/sv_multimap")
+# hicChainStructuralVariants search modes and resources (docs/sv_resources_spec.md section 6): intervals in
+# restrict and relax mode, problem regions and --regionMinSupport on fixtures/sv_haplo.
+add_test(NAME hicChainStructuralVariants_resources_cli
+         COMMAND ${HICX_BASH} "${CMAKE_CURRENT_SOURCE_DIR}/cli/hicChainStructuralVariants_resources_cli.sh"
+                 $<TARGET_FILE:hicChainStructuralVariants> "${CMAKE_CURRENT_SOURCE_DIR}/fixtures/sv_haplo")
+
+# hicChainStructuralVariants molecule evidence (--junctionPairs, --walks): synthetic chain with a decoy junction,
+# thread determinism and the byte-identical output without the new options.
+add_test(NAME hicChainStructuralVariants_molecules_cli
+         COMMAND ${HICX_BASH} "${CMAKE_CURRENT_SOURCE_DIR}/cli/hicChainStructuralVariants_molecules_cli.sh"
+                 $<TARGET_FILE:hicChainStructuralVariants> "${CMAKE_CURRENT_SOURCE_DIR}/fixtures")
+
 # hicMatrixQC (no Python counterpart): the report and the table on the shared
 # test matrices, and the round trip with hicBuildMatrix' QC statistics, checked
 # here rather than through cpp/scripts/equiv.py.
 add_test(NAME hicMatrixQC_cli
          COMMAND ${HICX_BASH} "${CMAKE_CURRENT_SOURCE_DIR}/cli/hicMatrixQC_cli.sh"
                  $<TARGET_FILE:hicMatrixQC> $<TARGET_FILE:hicBuildMatrix> "${HICX_TEST_DATA}")
+
+# hicMatrixStructuralVariants (no Python counterpart): the command line on synthetic balanced coolers.
+add_test(NAME hicMatrixStructuralVariants_cli
+         COMMAND ${HICX_BASH} "${CMAKE_CURRENT_SOURCE_DIR}/cli/hicMatrixStructuralVariants_cli.sh"
+                 $<TARGET_FILE:hicMatrixStructuralVariants> $<TARGET_FILE:sv_fixture_gen>)
+add_test(NAME hicMatrixStructuralVariants_resources_cli
+         COMMAND ${HICX_BASH} "${CMAKE_CURRENT_SOURCE_DIR}/cli/hicMatrixStructuralVariants_resources_cli.sh"
+                 $<TARGET_FILE:hicMatrixStructuralVariants> $<TARGET_FILE:sv_fixture_gen>)
+
+# hicCorrectRandomLigation (no Python counterpart, new in 4.1).
+add_test(NAME hicCorrectRandomLigation_cli
+         COMMAND ${HICX_BASH} "${CMAKE_CURRENT_SOURCE_DIR}/cli/hicCorrectRandomLigation_cli.sh"
+                 $<TARGET_FILE:hicCorrectRandomLigation> $<TARGET_FILE:hicBuildMatrix> "${HICX_TEST_DATA}")
 
 # hicDetectStripes against Stripenn's own output on a small synthetic cooler.
 add_test(NAME hicDetectStripes_oracle
@@ -174,6 +326,13 @@ add_test(NAME hicFindTADs_nested_cli
 add_test(NAME hicPrepareQCreport_prettyReport_cli
          COMMAND ${HICX_BASH} "${CMAKE_CURRENT_SOURCE_DIR}/cli/hicPrepareQCreport_prettyReport_cli.sh"
                  $<TARGET_FILE:hicPrepareQCreport> "${HICX_TEST_DATA}")
+
+# The reference-based QC report (--prettyReport, --qcProtocol, --qcGenome,
+# --qcCellType) of the four QC tools: C++ only, checked here.
+add_test(NAME hicQC_referenceReport_cli
+         COMMAND ${HICX_BASH} "${CMAKE_CURRENT_SOURCE_DIR}/cli/hicQC_referenceReport_cli.sh"
+                 $<TARGET_FILE:hicPrepareQCreport> $<TARGET_FILE:hicBuildMatrix>
+                 $<TARGET_FILE:hicBuildMatrixMicroC> $<TARGET_FILE:hicQuickQC> "${HICX_TEST_DATA}")
 
 # hicPlotMatrix --matrix2 (cpp/PLAN.md tier 9): a v4-only upper/lower triangle
 # comparison heatmap with no Python counterpart, checked here element-wise
@@ -295,6 +454,15 @@ add_test(NAME hicAggregateContacts_no_plot
                  -DOUT=${CMAKE_CURRENT_BINARY_DIR}/hicAggregateContacts_no_plot
                  -P ${CMAKE_CURRENT_SOURCE_DIR}/check_aggregate_contacts_no_plot.cmake)
 
+# Test-only generator of the synthetic balanced coolers of hicMatrixStructuralVariants (sv_fixture.hpp).
+add_executable(sv_fixture_gen sv_fixture_gen.cpp)
+target_link_libraries(sv_fixture_gen PRIVATE hicx::core hicx_compile_options)
+
+# Not a HiCExplorer tool: a command line over the read API of the multi-way
+# extension (hicx/multiway.hpp), for the validation of hicBuildMatrixPoreC.
+add_executable(multiway_query multiway_query.cpp)
+target_link_libraries(multiway_query PRIVATE hicx::core hicx_compile_options)
+
 # Not a HiCExplorer tool: the smallest driver that exercises the tier 0 file
 # layer end to end, used by cpp/scripts/equiv.py against its Python twin
 # cpp/scripts/py_roundtrip.py.
@@ -305,3 +473,17 @@ target_link_libraries(hicx_roundtrip PRIVATE hicx::core hicx_compile_options)
 # which compares its behaviour with Python's argparse.
 add_executable(hicx_argparse_driver argparse_driver.cpp)
 target_link_libraries(hicx_argparse_driver PRIVATE hicx::core hicx_compile_options)
+
+# hicPlotStructuralVariants (no Python counterpart, HiCExplorer 4.1): the rectangle read of the
+# matrix layer and an end to end run on a synthetic mcool with weights. The
+# drawing step needs a Python with matplotlib 3.8 (HICX_PLOT_PYTHON).
+add_executable(test_plot_sv test_plot_sv.cpp)
+target_link_libraries(test_plot_sv PRIVATE hicx::core doctest_header hicx_compile_options)
+target_compile_definitions(test_plot_sv PRIVATE
+    HICX_TEST_OUTPUT_DIR="${CMAKE_CURRENT_BINARY_DIR}"
+    HICX_PLOT_SV_EXE="$<TARGET_FILE:hicPlotStructuralVariants>")
+add_dependencies(test_plot_sv hicPlotStructuralVariants hicx_plot_package)
+add_test(NAME hicPlotStructuralVariants_synthetic COMMAND test_plot_sv)
+if(DEFINED ENV{HICX_PLOT_PYTHON})
+    set_tests_properties(hicPlotStructuralVariants_synthetic PROPERTIES ENVIRONMENT "HICX_PLOT_PYTHON=$ENV{HICX_PLOT_PYTHON}")
+endif()

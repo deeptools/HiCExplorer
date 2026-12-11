@@ -52,6 +52,8 @@ namespace {
 // Set by main before anything else, so that the shared code can name the tool
 // the user invoked in its usage and error messages.
 const char* g_tool = "hicBuildMatrix";
+// --prettyReport and the reference of the QC report (qc_report_options.hpp).
+hicx::QcReportOptions g_qc_report;
 
 using Arguments = hicx::build_matrix::Arguments;
 using hicx::build_matrix::ends_with;
@@ -114,6 +116,9 @@ int draw_qc_report(const std::string& qc_folder) {
         std::ostringstream log_text;
         log_text << log_file.rdbuf();
         charts = hicx::write_qc_report_html(qc_folder, {log_text.str()}, std::nullopt);
+        if (g_qc_report.pretty_report) {
+            hicx::write_qc_pretty_report(qc_folder, {log_text.str()}, std::nullopt, {}, g_qc_report);
+        }
     } catch (const std::exception& error) {
         std::fprintf(stderr, "%s: %s\n", g_tool, error.what());
         return 1;
@@ -123,6 +128,25 @@ int draw_qc_report(const std::string& qc_folder) {
     data.add("dpi", hicx::plot::json_int(200));
     data.add("charts", charts);
     return hicx::plot::draw("hicPrepareQCreport", data.str(), std::nullopt);
+}
+
+// --prettyReport without the figures (hicBuildMatrix --noPlot): only
+// QCfolder/hicQC_report.html is written, from QCfolder/QC.log. It needs no
+// Python interpreter.
+[[maybe_unused]] int write_pretty_report_only(const std::string& qc_folder) {
+    try {
+        std::ifstream log_file(qc_folder + "/QC.log", std::ios::binary);
+        if (!log_file) {
+            throw std::runtime_error("could not read " + qc_folder + "/QC.log");
+        }
+        std::ostringstream log_text;
+        log_text << log_file.rdbuf();
+        hicx::write_qc_pretty_report(qc_folder, {log_text.str()}, std::nullopt, {}, g_qc_report);
+    } catch (const std::exception& error) {
+        std::fprintf(stderr, "%s: %s\n", g_tool, error.what());
+        return 1;
+    }
+    return 0;
 }
 
 }  // namespace

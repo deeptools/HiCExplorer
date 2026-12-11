@@ -140,6 +140,7 @@
 
 #include "build_matrix_pairs_impl.hpp"
 #include "hicx/argparse.hpp"
+#include "qc_report_options.hpp"
 
 namespace {
 
@@ -158,7 +159,9 @@ const char* const kUsage =
     "                      [--minMappingQuality MINMAPPINGQUALITY] [--threads THREADS]\n"
     "                      [--inputBufferSize INPUTBUFFERSIZE] [--doTestRun]\n"
     "                      [--doTestRunLines DOTESTRUNLINES] [--skipDuplicationCheck]\n"
-    "                      [--chromosomeSizes txt file] [--noPlot] [--help] [--version]\n";
+    "                      [--chromosomeSizes txt file] [--noPlot]\n"
+    "                      [--prettyReport] [--qcProtocol PROTOCOL] [--qcGenome GENOME]\n"
+    "                      [--qcCellType NAME] [--help] [--version]\n";
 
 const char* const kHelp =
     "\n"
@@ -219,7 +222,9 @@ const char* const kHelp =
     "  --chromosomeSizes txt file, -cs txt file\n"
     "                        File with the chromosome sizes for your genome.\n"
     "  --noPlot              Write QC.log and the QC tables without the\n"
-    "                        QC figures and hicQC.html.\n"
+    "                        QC figures and hicQC.html. With --prettyReport,\n"
+    "                        hicQC_report.html is still written.\n"
+    HICX_QC_REPORT_HELP("hic-unspecified")
     "  --help, -h            show this help message and exit\n"
     "  --version             show program's version number and exit\n"
     "\n"
@@ -403,6 +408,7 @@ Arguments parse_arguments(int argc, char** argv) {
         .action(cli::Action::StoreTrue)
         .cpp_only("Writes QC.log and the QC tables without drawing the QC figures.")
         .help("Write QC.log and the QC tables without the QC figures and hicQC.html.");
+    add_qc_report_options(optional, "hic-unspecified");
     optional.add({"--help", "-h"}).action(cli::Action::Help).help("show this help message and exit");
     optional.add({"--version"}).version(std::string("%(prog)s ") + hicx::kVersion);
 
@@ -434,6 +440,7 @@ Arguments parse_arguments(int argc, char** argv) {
     args.skip_duplication_check = ns.flag("skipDuplicationCheck");
     args.chromosome_sizes = ns.opt_str("chromosomeSizes").value_or("");
     args.no_plot = ns.flag("noPlot");
+    g_qc_report = read_qc_report_options(ns);
     return args;
 }
 
@@ -449,6 +456,9 @@ int main(int argc, char** argv) {
     }
     const int status = args.pairs_file.empty() ? run_build_matrix(args)
                                                : run_build_matrix_pairs(args);
+    if (status == 0 && args.no_plot && g_qc_report.pretty_report) {
+        return write_pretty_report_only(args.qc_folder);
+    }
     if (status != 0 || args.no_plot) {
         return status;
     }

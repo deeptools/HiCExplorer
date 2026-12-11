@@ -1,0 +1,4 @@
+#edge==6 edge|=5 edge~=2 molecules=5 loci_per_molecule=2:2,3:3
+chrom1	pos1	side1	chrom2	pos2	side2	type	support_dedup	support_reads	gap	partners1	partners2	id	multiway
+chr1	999	L	chr2	5000	R	interchromosomal	3	3	0	1	1	J1	3
+chr2	5259	L	chr3	9000	R	interchromosomal	3	3	0	1	1	J2	3

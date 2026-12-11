@@ -140,6 +140,34 @@ using ChromosomeLengths = std::vector<std::pair<std::string, std::int64_t>>;
                                            const ChromosomeLengths& chromosome_lengths,
                                            std::int64_t resolution);
 
+// Merge into a coarser resolution for an mcool level (hicConvertFormat
+// --outputFormat mcool --resolutions, hicBuildMatrix with several bin sizes).
+// Fixed in HiCExplorer 4.1: merge_bins drops a trailing group of fewer than
+// num_bins/2 bins at each chromosome end, so a coarser level lost the last
+// partial bin of every chromosome and every chromosome shorter than half the
+// new bin size (chrM at 50 kb from 5 kb bins) together with all its contacts.
+// For a fixed-size bin table, the chromosome lengths are taken from the bin
+// table (end of the last bin) and the groups follow merge_bins_genome, which
+// keeps every group; a merged bin at a chromosome end is shorter, as in
+// cooler. A bin table that is not a fixed-size tiling from position 0
+// (restriction fragments) still goes through merge_bins.
+[[nodiscard]] MatrixData merge_bins_for_resolution(const MatrixData& input,
+                                                   std::int64_t num_bins);
+
+// The same with the chromosome lengths of a chromosome sizes file instead of
+// those of the bin table: the bins follow the genome, in the order of the
+// file, whatever bins the matrix has. A chromosome of the file the matrix
+// does not have, or bins it lacks at a chromosome end, become empty bins, so
+// every matrix of one genome gets the same bins at every resolution
+// (num_bins 1 lays out the input resolution itself). Throws
+// std::invalid_argument for a restriction-fragment matrix, for a chromosome
+// of the matrix that is not in the file and for a chromosome the matrix
+// shows as longer than the file, or with a short last bin that does not end
+// at the length of the file.
+[[nodiscard]] MatrixData merge_bins_for_resolution(const MatrixData& input,
+                                                   std::int64_t num_bins,
+                                                   const ChromosomeLengths& chromosome_lengths);
+
 }  // namespace hicx
 
 #endif  // HICX_REDUCE_MATRIX_HPP

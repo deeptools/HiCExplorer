@@ -398,7 +398,7 @@ void save_matrix(const std::string& out_file_name, const std::vector<std::int64_
         write_cool(out_file_name + "::/resolutions/" + std::to_string(bin_size[0]), data, options);
         for (std::size_t r = 1; r < bin_size.size(); ++r) {
             const std::int64_t factor = bin_size[r] / bin_size[0];
-            MatrixData merged = merge_bins(data, factor);
+            MatrixData merged = merge_bins_for_resolution(data, factor);
             CoolSaveOptions append = options;
             append.append = true;
             write_cool(out_file_name + "::/resolutions/" + std::to_string(bin_size[r]), merged, append);

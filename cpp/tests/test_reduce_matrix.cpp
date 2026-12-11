@@ -8,6 +8,7 @@
 #include <doctest/doctest.h>
 
 #include <cmath>
+#include <stdexcept>
 #include <string>
 #include <vector>
 
@@ -370,4 +371,144 @@ TEST_CASE("plan_bin_merge drops a short leading chromosome but never the last") 
     CHECK(plan.intervals[1].chrom == "c");
     CHECK(plan.bins_to_merge ==
           std::vector<std::vector<std::int64_t>>{{1, 2, 3, 4}, {5}});
+}
+
+TEST_CASE("merge_bins_for_resolution keeps short chromosomes and partial end bins") {
+    // 'a' is four 10 bp bins, 'm' a single 6 bp bin (a chrM shorter than half
+    // a merged bin), 'b' three bins with a 5 bp last bin. merge_bins drops the
+    // group of 'm' (1 < 5/2 bins); merge_bins_for_resolution keeps it.
+    MatrixData input;
+    input.cut_intervals = {{"a", 0, 10, 1.0, ""}, {"a", 10, 20, 1.0, ""},
+                           {"a", 20, 30, 1.0, ""}, {"a", 30, 40, 1.0, ""},
+                           {"m", 0, 6, 1.0, ""},
+                           {"b", 0, 10, 1.0, ""}, {"b", 10, 20, 1.0, ""},
+                           {"b", 20, 25, 1.0, ""}};
+    input.matrix = dense({{5, 1, 0, 0, 2, 0, 0, 0},
+                          {1, 5, 1, 0, 0, 0, 0, 0},
+                          {0, 1, 5, 1, 0, 0, 0, 0},
+                          {0, 0, 1, 5, 0, 0, 0, 1},
+                          {2, 0, 0, 0, 7, 3, 0, 0},
+                          {0, 0, 0, 0, 3, 5, 1, 0},
+                          {0, 0, 0, 0, 0, 1, 5, 1},
+                          {0, 0, 0, 1, 0, 0, 1, 5}},
+                         "int32");
+
+    const MatrixData old_plan = hicx::merge_bins(input, 5);
+    CHECK(old_plan.cut_intervals.size() == 2);  // 'm' is gone
+
+    const MatrixData merged = hicx::merge_bins_for_resolution(input, 5);
+    REQUIRE(merged.cut_intervals.size() == 3);
+    CHECK(merged.cut_intervals[0].chrom == "a");
+    CHECK(merged.cut_intervals[0].end == 40);
+    CHECK(merged.cut_intervals[1].chrom == "m");
+    CHECK(merged.cut_intervals[1].start == 0);
+    CHECK(merged.cut_intervals[1].end == 6);
+    CHECK(merged.cut_intervals[2].chrom == "b");
+    CHECK(merged.cut_intervals[2].end == 25);
+    check_dense(merged.matrix, {{23, 2, 1},
+                                {2, 7, 3},
+                                {1, 3, 17}});
+}
+
+TEST_CASE("merge_bins_for_resolution falls back to merge_bins for fragment bins") {
+    MatrixData input;
+    input.cut_intervals = {{"a", 0, 7, 1.0, ""}, {"a", 7, 20, 1.0, ""},
+                           {"a", 20, 24, 1.0, ""}, {"a", 24, 40, 1.0, ""}};
+    input.matrix = dense({{1, 1, 0, 0}, {1, 1, 1, 0}, {0, 1, 1, 1}, {0, 0, 1, 1}}, "int32");
+    const MatrixData expected = hicx::merge_bins(input, 2);
+    const MatrixData merged = hicx::merge_bins_for_resolution(input, 2);
+    REQUIRE(merged.cut_intervals.size() == expected.cut_intervals.size());
+    for (std::size_t i = 0; i < merged.cut_intervals.size(); ++i) {
+        CHECK(merged.cut_intervals[i].start == expected.cut_intervals[i].start);
+        CHECK(merged.cut_intervals[i].end == expected.cut_intervals[i].end);
+    }
+}
+
+TEST_CASE("merge_bins_for_resolution with chromosome sizes gives the same bins for every input") {
+    // The matrix lacks the last bin of 'a' and the whole chromosome 'm'; the
+    // sizes file has both, so the layout is the one of the genome.
+    MatrixData input;
+    input.cut_intervals = {{"a", 0, 10, 1.0, ""}, {"a", 10, 20, 1.0, ""},
+                           {"a", 20, 30, 1.0, ""},
+                           {"b", 0, 10, 1.0, ""}, {"b", 10, 15, 1.0, ""}};
+    input.matrix = dense({{2, 1, 0, 0, 0},
+                          {1, 2, 1, 0, 0},
+                          {0, 1, 2, 0, 1},
+                          {0, 0, 0, 2, 1},
+                          {0, 0, 1, 1, 2}},
+                         "int32");
+    const hicx::ChromosomeLengths sizes{{"a", 40}, {"m", 6}, {"b", 15}};
+
+    const MatrixData same = hicx::merge_bins_for_resolution(input, 1, sizes);
+    REQUIRE(same.cut_intervals.size() == 7);
+    CHECK(same.cut_intervals[3].chrom == "a");
+    CHECK(same.cut_intervals[3].start == 30);
+    CHECK(same.cut_intervals[4].chrom == "m");
+    CHECK(same.cut_intervals[4].end == 6);
+    CHECK(same.matrix.at(2, 6) == 1);  // a:20-30 x b:10-15 moved to its new row
+
+    const MatrixData merged = hicx::merge_bins_for_resolution(input, 3, sizes);
+    REQUIRE(merged.cut_intervals.size() == 4);  // a:0-30, a:30-40, m:0-6, b:0-15
+    CHECK(merged.cut_intervals[1].start == 30);
+    CHECK(merged.cut_intervals[1].end == 40);
+    CHECK(merged.cut_intervals[2].chrom == "m");
+    check_dense(merged.matrix, {{8, 0, 0, 1},
+                                {0, 0, 0, 0},
+                                {0, 0, 0, 0},
+                                {1, 0, 0, 5}});
+}
+
+TEST_CASE("merge_bins_for_resolution with chromosome sizes rejects a different genome") {
+    MatrixData input;
+    input.cut_intervals = {{"a", 0, 10, 1.0, ""}, {"a", 10, 17, 1.0, ""}};
+    input.matrix = dense({{1, 1}, {1, 1}}, "int32");
+    CHECK_THROWS_AS(hicx::merge_bins_for_resolution(input, 2, {{"b", 17}}),
+                    std::invalid_argument);
+    CHECK_THROWS_AS(hicx::merge_bins_for_resolution(input, 2, {{"a", 15}}),
+                    std::invalid_argument);
+    CHECK_THROWS_AS(hicx::merge_bins_for_resolution(input, 2, {{"a", 20}}),
+                    std::invalid_argument);
+    CHECK_NOTHROW((void)hicx::merge_bins_for_resolution(input, 2, {{"a", 17}}));
+
+    MatrixData fragments;
+    fragments.cut_intervals = {{"a", 0, 7, 1.0, ""}, {"a", 7, 20, 1.0, ""}};
+    fragments.matrix = dense({{1, 1}, {1, 1}}, "int32");
+    CHECK_THROWS_AS(hicx::merge_bins_for_resolution(fragments, 2, {{"a", 20}}),
+                    std::invalid_argument);
+}
+
+TEST_CASE("merge_bins_for_resolution with chromosome sizes in another order moves the contacts") {
+    // 'a' two bins, 'b' one bin; the sizes file lists 'b' first. At the input
+    // resolution the plan has as many groups as rows but is not the identity.
+    MatrixData input;
+    input.cut_intervals = {{"a", 0, 10, 1.0, ""}, {"a", 10, 20, 1.0, ""}, {"b", 0, 10, 1.0, ""}};
+    input.matrix = dense({{1, 2, 3},
+                          {2, 4, 5},
+                          {3, 5, 6}},
+                         "int32");
+    const MatrixData same = hicx::merge_bins_for_resolution(input, 1, {{"b", 10}, {"a", 20}});
+    REQUIRE(same.cut_intervals.size() == 3);
+    CHECK(same.cut_intervals[0].chrom == "b");
+    CHECK(same.cut_intervals[1].chrom == "a");
+    CHECK(same.cut_intervals[2].start == 10);
+    check_dense(same.matrix, {{6, 3, 5},
+                              {3, 1, 2},
+                              {5, 2, 4}});
+}
+
+TEST_CASE("merge_bins_for_resolution takes the bin size from the widest bin") {
+    // 'm' (6 bp, one short bin) comes first; the bin size is 10, not 6.
+    MatrixData input;
+    input.cut_intervals = {{"m", 0, 6, 1.0, ""}, {"a", 0, 10, 1.0, ""}, {"a", 10, 20, 1.0, ""},
+                           {"a", 20, 25, 1.0, ""}};
+    input.matrix = dense({{1, 0, 0, 1}, {0, 2, 1, 0}, {0, 1, 2, 0}, {1, 0, 0, 3}}, "int32");
+    const MatrixData merged = hicx::merge_bins_for_resolution(input, 2);
+    REQUIRE(merged.cut_intervals.size() == 3);  // m:0-6, a:0-20, a:20-25
+    CHECK(merged.cut_intervals[0].end == 6);
+    CHECK(merged.cut_intervals[1].end == 20);
+    CHECK(merged.cut_intervals[2].start == 20);
+    check_dense(merged.matrix, {{1, 0, 1},
+                                {0, 5, 0},
+                                {1, 0, 3}});
+    CHECK_NOTHROW((void)hicx::merge_bins_for_resolution(input, 2, {{"m", 6}, {"a", 25}}));
 }

@@ -1,0 +1,6 @@
+#fixture
+chrom1	pos1	side1	chrom2	pos2	side2	type	support_dedup	support_reads	gap	partners1	partners2
+chr3	100000	L	chr1	1000000	R	x	9	9	0	1	1
+chr1	1000800	L	chr1	3000000	R	x	8	8	0	1	1
+chr1	3000500	L	chr2	50000	R	x	7	7	0	1	1
+chr6	9000	R	chr1	1000790	L	x	6	6	0	1	1

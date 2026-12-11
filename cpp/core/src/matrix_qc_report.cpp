@@ -332,6 +332,21 @@ std::vector<std::pair<std::string, std::string>> flatten_stats(const MatrixStats
     number("checks.chrY_coverage_fraction", k.y_fraction);
     add("checks.chrM_present", k.has_m ? "yes" : "no");
     number("checks.chrM_coverage_fraction", k.m_fraction);
+
+    if (m.rl_panel.has_value()) {
+        const random_ligation::QcPanel& panel = *m.rl_panel;
+        add("random_ligation.protocol", panel.protocol);
+        for (const random_ligation::QcItem& item : panel.items) {
+            number("random_ligation." + item.key, item.value);
+            add("random_ligation." + item.key + "_status", random_ligation::status_name(item.status));
+        }
+        add("random_ligation.overall", random_ligation::status_name(panel.overall));
+        std::string notes;
+        for (const std::string& note : panel.notes) {
+            notes += (notes.empty() ? "" : " ") + note;
+        }
+        add("random_ligation.notes", notes);
+    }
     return rows;
 }
 
@@ -556,6 +571,15 @@ void write_summary(std::ostream& out, const std::vector<Sample>& samples, const 
                     })});
     rows.push_back({"Flagged chromosome pairs", per_sample(samples, [](const MatrixStats& m, const Sample&) {
                         return m.pixel_statistics ? std::to_string(m.trans_table.flagged.size()) : std::string("n/a");
+                    })});
+    rows.push_back({"Random-ligation fraction (phi)", per_sample(samples, [](const MatrixStats&, const Sample& s) {
+                        return s.file->rl_info.estimated ? fixed(s.file->rl_info.estimate.phi, 3)
+                                                         : std::string("n/a");
+                    })});
+    rows.push_back({"Random-ligation QC", per_sample(samples, [](const MatrixStats& m, const Sample&) {
+                        return m.rl_panel.has_value()
+                                   ? std::string(random_ligation::status_name(m.rl_panel->overall))
+                                   : std::string("n/a");
                     })});
     rows.push_back({"Read pairs from the BAM files", per_sample(samples, [](const MatrixStats& m, const Sample&) {
                         return m.read_qc.has_value() ? short_count(static_cast<double>(m.read_qc->sequenced_reads))
@@ -1071,6 +1095,84 @@ void write_trans(std::ostream& out, const std::vector<Sample>& samples, const Op
     }
 }
 
+void write_random_ligation(std::ostream& out, const std::vector<Sample>& samples) {
+    bool any = false;
+    for (const Sample& sample : samples) {
+        any = any || sample.matrix->rl_panel.has_value();
+    }
+    if (!any) {
+        return;
+    }
+    section_open(out, "randomligation", "Random ligation");
+    out << "<p>Random ligation joins fragments independently of their position in the nucleus. It adds a "
+           "constant to every pixel of the balanced matrix, raises the share of inter-chromosomal contacts "
+           "and carries no structure. phi is the fraction of contacts without compartment structure, "
+           "estimated from the trans contacts (hicCorrectRandomLigation, which also removes it). The "
+           "trans share, the short-range share of the cis contacts and the read orientations are compared "
+           "with public Hi-C and Micro-C libraries of the same protocol (--protocol). The read-level counts "
+           "of hicBuildMatrix are used when the matrix carries them; distances between bin starts are not "
+           "compared with the reference. The long-range share of the cis contacts rises with random "
+           "ligation and is therefore not a quality criterion.</p>\n";
+    std::vector<std::string> keys;
+    std::vector<std::string> labels;
+    std::vector<std::string> references;
+    for (const Sample& sample : samples) {
+        if (!sample.matrix->rl_panel.has_value()) {
+            continue;
+        }
+        for (const random_ligation::QcItem& item : sample.matrix->rl_panel->items) {
+            if (std::find(keys.begin(), keys.end(), item.key) == keys.end()) {
+                keys.push_back(item.key);
+                labels.push_back(item.label);
+                references.push_back(item.reference);
+            }
+        }
+    }
+    std::vector<Row> rows;
+    rows.push_back({"Estimated from", per_sample(samples, [](const MatrixStats&, const Sample& s) {
+                        const RandomLigationInfo& info = s.file->rl_info;
+                        if (!info.estimated) {
+                            return std::string("not estimated");
+                        }
+                        return bp_text(info.bin_size) + " bins of the " + bp_text(info.source_resolution) +
+                               " matrix";
+                    })});
+    for (std::size_t k = 0; k < keys.size(); ++k) {
+        const std::string key = keys[k];
+        rows.push_back({labels[k], per_sample(samples, [&key](const MatrixStats& m, const Sample&) {
+                            if (!m.rl_panel.has_value()) {
+                                return std::string();
+                            }
+                            for (const random_ligation::QcItem& item : m.rl_panel->items) {
+                                if (item.key == key) {
+                                    return item.text + " (" + random_ligation::status_name(item.status) + ")";
+                                }
+                            }
+                            return std::string();
+                        })});
+    }
+    rows.push_back({"Overall", per_sample(samples, [](const MatrixStats& m, const Sample&) {
+                        return m.rl_panel.has_value() ? std::string(random_ligation::status_name(m.rl_panel->overall))
+                                                      : std::string();
+                    })});
+    stat_table(out, samples, rows, "Random-ligation panel");
+    out << "<ul>\n";
+    for (std::size_t k = 0; k < keys.size(); ++k) {
+        if (!references[k].empty()) {
+            out << "<li>" << esc(labels[k]) << ": " << esc(references[k]) << ".</li>\n";
+        }
+    }
+    out << "</ul>\n";
+    for (const Sample& sample : samples) {
+        if (!sample.matrix->rl_panel.has_value()) {
+            continue;
+        }
+        for (const std::string& note : sample.matrix->rl_panel->notes) {
+            out << "<p class=\"note\">" << sample.tag << ": " << esc(note) << "</p>\n";
+        }
+    }
+}
+
 void write_checks(std::ostream& out, const std::vector<Sample>& samples) {
     section_open(out, "checks", "Further checks");
     out << "<p>The X over autosome ratio compares the mean coverage of the non-empty bins of chromosome X with that "
@@ -1152,7 +1254,8 @@ std::string render_html(const std::vector<FileStats>& files, const Options& opti
            "<a href=\"#library\">library statistics</a>, <a href=\"#contacts\">contacts</a>, "
            "<a href=\"#decay\">P(s)</a>, <a href=\"#resolution\">map resolution</a>, "
            "<a href=\"#coverage\">coverage</a>, <a href=\"#balancing\">balancing</a>, "
-           "<a href=\"#trans\">trans pairs</a>, <a href=\"#checks\">checks</a>, "
+           "<a href=\"#trans\">trans pairs</a>, <a href=\"#randomligation\">random ligation</a>, "
+           "<a href=\"#checks\">checks</a>, "
            "<a href=\"#notes\">definitions</a>.</p>\n";
     write_samples(out, samples);
     write_summary(out, samples, options);
@@ -1163,6 +1266,7 @@ std::string render_html(const std::vector<FileStats>& files, const Options& opti
     write_coverage(out, samples, options);
     write_balancing(out, samples);
     write_trans(out, samples, options);
+    write_random_ligation(out, samples);
     write_checks(out, samples);
     write_notes(out);
     out << "</body>\n</html>\n";

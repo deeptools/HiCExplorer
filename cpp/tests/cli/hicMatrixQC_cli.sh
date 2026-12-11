@@ -15,6 +15,9 @@
 #  6. Several matrices give several columns, --labels names them.
 #  7. A missing file, an h5 matrix and a wrong number of labels exit non-zero
 #     and write nothing.
+#  8. The random-ligation panel: read-level shares from the metadata, phi with
+#     the depth note, a note when phi cannot be estimated, --protocol,
+#     --noRandomLigation.
 #
 # Usage: hicMatrixQC_cli.sh <hicMatrixQC> <hicBuildMatrix> <test_data directory>
 
@@ -154,6 +157,26 @@ expect "a missing file writes nothing" [ ! -e miss.html ] && [ ! -e miss.tsv ]
 expect "an h5 matrix exits non-zero" [ $? -ne 0 ]
 "$tool" -m "$data/gm12878_chr1.cool" -o lab.html --labels a b > /dev/null 2> lab.err
 expect "a wrong number of labels exits non-zero" [ $? -ne 0 ]
+
+# 8
+expect "the panel is in the table" [ "$(cell random_ligation.protocol 1 built.tsv)" = "any" ]
+expect "the panel trans share uses the read-level counts" bash -c "
+    awk -F'\t' '\$1 == \"qc.inter_chromosomal\" { t = \$2 } \$1 == \"qc.intra_short_range\" { s = \$2 }
+                \$1 == \"qc.intra_long_range\" { l = \$2 } \$1 == \"random_ligation.trans_pct\" { p = \$2 }
+                END { d = 100 * t / (t + s + l) - p; exit !(d < 1e-4 && d > -1e-4) }' built.tsv"
+expect "phi is estimated on the test genome" awk -F'\t' '$1 == "random_ligation.phi" { exit !($2 > 0 && $2 < 1) }' built.tsv
+expect "a shallow library gets the depth note" bash -c "grep '^random_ligation.notes' built.tsv | grep -q 'biased upward'"
+"$tool" -m built.cool -o odd.html --tableFileName odd.tsv --randomLigationBinSize 13001 \
+    --randomLigationEstimationBinSize 52004 2> /dev/null
+expect "a bin size the matrix cannot divide gives a note, not an error" bash -c "grep '^random_ligation.notes' odd.tsv | grep -q 'phi was not estimated'"
+expect "the report has the random-ligation section" grep -q 'id="randomligation"' built.html
+expect "no em-dash in the panel" bash -c '! grep -q $'"'"'\xe2\x80\x94'"'"' built.html'
+"$tool" -m built.cool -o arima.html --tableFileName arima.tsv --protocol arima 2> /dev/null
+expect "--protocol selects the reference" [ "$(cell random_ligation.protocol 1 arima.tsv)" = "arima" ]
+"$tool" -m built.cool -o off.html --tableFileName off.tsv --noRandomLigation 2> /dev/null
+expect "--noRandomLigation leaves the panel out" bash -c "! grep -q '^random_ligation' off.tsv && ! grep -q 'id=\"randomligation\"' off.html"
+"$tool" -m built.cool -o proto.html --protocol nosuch > /dev/null 2> proto.err
+expect "an unknown protocol is an argument error" [ $? -eq 2 ]
 
 if [ "$failures" -ne 0 ]; then
     echo "$failures check(s) failed"

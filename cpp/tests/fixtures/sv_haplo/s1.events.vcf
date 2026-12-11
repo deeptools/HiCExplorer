@@ -1,0 +1,15 @@
+##fileformat=VCFv4.2
+##contig=<ID=chr1,length=3000000>
+##contig=<ID=chr2,length=500000>
+##contig=<ID=chr3,length=200000>
+##contig=<ID=chr4,length=400000>
+#CHROM	POS	ID	REF	ALT	QUAL	FILTER	INFO
+chr1	1300701	ins_chr1_1300700	G	GTCCCTAAGCCTCAGATGTAT	50	PASS	.
+chr2	60801	del_chr2_60800	TGCGTGGG	T	50	PASS	.
+chr3	150301	.	G	A	50	PASS	.
+chr1	30901	mnv	GGC	TCA	50	PASS	.
+chr4	100501	ins_chr4_100500	T	TGACAGACCGCGACCGTTTCAACTCATTGCT	50	PASS	.
+chr2	250801	del_chr2_250800	CCGTTAGA	C	50	PASS	.
+chr2	60501	phased_snv	C	G	50	PASS	.
+chr1	30500	sym	G	<DUP>	50	PASS	.
+chr1	30600	noalt	T	.	50	PASS	.

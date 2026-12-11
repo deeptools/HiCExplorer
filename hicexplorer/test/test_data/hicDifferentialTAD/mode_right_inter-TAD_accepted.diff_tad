@@ -1,4 +1,4 @@
-# Created with HiCExplorer's hicDifferentialTAD version 4.0.0
+# Created with HiCExplorer's hicDifferentialTAD version 4.1.0
 # H0 'regions are equal' H0 is accepted for all p-value greater the user given p-value threshold; i.e. regions in this file are not considered as differential.
 # Accepted regions with Wilcoxon rank-sum test to p-value: 0.05  with used mode: right-inter-TAD and modeReject: all 
 # Chromosome	start	end	name	score	strand	p-value left-inter-TAD	p-value right-inter-TAD	p-value intra-TAD	W left-inter-TAD	W right-inter-TAD	W intra-TAD

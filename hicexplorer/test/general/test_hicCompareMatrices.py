@@ -97,6 +97,51 @@ def run_compare(matrix_a, matrix_b, operation, no_norm, suffix):
             os.unlink(outfile.name)
 
 
+def _pairwise_block(values):
+    """numpy 1.x's pairwise kernel: eight lanes in blocks of up to 128 values,
+    halves split at a multiple of eight above that."""
+    n = len(values)
+    if n < 8:
+        total = 0.0
+        for value in values:
+            total += value
+        return total
+    if n <= 128:
+        whole = n - n % 8
+        # add.accumulate adds row after row, the order of the eight lanes.
+        lane = np.add.accumulate(values[:whole].reshape(-1, 8), axis=0)[-1]
+        total = (((lane[0] + lane[1]) + (lane[2] + lane[3]))
+                 + ((lane[4] + lane[5]) + (lane[6] + lane[7])))
+        for value in values[whole:]:
+            total += value
+        return float(total)
+    first = n // 2
+    first -= first % 8
+    return _pairwise_block(values[:first]) + _pairwise_block(values[first:])
+
+
+def numpy1_sum(values):
+    """np.add.reduce of numpy 1.x over float64 values, independent of the
+    installed numpy.
+
+    The tool normalises by the sum in this order, the order of HiCExplorer
+    3.7.6 under numpy 1.x. numpy 2.x sums the same data in another order with
+    a different last bit (1514.2970371802671 instead of ...683 for the
+    untreated matrix), so values.sum() would move the expected matrix with
+    the numpy release.
+    """
+    values = np.ascontiguousarray(values, dtype=np.float64)
+    total = 0.0
+    for offset in range(0, len(values), 8192):
+        total += _pairwise_block(values[offset:offset + 8192])
+    return total
+
+
+def test_numpy1_sum_is_the_numpy_1_order():
+    data = hm.hiCMatrix(UNTREATED_H5).matrix.data
+    assert numpy1_sum(data) == 1514.2970371802683
+
+
 def expected_compare(matrix_a, matrix_b, operation, no_norm):
     """Dense model of hicCompareMatrices.
 
@@ -107,8 +152,8 @@ def expected_compare(matrix_a, matrix_b, operation, no_norm):
     dense_a = hic1.matrix.toarray().astype(float)
     dense_b = hic2.matrix.toarray().astype(float)
     if not no_norm:
-        dense_a = dense_a / hic1.matrix.data.sum()
-        dense_b = dense_b / hic2.matrix.data.sum()
+        dense_a = dense_a / numpy1_sum(hic1.matrix.data)
+        dense_b = dense_b / numpy1_sum(hic2.matrix.data)
 
     if operation == 'diff':
         result = dense_a - dense_b

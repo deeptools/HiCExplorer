@@ -45,6 +45,13 @@ void read_fasta(const std::string& path, bool gzipped,
                 const std::function<void(const std::string& name,
                                          const std::string& sequence)>& visit);
 
+// The same, with the whole header line (without '>') as the second argument:
+// `visit(name, header, sequence)`. Used where the header carries fields
+// (the sequence library of the structural variant tools).
+void read_fasta_headers(const std::string& path, bool gzipped,
+                        const std::function<void(const std::string& name, const std::string& header,
+                                                 const std::string& sequence)>& visit);
+
 // Whether the file starts with the gzip magic bytes 1f 8b. The Python decides
 // from the name alone (mimetypes.guess_type), so a gzip file without '.gz',
 // such as a Galaxy dataset, or a plain file named '.gz' made it fail with a

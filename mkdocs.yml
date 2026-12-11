@@ -49,11 +49,14 @@ nav:
       - Pre-processing:
           - Overview: tools/preprocessing.md
           - hicFindRestSite: tools/hicFindRestSite.md
+          - hicAllocateMultimappers: tools/hicAllocateMultimappers.md
           - hicBuildMatrix: tools/hicBuildMatrix.md
           - hicBuildMatrixMicroC: tools/hicBuildMatrixMicroC.md
+          - hicBuildMatrixPoreC: tools/hicBuildMatrixPoreC.md
           - hicSumMatrices: tools/hicSumMatrices.md
           - hicMergeMatrixBins: tools/hicMergeMatrixBins.md
           - hicCorrectMatrix: tools/hicCorrectMatrix.md
+          - hicCorrectRandomLigation: tools/hicCorrectRandomLigation.md
           - hicNormalize: tools/hicNormalize.md
       - Quality control:
           - Overview: tools/qc.md
@@ -72,12 +75,22 @@ nav:
           - hicAverageRegions: tools/hicAverageRegions.md
           - hicDetectLoops: tools/hicDetectLoops.md
           - hicDetectStripes: tools/hicDetectStripes.md
+          - hicFindJunctions: tools/hicFindJunctions.md
+          - hicFindSmallVariants: tools/hicFindSmallVariants.md
+          - hicFindInsertions: tools/hicFindInsertions.md
+          - hicPrepareVariantBam: tools/hicPrepareVariantBam.md
+          - hicMoleculeWalks: tools/hicMoleculeWalks.md
+          - hicStructuralVariantHaplotype: tools/hicStructuralVariantHaplotype.md
+          - hicHaplotypeContacts: tools/hicHaplotypeContacts.md
+          - hicChainStructuralVariants: tools/hicChainStructuralVariants.md
+          - hicMatrixStructuralVariants: tools/hicMatrixStructuralVariants.md
           - hicValidateLocations: tools/hicValidateLocations.md
           - hicMergeLoops: tools/hicMergeLoops.md
           - hicHyperoptDetectLoops: tools/hicHyperoptDetectLoops.md
           - hicHyperoptDetectLoopsHiCCUPS: tools/hicHyperoptDetectLoopsHiCCUPS.md
           - hicCompartmentalization: tools/hicCompartmentalization.md
           - hicPlotSVL: tools/hicPlotSVL.md
+          - hicPlotStructuralVariants: tools/hicPlotStructuralVariants.md
           - hicDifferentialAnalysis: tools/hicDifferentialAnalysis.md
       - TADs:
           - Overview: tools/tads.md
@@ -118,6 +131,7 @@ nav:
       - hicExport (removed tool): example-usage/hicexport.md
       - Capture Hi-C analysis: example-usage/capture-hic-tutorial.md
       - New in version 4: example-usage/new-in-version-4.md
+      - Random-ligation QC and correction: example-usage/random-ligation.md
       - CHiCAGO analysis: example-usage/chicago-tutorial.md
   - Benchmarks: benchmarks.md
   - News: news.md

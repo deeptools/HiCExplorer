@@ -914,7 +914,7 @@ def test_build_matrix_two_resolutions_write_an_mcool(tmp_path):
         assert int(handle['resolutions/200000'].attrs['nbins']) < 1697
         for resolution in ['100000', '200000']:
             metadata = json.loads(handle['resolutions/' + resolution].attrs['metadata'])
-            assert metadata['matrix-generated-by'] == 'HiCExplorer-4.0.0'
+            assert metadata['matrix-generated-by'] == 'HiCExplorer-4.1.0'
             assert metadata['matrix-generated-by-url'] == 'https://github.com/deeptools/HiCExplorer'
     first = hm.hiCMatrix(outfile + '::/resolutions/100000')
     second = hm.hiCMatrix(outfile + '::/resolutions/200000')
@@ -934,7 +934,7 @@ def test_build_matrix_one_bin_size_in_an_mcool(tmp_path):
         assert list(handle.keys()) == ['resolutions']
         assert list(handle['resolutions'].keys()) == ['100000']
         metadata = json.loads(handle['resolutions/100000'].attrs['metadata'])
-        assert metadata['matrix-generated-by'] == 'HiCExplorer-4.0.0'
+        assert metadata['matrix-generated-by'] == 'HiCExplorer-4.1.0'
     shutil.rmtree(qc_folder)
 
 
@@ -945,7 +945,7 @@ def test_build_matrix_provenance_attributes_are_plain_strings(tmp_path):
 
     outfile, qc_folder = _small_fixture(str(tmp_path), suffix='.cool')
     with h5py.File(outfile, 'r') as handle:
-        assert handle.attrs['matrix-generated-by'] == 'HiCExplorer-4.0.0'
+        assert handle.attrs['matrix-generated-by'] == 'HiCExplorer-4.1.0'
         assert handle.attrs['matrix-generated-by-url'] == 'https://github.com/deeptools/HiCExplorer'
         for value in handle.attrs.values():
             assert not str(value).startswith("b'")

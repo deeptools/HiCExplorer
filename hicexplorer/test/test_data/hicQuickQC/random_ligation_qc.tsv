@@ -1,0 +1,8 @@
+metric	value	status	reference
+protocol	any		
+trans_pct	14.4543	pass	median 21.9%, 90th percentile 44.5% (all protocols, 5033 libraries)
+phi_upper_bound	0.166999	pass	below the warning level 0.30
+short_of_cis_pct	25.8621	pass	10th percentile 12.2%, median 23.3% (all protocols, 5033 libraries)
+outward_pct	31.3793	pass	warn above 40.0%; 90th percentile 32.6% (all protocols, 5033 libraries)
+orientation_deviation_pct	6.37931	n/a	share of pairs to move for 25% each
+overall		pass	

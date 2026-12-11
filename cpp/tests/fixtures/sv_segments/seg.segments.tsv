@@ -1,0 +1,5 @@
+segment	chrom	start	end	siteChrom	sitePos	orientation	label
+SEG	chrA	1000000	1200000	chrA	4000000	+	C1
+SEG	chrA	1000000	1200000	chrB	2000000	-	C2
+SEG	chrA	1000000	1200000	chrA	6500000	+	C3
+SEG	chrA	1000000	1200000	chrA	100000	+	C4

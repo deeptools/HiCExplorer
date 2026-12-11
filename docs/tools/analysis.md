@@ -7,7 +7,16 @@
 | [hicTransform](hicTransform.md) | Computes an observed/expected matrix (Lieberman-Aiden 2009), a Pearson correlation matrix and/or a covariance matrix. |
 | [hicAverageRegions](hicAverageRegions.md) | Averages a set of given locations across one or more matrices, usually TAD regions. |
 | [hicDetectLoops](hicDetectLoops.md) | Detects enriched interaction regions (peaks/loops). |
+| [hicMatrixStructuralVariants](hicMatrixStructuralVariants.md) | Contact matrix evidence for structural variants: scores read-level junctions and detects matrix-only candidates. New in v4.1. |
 | [hicDetectStripes](hicDetectStripes.md) | Detects architectural stripes with the method of Stripenn (Yoon et al. 2022). New in v4. |
+| [hicFindJunctions](hicFindJunctions.md) | Finds genomic junctions (candidate structural variant breakpoints) in Hi-C split reads. New in v4.1. |
+| [hicFindSmallVariants](hicFindSmallVariants.md) | Finds small insertions, deletions and tandem duplications (ITDs) in Hi-C reads. New in v4.1. |
+| [hicFindInsertions](hicFindInsertions.md) | Finds non-reference insertions and integration sites (transposable elements, vectors, viruses) in Hi-C reads. New in v4.1. |
+| [hicPrepareVariantBam](hicPrepareVariantBam.md) | Pairs, fixes, sorts and duplicate-marks the per-mate BAM files of a Hi-C library for variant calling. New in v4.1. |
+| [hicMoleculeWalks](hicMoleculeWalks.md) | Reconstructs multi-fragment molecule walks from Hi-C pairs, long reads or Pore-C tables; calls junctions and their contacts. New in v4.1. |
+| [hicStructuralVariantHaplotype](hicStructuralVariantHaplotype.md) | Assigns structural variants and small variants to a haplotype with Hi-C read pairs. New in v4.1. |
+| [hicHaplotypeContacts](hicHaplotypeContacts.md) | Haplotype resolved Hi-C contacts, one cool file per haplotype. New in v4.1. |
+| [hicChainStructuralVariants](hicChainStructuralVariants.md) | Links junction calls into rearrangement chains with Hi-C contacts and molecule evidence. New in v4.1. |
 | [hicValidateLocations](hicValidateLocations.md) | Compares called loops with known protein peak positions. |
 | [hicMergeLoops](hicMergeLoops.md) | Merges loop calls made at different resolutions. |
 | [hicHyperoptDetectLoops](hicHyperoptDetectLoops.md) | Searches for the best hicDetectLoops parameter setting for a given dataset. Not yet available in HiCExplorer 4. |

@@ -1,0 +1,309 @@
+{
+  "_about": "Likely wet-lab causes of poor QC values, for the reference-based QC report (hicQC_report.html). Each entry names the QC pattern that triggers it, the likely causes, what an experimenter can do, the evidence level and published sources, including pre-analytical steps before library preparation (sample state, freezing, tissue handling, fixation and quenching, cell line identity). Evidence levels: CE controlled experiment with numbers; OBS observation; PA protocol advice without data. Sources were read at source except where marked. License: CC BY 4.0.",
+  "references": {
+    "nagano2015": {
+      "label": "Nagano et al. 2015, Genome Biology, in-solution vs in-nucleus ligation",
+      "url": "https://doi.org/10.1186/s13059-015-0753-7"
+    },
+    "akgoloksuz2021": {
+      "label": "Akgol Oksuz et al. 2021, Nature Methods, systematic evaluation of 3C assays",
+      "url": "https://doi.org/10.1038/s41592-021-01248-7"
+    },
+    "rao2014": {
+      "label": "Rao et al. 2014, Cell, in situ Hi-C (extended experimental procedures)",
+      "url": "https://doi.org/10.1016/j.cell.2014.11.021"
+    },
+    "lafontaine2021": {
+      "label": "Lafontaine et al. 2021, Current Protocols, Hi-C 3.0",
+      "url": "https://doi.org/10.1002/cpz1.198"
+    },
+    "belaghzal2017": {
+      "label": "Belaghzal, Dekker, Gibcus 2017, Methods, Hi-C 2.0",
+      "url": "https://doi.org/10.1016/j.ymeth.2017.04.004"
+    },
+    "golloshi2018": {
+      "label": "Golloshi, Sanders, McCord 2018, Methods, iteratively improving Hi-C experiments one step at a time",
+      "url": "https://doi.org/10.1016/j.ymeth.2018.04.033"
+    },
+    "belton2012": {
+      "label": "Belton et al. 2012, Methods, Hi-C: a comprehensive technique",
+      "url": "https://doi.org/10.1016/j.ymeth.2012.05.001"
+    },
+    "open2c2024": {
+      "label": "Open2C 2024, PLoS Computational Biology, pairtools",
+      "url": "https://doi.org/10.1371/journal.pcbi.1012164"
+    },
+    "diaz2018": {
+      "label": "Diaz et al. 2018, Nature Communications, Low-C",
+      "url": "https://doi.org/10.1038/s41467-018-06961-0"
+    },
+    "wingett2017qcfail": {
+      "label": "Wingett 2017, QC Fail, patterned flow cells generate duplicated sequences",
+      "url": "https://sequencing.qcfail.com/articles/illumina-patterned-flow-cells-generate-duplicated-sequences/"
+    },
+    "daley2013": {
+      "label": "Daley and Smith 2013, Nature Methods, predicting library complexity (preseq)",
+      "url": "https://doi.org/10.1038/nmeth.2375"
+    },
+    "wingett2015": {
+      "label": "Wingett et al. 2015, F1000Research, HiCUP",
+      "url": "https://doi.org/10.12688/f1000research.7334.1"
+    },
+    "servant2015": {
+      "label": "Servant et al. 2015, Genome Biology, HiC-Pro",
+      "url": "https://doi.org/10.1186/s13059-015-0831-x"
+    },
+    "lajoie2015": {
+      "label": "Lajoie, Dekker, Kaplan 2015, Methods, the Hitchhiker's guide to Hi-C analysis",
+      "url": "https://doi.org/10.1016/j.ymeth.2014.10.031"
+    },
+    "gridina2021": {
+      "label": "Gridina et al. 2021, Epigenetics & Chromatin, DNase Hi-C artefacts",
+      "url": "https://doi.org/10.1186/s13072-021-00389-5"
+    },
+    "hsieh2020": {
+      "label": "Hsieh et al. 2020, Molecular Cell, Micro-C",
+      "url": "https://doi.org/10.1016/j.molcel.2020.03.002"
+    },
+    "krietenstein2020": {
+      "label": "Krietenstein et al. 2020, Molecular Cell, Micro-C",
+      "url": "https://doi.org/10.1016/j.molcel.2020.03.003"
+    },
+    "dovetailqc": {
+      "label": "Dovetail Omni-C QC documentation",
+      "url": "https://dovetail-analysis.readthedocs.io/en/latest/whole_genome/qc.html"
+    },
+    "gridina2023": {
+      "label": "Gridina et al. 2023, Vavilov Journal of Genetics and Breeding, Hi-C of blood under different storage conditions",
+      "url": "https://doi.org/10.18699/VJGB-23-11"
+    },
+    "oudelaar2017": {
+      "label": "Oudelaar et al. 2017, Nucleic Acids Research, formaldehyde titration in Capture-C",
+      "url": "https://doi.org/10.1093/nar/gkx1194"
+    },
+    "zaidi2017": {
+      "label": "Zaidi et al. 2017, Journal of Biological Chemistry, formaldehyde crosslinking and quenching",
+      "url": "https://doi.org/10.1074/jbc.M117.796441"
+    },
+    "milani2016": {
+      "label": "Milani et al. 2016, Scientific Reports, ATAC-seq on frozen and cryopreserved cells",
+      "url": "https://doi.org/10.1038/srep25474"
+    },
+    "oflanagan2019": {
+      "label": "O'Flanagan et al. 2019, Genome Biology, dissociation-induced stress in single-cell RNA-seq",
+      "url": "https://doi.org/10.1186/s13059-019-1830-0"
+    },
+    "denisenko2020": {
+      "label": "Denisenko et al. 2020, Genome Biology, dissociation and storage of kidney tissue",
+      "url": "https://doi.org/10.1186/s13059-020-02048-6"
+    },
+    "corces2017": {
+      "label": "Corces et al. 2017, Nature Methods, Omni-ATAC on frozen tissue",
+      "url": "https://doi.org/10.1038/nmeth.4396"
+    },
+    "bylino2021": {
+      "label": "Bylino et al. 2021, Frontiers in Genetics, fixation and digestion efficiency in 3C",
+      "url": "https://doi.org/10.3389/fgene.2021.733937"
+    },
+    "bendavid2018": {
+      "label": "Ben-David et al. 2018, Nature, genetic and transcriptional evolution of cancer cell line strains",
+      "url": "https://doi.org/10.1038/s41586-018-0409-3"
+    },
+    "kasai2024": {
+      "label": "Kasai et al. 2024, Scientific Reports, genetic differences between K562 stocks",
+      "url": "https://doi.org/10.1038/s41598-024-60271-8"
+    },
+    "nagano2017": {
+      "label": "Nagano et al. 2017, Nature, cell-cycle dynamics of chromosome organisation",
+      "url": "https://doi.org/10.1038/nature23001"
+    },
+    "leek2010": {
+      "label": "Leek et al. 2010, Nature Reviews Genetics, batch effects in high-throughput data",
+      "url": "https://doi.org/10.1038/nrg2825"
+    }
+  },
+  "diagnoses": [
+    {
+      "id": "random_ligation",
+      "trigger": "inter_chrom_pct in the worst quarter of its protocol",
+      "title": "Many inter-chromosomal contacts: random ligation",
+      "causes": [
+        "Nuclei opened before or during ligation (low viability, harsh pipetting or vortexing, long handling before fixation, freezing unfixed material), so fragments of different nuclei and chromosomes ligate at random.",
+        "Ligation in solution (dilution Hi-C) instead of in the nucleus.",
+        "Weak crosslinking (formaldehyde only, old formaldehyde, uneven fixation of clumped cells).",
+        "Before fixation: cells or blood frozen without cryoprotectant, tissue left unfixed (ischemia time, warm enzymatic dissociation, forceful Dounce homogenisation), so nuclei are damaged before crosslinking.",
+        "Formaldehyde below 2 % final, or fixation not stopped in a controlled way (glycine below the formaldehyde concentration keeps fixing during pelleting; Tris reverses crosslinks).",
+        "Not a failure: a different subline or karyotype of the same cell line changes the inter-chromosomal share through copy number and translocations; the cell-cycle state shifts it by only a few percentage points."
+      ],
+      "actions": [
+        "Fix cells immediately after harvest, as a single-cell suspension, with fresh formaldehyde and a timed, quenched fixation.",
+        "Handle nuclei gently; keep heat and permeabilisation steps to the stated times.",
+        "Use in situ (in-nucleus) ligation; consider an additional crosslinker (DSG or EGS).",
+        "Fix fresh material before freezing, or freeze cells in 10 % DMSO with slow cooling; never freeze unfixed cells or blood without cryoprotectant.",
+        "Fix tissue before dissociation, or dissociate cold and briefly; record the time from collection to fixation.",
+        "Use 2 % formaldehyde final, time fixation from addition to quench, quench with excess glycine on ice and avoid Tris.",
+        "Check the identity of the cell line (STR profile) and record the passage; process a reference sample in every batch to separate sample, batch and lab effects."
+      ],
+      "evidence": "CE: in-solution ligation gave 25.5-65.3 % trans vs 10.0-14.4 % in nucleus (Nagano 2015); FA+DSG lowered trans from 47.7 % to 25 % in H1 and from 42.5 % to 17.3 % in HFF with DpnII (Akgol Oksuz 2021). OBS: rupture of many nuclei gives high trans (Rao 2014). CE (Hi-C, blood): of 10 storage conditions only whole blood frozen without cryoprotectant lost cis contacts (cis 40.3 % and 35.7 %) (Gridina 2023). CE (Capture-C): trans rises below 2 % formaldehyde (Oudelaar 2017). CE (ChIP): Tris reverses crosslinks, standard glycine is below equimolar (Zaidi 2017). CE (ATAC, other assay): flash-frozen cells without DMSO kept fewer than half of the accessible sites of fresh cells, DMSO-cryopreserved cells matched fresh ones (Milani 2016). CE (scRNA-seq, other assay): dissociation at 37 C induces a stress program that cold dissociation avoids (O'Flanagan 2019; Denisenko 2020). CE/OBS: cell-cycle state moves trans by a few percentage points (Nagano 2017); strains of one cell line differ genetically (Ben-David 2018; Kasai 2024).",
+      "refs": [
+        "nagano2015",
+        "akgoloksuz2021",
+        "rao2014",
+        "lafontaine2021",
+        "gridina2023",
+        "oudelaar2017",
+        "zaidi2017",
+        "milani2016",
+        "oflanagan2019",
+        "denisenko2020",
+        "corces2017",
+        "nagano2017",
+        "bendavid2018",
+        "kasai2024"
+      ]
+    },
+    {
+      "id": "digestion_ligation",
+      "trigger": "same_fragment_pct in the worst quarter of its protocol, or above 20 % for restriction-enzyme Hi-C, or an inward excess among cis pairs",
+      "title": "Many same-fragment pairs: incomplete digestion, poor ligation or unligated ends kept",
+      "causes": [
+        "Incomplete digestion: enzyme activity lost (storage, expiry), wrong temperature or time, too many nuclei per reaction, SDS not quenched.",
+        "Poor fill-in or ligation: ATP-containing buffer thawed repeatedly, ligation time or temperature not kept.",
+        "Biotin not removed from unligated ends, so dangling ends are pulled down.",
+        "Over-fixation (formaldehyde above 2 %, long or unquenched fixation, or fixation continuing during slow pelleting) blocks restriction sites."
+      ],
+      "actions": [
+        "Check digestion and ligation on a gel with undigested, digested and ligated aliquots before continuing.",
+        "Aliquot enzymes and ligation buffer; keep the input within the stated range.",
+        "Do not skip removal of biotin from unligated ends.",
+        "Keep formaldehyde at 2 % final with a timed, quenched fixation."
+      ],
+      "evidence": "OBS/PA: more than 20 % same-fragment pairs indicates a failure in restriction, fill-in or ligation, good libraries 1-5 % (Rao 2014). CE, one comparison: fill-in and end removal lowered dangling ends from 17.55 % to 7.52 % and raised valid pairs from 58.1 % to 66.9 % (Golloshi 2018). Target below 2 % dangling ends (Belaghzal 2017). CE (Capture-C): above 2 % formaldehyde cis/trans improves only slightly while digestion falls (Oudelaar 2017). CE (locus PCR): over-fixation lowers digestion efficiency (Bylino 2021).",
+      "refs": [
+        "rao2014",
+        "golloshi2018",
+        "belaghzal2017",
+        "lajoie2015",
+        "oudelaar2017",
+        "bylino2021",
+        "zaidi2017"
+      ]
+    },
+    {
+      "id": "self_circles",
+      "trigger": "outward pairs at least 5 percentage points above the 25 % expected among cis pairs",
+      "title": "Excess of outward pairs: self-ligation",
+      "causes": [
+        "Fragments ligated to themselves (circularised) instead of to other fragments.",
+        "Weak crosslinking, which favours self-circles."
+      ],
+      "actions": [
+        "Check fixation (time, temperature, fresh formaldehyde) and ligation conditions."
+      ],
+      "evidence": "PA: self-circles 0.5-5 %, rising with reduced crosslinking (Belton 2012). OBS: outward excess at short range (Open2C 2024).",
+      "refs": [
+        "belton2012",
+        "open2c2024",
+        "wingett2015"
+      ]
+    },
+    {
+      "id": "low_complexity",
+      "trigger": "duplicated_pct in the worst quarter of its protocol or above 35 %",
+      "title": "Many duplicates: low library complexity",
+      "causes": [
+        "Too few cells or DNA losses during purification.",
+        "Too many PCR cycles.",
+        "Sequencing beyond the complexity of the library.",
+        "Patterned flow cells (HiSeq 3000/4000, HiSeq X, NovaSeq) add optical duplicates independent of the library.",
+        "Lab or batch level differences in handling that no metadata records; in public data the processing date alone is associated with a large share of the variation."
+      ],
+      "actions": [
+        "Count cells and stay within the stated input; set PCR cycles by qPCR and keep them as low as possible.",
+        "Estimate complexity on a shallow run before deep sequencing; more depth on a saturated library buys mostly duplicates.",
+        "Record cell count, input, PCR cycles, operator and date for every library; process a reference sample in every batch."
+      ],
+      "evidence": "CE: about 20 % duplicates at 1,000 cells with 20 PCR cycles (Low-C, Diaz 2018); one Hi-C library had 2 % duplicates on HiSeq 2500 and 33 % on HiSeq 4000 (Wingett 2017). PA: more than 5 % redundancy suggests over-amplification (Belton 2012); aim below 15 % (Lafontaine 2021). OBS: in nine public datasets 32-99 % of features were associated with processing date (Leek 2010).",
+      "refs": [
+        "diaz2018",
+        "wingett2017qcfail",
+        "belton2012",
+        "lafontaine2021",
+        "daley2013",
+        "leek2010"
+      ]
+    },
+    {
+      "id": "insert_or_reads",
+      "trigger": "unmapped_pct above 10 % or in the worst quarter of its protocol",
+      "title": "Many pairs with one mate unmapped",
+      "causes": [
+        "Inserts too short (over-shearing, broad size selection), so the read crosses the ligation junction.",
+        "End-repair artefacts or adapter by-products.",
+        "A sequencing problem or contamination."
+      ],
+      "actions": [
+        "Check the fragment size distribution after shearing and after library preparation.",
+        "Check the sequencing run and screen unmapped reads for contamination."
+      ],
+      "evidence": "PA/OBS: more than 10 % unmapped suggests a sequencing problem or contamination (Rao 2014); short inserts raise one-sided mapping (Golloshi 2018).",
+      "refs": [
+        "rao2014",
+        "golloshi2018",
+        "wingett2015"
+      ]
+    },
+    {
+      "id": "short_range",
+      "trigger": "intra_short_pct in the worst quarter of its protocol (restriction-enzyme Hi-C)",
+      "title": "Many cis contacts below 20 kb",
+      "causes": [
+        "Undigested sites and re-ligation of adjacent fragments, which look like valid short-range contacts.",
+        "For Micro-C and Omni-C many short-range contacts are expected and are not a failure."
+      ],
+      "actions": [
+        "Check digestion on a gel; for Micro-C, check the MNase titration (80-90 % mononucleosomes)."
+      ],
+      "evidence": "OBS: adjacent-fragment products of undigested sites can make up to 20 % of valid pairs (Belaghzal 2017). Micro-C gives more contacts below 10 kb by design (Akgol Oksuz 2021; Hsieh 2020).",
+      "refs": [
+        "belaghzal2017",
+        "akgoloksuz2021",
+        "hsieh2020",
+        "krietenstein2020"
+      ]
+    },
+    {
+      "id": "long_range_low",
+      "trigger": "intra_long_pct times contacts_pct / 100 (cis >= 20 kb as % of sequenced pairs) in the worst quarter of its protocol or below 15 %",
+      "title": "Few long-range cis contacts",
+      "causes": [
+        "The combined effect of the losses above; the library yields few contacts usable for TADs and loops."
+      ],
+      "actions": [
+        "Read the other sections to find the main loss; decide on deep sequencing only after a shallow run."
+      ],
+      "evidence": "PA/OBS: at least 15 % of unique reads as long-range cis (>20 kb) for a successful library, above 40 % good (Rao 2014); Arima: cis > 15 kb above 25 %; Omni-C: cis >= 1 kb above 40 % of deduplicated pairs (vendor documentation).",
+      "refs": [
+        "rao2014",
+        "dovetailqc"
+      ]
+    },
+    {
+      "id": "nuclease_notes",
+      "trigger": "protocol is micro-c, omni-c or dnase-hic",
+      "title": "Notes for nuclease-based protocols",
+      "causes": [
+        "MNase degrades mitochondrial DNA, so chrM contacts are no noise marker in Micro-C.",
+        "DNase Hi-C shows an inward excess at short range from back-ligation of unligated ends; judge it by cis/trans instead."
+      ],
+      "actions": [
+        "Compare against libraries of the same protocol only."
+      ],
+      "evidence": "CE qualitative (Akgol Oksuz 2021); OBS (Gridina 2021).",
+      "refs": [
+        "akgoloksuz2021",
+        "gridina2021"
+      ]
+    }
+  ]
+}
