@@ -26,6 +26,20 @@ string(REGEX REPLACE "([0-9a-f][0-9a-f])" "0x\\1," _qc_template_bytes "${_qc_tem
 file(CONFIGURE OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/generated/qc_template_html.inc"
      CONTENT "// Generated from hicexplorer/qc_template.html by cpp/core/CMakeLists.txt.\nconst unsigned char kQcTemplateHtml[] = {${_qc_template_bytes}};\n")
 
+# The reference of the reference-based QC report (hicQC_report.html) and the
+# diagnosis texts, compiled in the same way: hicexplorer/qc_reference.tsv holds
+# the QC values of the public libraries, hicexplorer/qc_diagnosis.json the likely
+# wet-lab causes of poor values with their sources.
+foreach(_qc_data qc_reference.tsv qc_diagnosis.json)
+    set(_qc_data_path "${CMAKE_CURRENT_SOURCE_DIR}/../../hicexplorer/${_qc_data}")
+    set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${_qc_data_path}")
+    file(READ "${_qc_data_path}" _qc_data_hex HEX)
+    string(REGEX REPLACE "([0-9a-f][0-9a-f])" "0x\\1," _qc_data_bytes "${_qc_data_hex}")
+    string(MAKE_C_IDENTIFIER "${_qc_data}" _qc_data_id)
+    file(CONFIGURE OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/generated/${_qc_data_id}.inc"
+         CONTENT "// Generated from hicexplorer/${_qc_data} by cpp/core/CMakeLists.txt.\nconst unsigned char k_${_qc_data_id}[] = {${_qc_data_bytes}};\n")
+endforeach()
+
 # coolercpp (BSD-3-Clause, see cpp/THIRD_PARTY_NOTICES.md): cooler compatible
 # cool and mcool access, vendored from the commit named there. Its public
 # headers keep the include path coolercpp/<header>.
@@ -124,6 +138,7 @@ add_library(hicx4core
     src/pca_tracks.cpp
     src/pairs_file.cpp
     src/qc_html.cpp
+    src/qc_reference_report.cpp
     src/matrix_qc.cpp
     src/matrix_qc_report.cpp
     src/matrix_cnv.cpp

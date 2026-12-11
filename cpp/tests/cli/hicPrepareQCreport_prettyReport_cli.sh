@@ -73,8 +73,8 @@ for entry in "overview:Overview" "sequenced:Pairs sequenced" \
     expect "the sidebar lists $section with a status class" bash -c \
         "grep -Eq '<li><a class=\"(pass|warn|fail|info)\" href=\"#$id\"' $report"
 done
-expect "there is exactly one card per section (7)" \
-    test "$(grep -c '<div class="module" id="module-' $report)" -eq 7
+expect "there is exactly one card per section (7 plus the three reference cards)" \
+    test "$(grep -c '<div class="module" id="module-' $report)" -eq 10
 expect "the overview card carries the worst verdict (FAIL for the default cutoffs on this log)" \
     grep -q '<h2 class="fail" id="overview"><span class="title">Overview: fail' $report
 expect "the lenient run's contact distance card passes" \

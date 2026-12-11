@@ -23,6 +23,8 @@
 #include <utility>
 #include <vector>
 
+#include "hicx/qc_reference_report.hpp"
+
 namespace hicx {
 
 // A genomic interval with an interned chromosome name.
@@ -354,9 +356,16 @@ struct QcThresholds {
 // picker, collapsible cards and sortable tables. C++-only: no Python
 // HiCExplorer counterpart, and does not replace hicQC.html, which is
 // unchanged and still written alongside it when the caller also draws it.
+//
+// Three more cards compare each sample with 4,998 public libraries of the
+// protocol (and genome) named in `report`: the reference comparison with a
+// percentile and a verdict (GOOD, BORDERLINE, POOR) per metric, the library
+// model (random-ligation lower bound, library complexity) and the diagnosis
+// of likely wet-lab causes, see hicx/qc_reference_report.hpp. The judgement
+// there is relative to that reference; `thresholds` apply to the overview only.
 void write_qc_pretty_report(const std::string& folder, const std::vector<std::string>& log_texts,
                             const std::optional<std::vector<std::string>>& labels,
-                            const QcThresholds& thresholds);
+                            const QcThresholds& thresholds, const QcReportOptions& report = {});
 
 }  // namespace hicx
 
